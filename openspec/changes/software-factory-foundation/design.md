@@ -105,7 +105,6 @@ Greenfield; no migration. The Python prototypes are not ported. Their proven ide
 - Default for fresh vs resumed session on retry (to be decided from trace data).
 - Whether custom roles (security reviewer, docs agent) are added after the first release, and the registry shape.
 - Whether replace-mode prompts are allowed by default in user-level config or only per project.
-- How Codex exposes its session id (parse from JSON event stream vs rollout file) and how Claude's `--session-id` pre-assignment behaves; verify against installed CLIs.
 - Living-spec merge for the built-in planner's `finalize`, beyond keeping plans as records.
 - Single-binary toolchain choice (Bun compile vs Node SEA) when it is needed.
 - Concrete schema of the approval policy table and the computed-risk inputs/weights.

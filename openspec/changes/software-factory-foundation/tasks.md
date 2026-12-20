@@ -12,8 +12,8 @@
 
 ## 2. Harness spikes (resolve design open questions before building adapters)
 
-- [ ] 2.1 Spike: determine how Claude Code lets a session id be pre-assigned and how to run non-interactively with a tool allow-list and a system prompt; record findings in `docs/harness-notes.md` and verify with a script that starts a session with a chosen id and finds its log
-- [ ] 2.2 Spike: determine how Codex reports its session id (event stream vs rollout file), how sandbox modes map to role privileges, and how to pass a model; record findings in `docs/harness-notes.md` and verify with a script that runs one read-only and one write step
+- [x] 2.1 Spike: determine how Claude Code lets a session id be pre-assigned and how to run non-interactively with a tool allow-list and a system prompt; record findings in `docs/harness-notes.md` and verify with a script that starts a session with a chosen id and finds its log
+- [x] 2.2 Spike: determine how Codex reports its session id (event stream vs rollout file), how sandbox modes map to role privileges, and how to pass a model; record findings in `docs/harness-notes.md` and verify with a script that runs one read-only and one write step
 
 ## 3. Shared schemas and run state
 
