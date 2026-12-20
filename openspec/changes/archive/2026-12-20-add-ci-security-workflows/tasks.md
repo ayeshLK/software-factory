@@ -33,7 +33,7 @@
 
 - [x] 5.1 Merge the pull request, confirm `gate` has passed on `master`, then apply the ruleset with `gh api`
 - [x] 5.2 Enable the remaining settings: Dependabot security updates and private vulnerability reporting (secret scanning and push protection were already on; Dependabot alerts were enabled in 4.2)
-- [ ] 5.3 Check that a direct push to `master` is rejected and that a pull request merges, including a bypassed merge with a red check
+- [x] 5.3 Check that a direct push to `master` is rejected and that a pull request merges, including a bypassed merge with a red check
 
 ## Workflow follow-up
 
