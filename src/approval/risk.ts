@@ -97,7 +97,7 @@ export function computeRisk(facts: RiskFacts, config: RiskConfig): ComputedRisk 
   else if (facts.diffLines >= config.mediumDiffLines) reasons.push({ level: "medium", why: `large change: ${facts.diffLines} lines` });
   if (facts.retries >= config.highRetries) reasons.push({ level: "high", why: `${facts.retries} retries were needed` });
   else if (facts.retries >= config.mediumRetries) reasons.push({ level: "medium", why: `${facts.retries} retries were needed` });
-  if (facts.reviewerConcerns > 0) reasons.push({ level: "medium", why: `the reviewer raised ${facts.reviewerConcerns} concern(s)` });
+  if (facts.reviewerConcerns >= config.mediumConcerns) reasons.push({ level: "medium", why: `the reviewer raised ${facts.reviewerConcerns} concern(s)` });
   return { level: reasons.reduce<RiskLevel>((m, r) => maxRisk(m, r.level), "low"), reasons };
 }
 

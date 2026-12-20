@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -46,6 +46,10 @@ describe("run: request to pull request", () => {
     expect(run).toMatchObject({ state: "done", idea: "add a slugify helper", plannerKind: "builtin", change: "add-slugify", approval: { approvedBy: "ayesh" } });
     expect(run.tasks.map((t) => [t.id, t.status, t.attempts])).toEqual([["1.1", "done", 1], ["1.2", "done", 1], ["1.3", "done", 1]]);
     expect(w.calls).toMatchObject({ verify: 3, code: 3, review: 3 });
+    // Agents write in the worktree, and Claude Code refuses to write under .git/: it must live elsewhere.
+    expect(run.workspace!.path).not.toContain(`${join(w.repo, ".git")}`);
+    expect(run.workspace!.path.split("/")).not.toContain(".git");
+    expect(run.workspace!.path.startsWith(realpathSync(process.env.XDG_DATA_HOME!))).toBe(true);
     expect(w.asked.map((r) => r.kind)).toEqual(["plan"]); // low risk: the policy ships without asking
     expect(w.stdout()).toContain("pull request opened (low risk, auto)");
     expect(w.stdout()).toContain("The factory does not merge it");

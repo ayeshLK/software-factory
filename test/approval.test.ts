@@ -78,7 +78,12 @@ describe("computed risk", () => {
   it("is medium for dependency changes, in any ecosystem", () => {
     for (const p of ["package.json", "services/api/go.mod", "requirements-dev.txt", "Cargo.lock"]) expect(level({ changedPaths: [p] }).level, p).toBe("medium");
   });
-  it("is medium when the reviewer raised concerns", () => expect(level({ reviewerConcerns: 2 }).level).toBe("medium"));
+  it("is medium once the reviewer has raised enough concerns, not for the first nitpick", () => {
+    expect(level({ reviewerConcerns: 1 }).level).toBe("low");
+    expect(level({ reviewerConcerns: 3 }).level).toBe("low");
+    expect(level({ reviewerConcerns: 4 }).level).toBe("medium");
+    expect(computeRisk({ ...quiet, reviewerConcerns: 1 }, RiskConfigSchema.parse({ mediumConcerns: 1 })).level).toBe("medium");
+  });
   it("takes the highest reason and reports them all", () => {
     const r = level({ changedPaths: ["package.json", "src/auth/x.ts"], diffLines: 500 });
     expect(r.level).toBe("high");

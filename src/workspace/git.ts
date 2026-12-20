@@ -13,7 +13,9 @@
 // limitations under the License.
 
 import { existsSync, realpathSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { homedir } from "node:os";
+import { basename, join, resolve } from "node:path";
 import { runCommand } from "../platform/index.js";
 import type { Workspace } from "../schemas/run.js";
 
@@ -27,15 +29,22 @@ export async function git(cwd: string, args: string[]): Promise<string> {
   return r.stdout.trim();
 }
 
-/** The factory's own directory inside the repository's git directory: worktrees, run state and archives live here, out of `git status`. */
+/** The factory's own directory inside the repository's git directory: run state and archives live here, out of `git status`. Agents never write here. */
 export async function factoryDir(repo: string): Promise<string> {
   const common = await git(repo, ["rev-parse", "--git-common-dir"]);
   return join(resolve(repo, common), "factory");
 }
 
-/** Worktrees live inside the repository's git directory, so they never show up in the user's `git status`. */
-async function worktreeRoot(repo: string): Promise<string> {
-  return join(await factoryDir(repo), "worktrees");
+/**
+ * Where run worktrees live: the per-user data directory, one folder per repository. They must NOT be inside `.git`:
+ * Claude Code treats everything under `.git/` as sensitive and refuses to let an agent write there, so a worktree
+ * inside it is unusable. They are still invisible to the user's `git status`, and `git worktree` tracks them.
+ */
+export async function worktreeRoot(repo: string, env: NodeJS.ProcessEnv = process.env): Promise<string> {
+  const dataHome = env.XDG_DATA_HOME || join(homedir(), ".local", "share");
+  const real = realpathSync(repo);
+  const id = `${basename(real).replace(/[^A-Za-z0-9._-]/g, "_")}-${createHash("sha1").update(real).digest("hex").slice(0, 8)}`;
+  return join(dataHome, "software-factory", "worktrees", id);
 }
 
 async function refExists(repo: string, ref: string): Promise<boolean> {

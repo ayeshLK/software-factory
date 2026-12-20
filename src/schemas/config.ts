@@ -55,6 +55,11 @@ export const RiskConfigSchema = z.object({
   /** Total retries across tasks at which risk rises to medium, and to high. */
   mediumRetries: z.number().int().positive().default(3),
   highRetries: z.number().int().positive().default(8),
+  /**
+   * Reviewer concerns (across the run, on approved tasks) at which risk rises to medium. Reviewers tend to list a few
+   * nitpicks on every task, so one concern alone is not a signal.
+   */
+  mediumConcerns: z.number().int().positive().default(4),
 });
 export type RiskConfig = z.infer<typeof RiskConfigSchema>;
 

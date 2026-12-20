@@ -41,3 +41,9 @@ Implications:
 - Adapter result type needs `cost: number | null` and `tokens` as separate optional fields.
 - Codex MCP servers configured on the machine can print warnings on startup; the adapter must ignore non-JSON lines.
 - Codex's config may leave approval settings that print warnings in `exec`; the factory should not depend on them.
+
+## Where agents can write (found in the first real run)
+
+- **Claude Code refuses writes to anything under `.git/`**, with `Write` or `Bash`, even when the tool is allowed ("requested permissions to edit ... which is a sensitive file"). A worktree or working directory inside `.git/` is unusable. Keep agent working directories outside it.
+- Claude Code also refuses some multi-line shell constructs (heredocs with `$`/backtick substitution) in `-p` mode with an allow-list; agents work around this with the `Write` tool, so `Write` and `Edit` must stay allowed for roles that write files.
+

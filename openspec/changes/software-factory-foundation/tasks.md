@@ -90,7 +90,7 @@
 
 - [x] 11.1 Implement the CLI commands (run, resume, status, approve, reject, prompts, export, archive, report) with help text and verify each command's documented example runs
 - [x] 11.2 Add an end-to-end test with stub harnesses covering plan, approval, red/green, review, commit and PR on a fixture repository
-- [ ] 11.3 Run one real end-to-end session with Claude planner, Codex coder and Claude reviewer on a small sample project and record the trace report in `docs/first-run.md`
+- [x] 11.3 Run one real end-to-end session with Claude planner, Codex coder and Claude reviewer on a small sample project and record the trace report in `docs/first-run.md`
 - [x] 11.4 Document configuration (role binding, policy table, retry session behavior, prompt overrides) in `docs/configuration.md` and verify each example validates against the config schema
 
 ## Workflow follow-up

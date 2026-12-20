@@ -12,7 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { defineConfig } from "vitest/config";
 
 // Tests start real git and node processes; the 5 second default is too tight when the whole suite runs in parallel.
-export default defineConfig({ test: { testTimeout: 60_000, hookTimeout: 60_000 } });
+// Worktrees go to the per-user data directory; tests get a throwaway one so they never touch the real one.
+export default defineConfig({
+  test: { testTimeout: 60_000, hookTimeout: 60_000, env: { XDG_DATA_HOME: mkdtempSync(join(tmpdir(), "factory-data-")) } },
+});

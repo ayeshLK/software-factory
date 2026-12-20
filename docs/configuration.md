@@ -70,12 +70,13 @@ Effective risk is the higher of the risk the planner declared in `design.md` and
     "mediumDiffLines": 300,
     "highDiffLines": 1000,
     "mediumRetries": 2,
-    "highRetries": 6
+    "highRetries": 6,
+    "mediumConcerns": 4
   }
 }
 ```
 
-Risk rises when: a changed path matches `sensitivePaths` (high; the defaults cover auth, security, secrets, migrations, CI, Dockerfiles, Terraform and the factory's own config), a file under `promptDir` changed (high), a dependency file changed (medium), the reviewer raised concerns while approving (medium), or the diff or the number of retries crosses a threshold. Each reason is shown to the person who is asked. Setting `sensitivePaths` replaces the default list, so copy any defaults you still want.
+Risk rises when: a changed path matches `sensitivePaths` (high; the defaults cover auth, security, secrets, migrations, CI, Dockerfiles, Terraform and the factory's own config), a file under `promptDir` changed (high), a dependency file changed (medium), the reviewer raised `mediumConcerns` or more concerns while approving, across the run (medium; default 4, because reviewers list a few nitpicks on nearly every task), or the diff or the number of retries crosses a threshold. Each reason is shown to the person who is asked. Setting `sensitivePaths` replaces the default list, so copy any defaults you still want.
 
 ## Budgets and retries
 
@@ -111,7 +112,7 @@ Risk rises when: a changed path matches `sensitivePaths` (high; the defaults cov
 }
 ```
 
-A run starts from the tip of the base branch and its pull request targets it. Without `baseBranch` the factory uses, in order: the remote's default branch, a local `main` or `master`, `init.defaultBranch`, and only then whatever you have checked out. `run --base <branch>` overrides it for one run. Your checkout, index and branch are never touched; each run works in its own git worktree under `.git/factory/`.
+A run starts from the tip of the base branch and its pull request targets it. Without `baseBranch` the factory uses, in order: the remote's default branch, a local `main` or `master`, `init.defaultBranch`, and only then whatever you have checked out. `run --base <branch>` overrides it for one run. Your checkout, index and branch are never touched; each run works in its own git worktree under your data directory (`$XDG_DATA_HOME/software-factory/worktrees`, by default `~/.local/share/software-factory/worktrees`). Worktrees cannot live inside `.git`: Claude Code refuses to let an agent write there.
 
 ## Prompts
 
@@ -189,7 +190,7 @@ The only thing a file may declare about itself is `mode`. Tool allow-lists, sand
 }
 ```
 
-Each run keeps a content-light event log, evidence files for failing gates and the plan's history under `.git/factory/runs/<run>/`. It stays on your machine; the factory makes no network calls of its own. `export` and `archive` write a redacted copy; sessions are included only with `--include-sessions`.
+Each run keeps a content-light event log, evidence files for failing gates and the plan's history under `.git/factory/runs/<run>/` (where only the factory writes). It stays on your machine; the factory makes no network calls of its own. `export` and `archive` write a redacted copy; sessions are included only with `--include-sessions`.
 
 Redaction removes recognisable secrets (private keys, AWS, GitHub and Slack tokens, `sk-` keys, JWTs, bearer tokens), values of `name = value` pairs whose name looks secret, the values of environment variables with secret-looking names or named in `redactEnv`, and anything matching `redactPatterns` (regular expressions). It is best effort: skim a bundle before you share it.
 
