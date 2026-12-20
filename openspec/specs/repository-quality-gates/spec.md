@@ -7,7 +7,7 @@ Defines which automated checks must pass before a change lands on the default br
 ## Requirements
 
 ### Requirement: Required checks gate the default branch
-A change SHALL reach the default branch only through a pull request whose single aggregate check has passed. The aggregate check SHALL fail if any build, test, static-analysis or workflow-lint check it depends on fails, is cancelled or is skipped, and, on a pull request, if the dependency review does the same (it does not run on other events).
+A change SHALL reach the default branch only through a pull request whose single aggregate check has passed. The aggregate check SHALL fail if any build, test, static-analysis or workflow-lint check it depends on fails, is cancelled or is skipped, and, on a pull request, if the dependency review or the pull-request-title check does the same (neither runs on other events).
 
 #### Scenario: A required check fails
 - **WHEN** any check the aggregate depends on fails on a pull request
@@ -20,6 +20,10 @@ A change SHALL reach the default branch only through a pull request whose single
 #### Scenario: Matrix changes
 - **WHEN** a Node version or operating system is added to or removed from the test matrix
 - **THEN** the set of required checks in the repository protection does not need to change
+
+#### Scenario: Title check fails
+- **WHEN** a pull request title is not a conventional title
+- **THEN** the aggregate check fails and the pull request cannot merge without the administrator bypass
 
 ### Requirement: Supported platforms are tested
 Every supported Node version SHALL be tested on Linux with the full CI command, and one supported Node version SHALL also be tested on macOS. The supported range declared in the package SHALL match the versions the tooling can run on. Windows SHALL be documented as unsupported.
@@ -66,7 +70,7 @@ Whole-tree dependency audits and repository-hygiene scoring SHALL run on a sched
 - **THEN** its badge in the README shows the failure
 
 ### Requirement: Workflows run with least privilege
-Workflows SHALL request read-only repository access by default and grant additional permissions only to the jobs that need them. Workflows triggered by pull requests SHALL NOT use repository secrets and SHALL NOT run with the target repository's write access on code from the pull request. Third-party actions SHALL be pinned to a full commit identifier with the human-readable version recorded beside it.
+Workflows SHALL request read-only repository access by default and grant additional permissions only to the jobs that need them. Workflows triggered by pull requests SHALL NOT use repository secrets and SHALL NOT run with the target repository's write access on code from the pull request. The release credential MAY be used only by manual workflows that run from the default branch. Third-party actions SHALL be pinned to a full commit identifier with the human-readable version recorded beside it.
 
 #### Scenario: Pull request from a fork or bot
 - **WHEN** a pull request comes from a fork or from the dependency-update bot
@@ -79,6 +83,10 @@ Workflows SHALL request read-only repository access by default and grant additio
 #### Scenario: Superseded run
 - **WHEN** a new commit is pushed to a pull request while its checks are still running
 - **THEN** the older runs are cancelled
+
+#### Scenario: Release credential in a pull request workflow
+- **WHEN** a workflow triggered by a pull request references the release credential
+- **THEN** workflow linting or review rejects it
 
 ### Requirement: Dependency updates are automated and reviewable
 The repository SHALL receive automated update proposals for npm packages and for pinned actions on a weekly schedule. Non-security proposals SHALL be grouped, SHALL wait a cooldown period after a version is published, and SHALL NOT merge automatically. Security updates SHALL be proposed immediately. The number of open proposals SHALL be limited.
@@ -134,3 +142,22 @@ The repository SHALL publish a security policy that tells reporters how to repor
 #### Scenario: Reporter looks for a contact
 - **WHEN** someone opens the repository's security policy
 - **THEN** it names a private reporting route and does not ask for public issues
+
+### Requirement: Merges use squash with conventional titles
+Merges to the default branch SHALL be squash merges only, and the squashed commit title SHALL be the pull request title. Pull request titles SHALL follow the conventional commit format. Dependency-update pull requests SHALL use conventional prefixes: updates to development tools and actions SHALL NOT trigger a release, and updates to the runtime dependency SHALL be fixes.
+
+#### Scenario: Merge method
+- **WHEN** a pull request is merged
+- **THEN** it is squashed into one commit whose title is the pull request title
+
+#### Scenario: Non-conventional title
+- **WHEN** a pull request title lacks a conventional type prefix
+- **THEN** the title check fails until the title is edited
+
+#### Scenario: Development tool or action update
+- **WHEN** the dependency-update bot opens a pull request for a development tool or an action
+- **THEN** its title carries a prefix that triggers no release
+
+#### Scenario: Runtime dependency update
+- **WHEN** the dependency-update bot opens a pull request for the runtime dependency
+- **THEN** its title carries a fix prefix, so merging it produces a patch release

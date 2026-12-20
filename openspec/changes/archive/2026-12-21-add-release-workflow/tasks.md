@@ -32,11 +32,11 @@
 
 ## 6. Setup and first release (each GitHub settings step needs the maintainer's explicit approval; npm and token steps are done by the maintainer)
 
-- [ ] 6.1 Maintainer creates the `ai-software-factory` npm organization, enables two-factor authentication, and publishes the placeholder version of `@ai-software-factory/software-factory`, then deprecates it
-- [ ] 6.2 Maintainer creates the fine-grained token (this repository only, Contents and Pull requests write, no Workflows, 90-day expiry); with approval, create the `release-prepare` and `release` environments (limited to `master`; the latter requires the maintainer as reviewer) and store the token in `release-prepare`
-- [ ] 6.3 With approval, set the squash merge settings (title from the pull request title, message from the body) and apply the updated ruleset after the merged pull request has passed `gate`
-- [ ] 6.4 After a conventional feature or fix lands, run Prepare, review and merge the release pull request, configure the trusted publisher on npm, then run Publish within 2 days and approve the environment
-- [ ] 6.5 Check the npm page for the provenance link and the GitHub release, and that the label and changelog are right
+- [x] 6.1 Maintainer creates the `ai-software-factory` npm organization, enables two-factor authentication, and publishes the placeholder version of `@ai-software-factory/software-factory`, then deprecates it
+- [x] 6.2 Maintainer creates the fine-grained token (this repository only, Contents and Pull requests write, no Workflows, 90-day expiry); with approval, create the `release-prepare` and `release` environments (limited to `master`; the latter requires the maintainer as reviewer) and store the token in `release-prepare`
+- [x] 6.3 With approval, set the squash merge settings (title from the pull request title, message from the body) and apply the updated ruleset after the merged pull request has passed `gate`
+- [x] 6.4 After a conventional feature or fix lands, run Prepare, review and merge the release pull request, configure the trusted publisher on npm, then run Publish within 2 days and approve the environment
+- [x] 6.5 Check the npm page for the provenance link and the GitHub release, and that the label and changelog are right
 
 ## Workflow follow-up
 
