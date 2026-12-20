@@ -2,11 +2,12 @@
 
 A spec-driven control plane that automates the development loop (plan, build, verify, review, ship) on top of the agent harnesses you already use: Claude Code and Codex.
 
-Status: early development. Design and specs live in `openspec/changes/software-factory-foundation/`.
+Status: early development. Specs live in `openspec/specs/`; the design behind them is in `openspec/changes/archive/2026-12-20-software-factory-foundation/`.
 
 ## Prerequisites
 
-- Node.js 20 or newer and npm
+- Node.js 22.12 or newer and npm
+- Linux or macOS. Windows is not supported (the factory runs verification commands through `sh` and stops them by process group); use WSL
 - [Claude Code](https://claude.com/claude-code) and/or [Codex](https://github.com/openai/codex) CLI, installed and logged in
 - git
 - Optional: the [OpenSpec](https://github.com/Fission-AI/OpenSpec) CLI (the factory has a built-in planner without it)

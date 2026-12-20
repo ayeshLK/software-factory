@@ -2,9 +2,9 @@
 
 ## 1. Package and documentation baseline
 
-- [ ] 1.1 Raise `engines.node` to `>=22.12` and remove the stale `.factory-runs/` entry from `.gitignore`
-- [ ] 1.2 Update the README prerequisites (Node 22.12 or newer; Linux and macOS supported, Windows unsupported with WSL as the alternative) and point the specs reference to `openspec/specs/`
-- [ ] 1.3 Add `SECURITY.md` with the private reporting route (GitHub private vulnerability reporting) and the supported-versions statement
+- [x] 1.1 Raise `engines.node` to `>=22.12` and remove the stale `.factory-runs/` entry from `.gitignore`
+- [x] 1.2 Update the README prerequisites (Node 22.12 or newer; Linux and macOS supported, Windows unsupported with WSL as the alternative) and point the specs reference to `openspec/specs/`
+- [x] 1.3 Add `SECURITY.md` with the private reporting route (GitHub private vulnerability reporting) and the supported-versions statement
 
 ## 2. CI workflow
 
