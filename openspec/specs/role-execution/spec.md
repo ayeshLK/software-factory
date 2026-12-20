@@ -1,0 +1,69 @@
+# role-execution Specification
+
+## Purpose
+
+Defines the four factory roles, how each is bound to a harness and model, and the privileges each role holds, so that any role can run on Claude Code or Codex without changing the pipeline.
+
+## Requirements
+
+### Requirement: Fixed roles
+The factory SHALL provide the roles planner, coder, reviewer and approver, each with a defined input, output and privilege level.
+
+#### Scenario: Role set
+- **WHEN** a user lists the roles of the factory
+- **THEN** planner, coder, reviewer and approver are listed with their privileges
+
+### Requirement: Role-to-harness binding
+The factory SHALL let the user bind each agent role to a harness (Claude Code or Codex) and a model, with the model passed to the harness as a command-line argument.
+
+#### Scenario: Different harness per role
+- **WHEN** the planner is bound to Claude with one model and the coder to Codex with another
+- **THEN** each role's agent step runs on its bound harness and model
+
+#### Scenario: Unknown harness
+- **WHEN** a role is bound to a harness other than Claude Code or Codex
+- **THEN** the factory rejects the configuration before any run starts
+
+#### Scenario: Harness not installed
+- **WHEN** a bound harness is not installed or not logged in
+- **THEN** the factory reports which role and harness are unavailable before the run starts
+
+### Requirement: Privilege per role
+The factory SHALL restrict each agent role to its privilege using the harness's own restriction mechanism: the planner may write only the plan directory, the reviewer may write only test files, and the coder may write source but not the plan.
+
+#### Scenario: Reviewer writes source
+- **WHEN** a reviewer step changes a non-test file
+- **THEN** the factory rejects the step as a privilege violation
+
+#### Scenario: Planner writes code
+- **WHEN** a planner step changes any file outside the plan directory
+- **THEN** the factory rejects the step and stops planning
+
+#### Scenario: Coder edits the plan
+- **WHEN** a coder step changes the approved plan
+- **THEN** the factory rejects the step and fails the attempt
+
+### Requirement: Harness result capture
+For every agent step the factory SHALL obtain the harness's final output, its exit status, and its session identifier when the harness provides one.
+
+#### Scenario: Harness exits non-zero
+- **WHEN** the harness process exits with a failure status
+- **THEN** the step is recorded as failed with the exit status and the factory does not treat its output as a success
+
+#### Scenario: Session id recorded before completion
+- **WHEN** a harness allows the session id to be chosen up front
+- **THEN** the session id is recorded before the step starts so a crash or timeout still leaves a reference
+
+### Requirement: Agent environment allow-list
+The factory SHALL pass an agent only an allow-listed set of environment variables and SHALL NOT let prompts request more.
+
+#### Scenario: Secret not in allow-list
+- **WHEN** the user's environment contains a variable that is not on the allow-list
+- **THEN** the agent process does not receive it
+
+### Requirement: Extensible role registry
+The factory SHALL define roles in a registry so a role can be added in a later release without changing how existing roles execute.
+
+#### Scenario: Existing roles unaffected
+- **WHEN** a new role is registered in a later version
+- **THEN** the behavior of planner, coder, reviewer and approver is unchanged
