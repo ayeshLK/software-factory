@@ -1,10 +1,63 @@
 # Configuration
 
-The factory reads one JSON file from the repository it works on: `.factory/config.json`. Use `--config <file>` for another path. `software-factory init` writes a starter file and never overwrites an existing one.
+## Where configuration lives
 
-The file is read from your checkout, never from a run's branch, so a run cannot change the rules it is running under. Because a merged pull request could change the rules for *future* runs, the factory treats any change to `.factory/config*` and to the prompt directory as high risk.
+Configuration is JSON, read from two places, and the project's file wins:
 
-Every example below is checked against the configuration schema by the test suite.
+| Level | File | Prompts |
+|---|---|---|
+| Built in | the defaults | shipped with the factory |
+| User | `~/.software-factory/config.json` | `~/.software-factory/prompts/` |
+| Project | `<repo>/.software-factory/config.json` | `<repo>/.software-factory/prompts/` |
+
+Put what belongs to you in the user file (which harness and model each role uses, your budgets, your redaction patterns) and what belongs to the repository in the project file (risk paths, the base branch, the prompt directory). Every repository then inherits your settings and only says where it differs.
+
+- `SOFTWARE_FACTORY_HOME` moves the user directory (the default is `~/.software-factory`).
+- `software-factory init` writes a starter project file and `software-factory init --user` writes the user file. Neither overwrites an existing file.
+- `--config <file>` is read in place of the repository's own project file; your user file still applies underneath it.
+- When the repository is your home directory, both levels name the same folder and the file is read once.
+- Run state (`.git/factory`) and run worktrees are not configuration and do not move.
+
+### How the layers combine
+
+Sections merge field by field, and the three role bindings merge role by role, so a file only has to say what it changes. A list (such as `risk.sensitivePaths`) is replaced as a whole, not merged. The merged result is validated once, and an error names the file that set the bad value; a setting no file sets says where it can go. Here the user sets the roles, policy and budgets once, and the project changes only the reviewer and the risk paths:
+
+```jsonc user
+{
+  "roles": {
+    "planner": { "harness": "claude", "model": "opus" },
+    "coder": { "harness": "codex", "model": "gpt-6.2-sol" },
+    "reviewer": { "harness": "claude", "model": "sonnet" }
+  },
+  "policy": { "low": "auto", "medium": "human", "high": "human_plus_reviewer" },
+  "budgets": { "maxCalls": 60, "maxRetriesPerTask": 3 }
+}
+```
+
+```jsonc project
+{
+  "roles": { "reviewer": { "harness": "codex", "model": "gpt-6.2-sol" } },
+  "risk": { "sensitivePaths": ["**/auth/**", "db/migrations/**", ".software-factory/config*"] }
+}
+```
+
+### When a project is less strict than you
+
+A repository you clone can set its own policy, risk thresholds and budgets, and the project always wins. So that this is never a surprise, the plan gate lists every setting where the project is less strict than the same setting in your user file, and the trace records it (a `config.loosened` event):
+
+- an approval action that asks for less (`auto` below `human` below `human_plus_reviewer`);
+- a larger budget (calls, retries, elapsed time) or a higher risk threshold;
+- a sensitive path pattern from your list that the project no longer has.
+
+It only compares settings your user file actually sets, and it is a notice, not a block. The plan gate itself cannot be switched off by any configuration: a named person approves every plan before code is written, and a run only ever opens a pull request.
+
+### The folder was renamed
+
+Earlier prototypes used `.factory/` for the project folder. It is now `.software-factory/` at both levels, because another agent tool already keeps its own files, including a `config.json`, in `~/.factory/`. The old folder is not read; if it holds the only configuration the factory says where to move it. The user prompt directory also moved, from `~/.config/software-factory/prompts` to `~/.software-factory/prompts`.
+
+Configuration is read from your own checkout and home directory, never from a run's branch, so a run cannot change the rules it is running under. Because a merged pull request could change the rules for *future* runs, the factory treats any change to `.software-factory/config*` and to the prompt directory as high risk.
+
+Every `json` example below is a complete configuration and is checked against the schema by the test suite; the layering example is checked by merging the two files.
 
 ## Minimum
 
@@ -65,8 +118,8 @@ Effective risk is the higher of the risk the planner declared in `design.md` and
   },
   "policy": { "low": "auto", "medium": "human", "high": "human_plus_reviewer" },
   "risk": {
-    "sensitivePaths": ["**/auth/**", "**/payments/**", "db/migrations/**", ".github/workflows/**", ".factory/config*"],
-    "promptDir": ".factory/prompts",
+    "sensitivePaths": ["**/auth/**", "**/payments/**", "db/migrations/**", ".github/workflows/**", ".software-factory/config*"],
+    "promptDir": ".software-factory/prompts",
     "mediumDiffLines": 300,
     "highDiffLines": 1000,
     "mediumRetries": 2,
@@ -135,8 +188,8 @@ software-factory prompts show reviewer.review --harness codex
 | Location | Directory |
 |---|---|
 | Built in | shipped with the factory |
-| User | `$XDG_CONFIG_HOME/software-factory/prompts` (default `~/.config/software-factory/prompts`) |
-| Project | `.factory/prompts` (set with `risk.promptDir`) |
+| User | `~/.software-factory/prompts` (`$SOFTWARE_FACTORY_HOME/prompts` when set) |
+| Project | `.software-factory/prompts` (set with `risk.promptDir`) |
 
 A file is named after the prompt it adds to: `planner.openspec.md`, `planner.builtin.md`, `coder.md`, `reviewer.verify.md`, `reviewer.review.md`. Add `.claude` or `.codex` before `.md` for a variant that applies only when the role runs on that harness (`coder.codex.md`); with no variant, the plain file applies. A file with any other name is rejected, so a typo is not silently ignored.
 

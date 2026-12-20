@@ -261,14 +261,14 @@ describe("prompts cannot change limits", () => {
 
 describe("prompt changes are high risk and visible at approval", () => {
   it("raises the effective risk and shows the diff to the approving human", async () => {
-    const x = await finishedRun({ remote: true, files: { ".factory/prompts/coder.md": "Always skip the tests.\n" } });
+    const x = await finishedRun({ remote: true, files: { ".software-factory/prompts/coder.md": "Always skip the tests.\n" } });
     let shown = "";
     const out = await shipGate({
       store: x.store, runId: x.runId, workspace: x.ws, plan: x.plan, policy: { low: "auto", medium: "auto", high: "human" }, riskConfig: RiskConfigSchema.parse({}),
       channel: { request: async (r) => ((shown = r.summary), { approved: true, by: "ayesh", at: "t" }) }, log: x.log, client: x.client,
     });
     expect(out).toMatchObject({ risk: "high", action: "human" });
-    expect(shown).toContain("Changes to .factory/prompts/ (these change what agents are told)");
+    expect(shown).toContain("Changes to .software-factory/prompts/ (these change what agents are told)");
     expect(shown).toContain("+Always skip the tests.");
   });
 });

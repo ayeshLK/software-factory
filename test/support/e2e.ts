@@ -50,18 +50,21 @@ export interface World {
   /** What the next approvals say. Defaults to approving as "ayesh". */
   decisions: ((r: ApprovalRequest) => ApprovalDecision | Promise<ApprovalDecision>)[];
   script: Script;
+  /** This world's user factory directory (SOFTWARE_FACTORY_HOME): empty, so a developer's real one is never read. */
+  home: string;
 }
 
 /** A repository with a remote, a config, and stub harnesses that behave like a simple, competent agent team. */
 export async function world(options: { config?: unknown; withConfig?: boolean } = {}): Promise<World> {
   const repo = await initRepo();
   const bare = await addBareRemote(repo);
-  if (options.withConfig !== false) put(repo, ".factory/config.json", JSON.stringify(options.config ?? CONFIG, null, 2));
+  const home = mkdtempSync(join(tmpdir(), "sf-home-"));
+  if (options.withConfig !== false) put(repo, ".software-factory/config.json", JSON.stringify(options.config ?? CONFIG, null, 2));
   let out = "";
   let err = "";
   const calls = { planner: [] as string[], verify: 0, code: 0, review: 0 };
   const w: World = {
-    repo, bare, calls, prs: [], asked: [], decisions: [], script: {},
+    repo, bare, home, calls, prs: [], asked: [], decisions: [], script: {},
     stdout: () => out, stderr: () => err, clearOutput: () => ((out = ""), (err = "")),
     env: () => ({ cwd: repo, stdout: { write: (s) => (out += s) }, stderr: { write: (s) => (err += s) }, stdin: process.stdin }),
   };
@@ -114,7 +117,7 @@ export async function world(options: { config?: unknown; withConfig?: boolean } 
   const prClient: PullRequestClient = { create: async (r) => (w.prs.push(r), `https://example.test/pr/${w.prs.length}`) };
   w.env = (extra = {}) => ({
     cwd: repo, stdout: { write: (s) => (out += s) }, stderr: { write: (s) => (err += s) }, stdin: process.stdin,
-    adapters, channel, prClient, userPromptDir: mkdtempSync(join(tmpdir(), "noprompts-")), parentEnv: {}, ...extra,
+    adapters, channel, prClient, userPromptDir: mkdtempSync(join(tmpdir(), "noprompts-")), parentEnv: { SOFTWARE_FACTORY_HOME: home }, ...extra,
   });
   return w;
 }

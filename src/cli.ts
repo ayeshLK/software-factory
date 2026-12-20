@@ -18,7 +18,7 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 import { CliChannel, type ApprovalChannel } from "./approval/channel.js";
-import { ConfigError, loadConfig } from "./config/load.js";
+import { ConfigError, factoryHome, PROJECT_DIR, resolveConfig, type ResolveOptions } from "./config/load.js";
 import { defaultAdapters, type AdapterSet } from "./harness/preflight.js";
 import { approveAndContinue, rejectRun, resumeRun, startRun, StartError, type DriveDeps } from "./orchestrator/drive.js";
 import { HARNESS_VARIANTS } from "./prompts/core.js";
@@ -43,7 +43,7 @@ interface Command {
 }
 
 export const COMMANDS: Command[] = [
-  { name: "init", usage: "init", summary: "Write a starter .factory/config.json (never overwrites).", example: "init" },
+  { name: "init", usage: "init [--user]", summary: "Write a starter .software-factory/config.json, or with --user ~/.software-factory/config.json (never overwrites).", example: "init" },
   { name: "run", usage: "run \"<request>\" [--interactive] [--planner openspec|builtin] [--base <branch>] [--probe]", summary: "Plan, build, verify, review and open a pull request for a request.", example: "run \"add a slugify helper\"" },
   { name: "resume", usage: "resume <run>", summary: "Continue a run that was interrupted.", example: "resume <run>" },
   { name: "status", usage: "status [<run>]", summary: "Show one run, or list all runs.", example: "status" },
@@ -64,7 +64,7 @@ export function helpText(): string {
     "",
     ...COMMANDS.flatMap((c) => [`  ${c.usage.padEnd(width)}  ${c.summary}`, `  ${" ".repeat(width)}  e.g. software-factory ${c.example}`]),
     "",
-    "Options for every command: --repo <dir> (default: the current repository), --config <file> (default: .factory/config.json)",
+    "Options for every command: --repo <dir> (default: the current repository), --config <file> (default: .software-factory/config.json; your ~/.software-factory/config.json applies underneath)",
     "",
     "Runs never merge anything: the last step is an opened pull request.",
     "",
@@ -117,11 +117,14 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       options: {
         repo: { type: "string" }, config: { type: "string" }, interactive: { type: "boolean" }, planner: { type: "string" }, base: { type: "string" },
         probe: { type: "boolean" }, reason: { type: "string" }, out: { type: "string" }, "include-sessions": { type: "boolean" }, all: { type: "boolean" },
-        harness: { type: "string" }, project: { type: "string" }, user: { type: "string" },
+        harness: { type: "string" }, "project-dir": { type: "string" }, "user-dir": { type: "string" }, user: { type: "boolean" },
       },
     });
     const repo = await repoRoot(resolve(env.cwd, values.repo ?? "."));
-    const configFile = resolve(repo, values.config ?? join(".factory", "config.json"));
+    const penv = env.parentEnv ?? process.env;
+    const explicitConfig = values.config ? resolve(repo, values.config) : undefined;
+    const resolveOpts = { repo, configFile: explicitConfig, env: penv };
+    const userPromptDir = env.userPromptDir ?? join(factoryHome(penv), "prompts");
     const store = new RunStore(join(await factoryDir(repo), "runs"));
     const needRun = (): string => {
       const id = positionals[0];
@@ -129,18 +132,22 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       if (!store.list().includes(id)) throw new UsageError(`no run "${id}". \`status\` lists the runs.`);
       return id;
     };
-    const deps = (): DriveDeps => ({
-      repo, store, config: loadConfig(configFile), adapters: env.adapters ?? defaultAdapters(),
-      channel: env.channel ?? new CliChannel({ input: env.stdin as NodeJS.ReadableStream & import("node:stream").Readable, output: env.stdout as unknown as import("node:stream").Writable }),
-      prClient: env.prClient ?? new GhPullRequestClient(), out, userPromptDir: env.userPromptDir, verifyTimeoutMs: env.verifyTimeoutMs,
-    });
+    const deps = (): DriveDeps => {
+      const resolved = resolveConfig(resolveOpts);
+      return {
+        repo, store, config: resolved.config, loosened: resolved.loosened, adapters: env.adapters ?? defaultAdapters(),
+        channel: env.channel ?? new CliChannel({ input: env.stdin as NodeJS.ReadableStream & import("node:stream").Readable, output: env.stdout as unknown as import("node:stream").Writable }),
+        prClient: env.prClient ?? new GhPullRequestClient(), out, userPromptDir, verifyTimeoutMs: env.verifyTimeoutMs,
+      };
+    };
 
     switch (command) {
       case "init": {
-        if (existsSync(configFile)) throw new UsageError(`${configFile} already exists; it is not overwritten`);
-        mkdirSync(dirname(configFile), { recursive: true });
-        writeFileSync(configFile, JSON.stringify(STARTER_CONFIG, null, 2) + "\n");
-        out(`wrote ${configFile}. Check the role bindings and the approval policy, then try: software-factory run "<request>"`);
+        const target = values.user ? join(factoryHome(penv), "config.json") : (explicitConfig ?? join(repo, PROJECT_DIR, "config.json"));
+        if (existsSync(target)) throw new UsageError(`${target} already exists; it is not overwritten`);
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, JSON.stringify(STARTER_CONFIG, null, 2) + "\n");
+        out(`wrote ${target}. Check the role bindings and the approval policy, then try: software-factory run "<request>"`);
         return 0;
       }
       case "run": {
@@ -174,10 +181,10 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       case "prompts": {
         if (positionals[0] !== "show" || !positionals[1]) throw new UsageError(`usage: software-factory ${known.usage}`);
         if (values.harness && !(HARNESS_VARIANTS as readonly string[]).includes(values.harness)) throw new UsageError(`unknown harness "${values.harness}"; use ${HARNESS_VARIANTS.join(" or ")}`);
-        const config = existsSync(configFile) ? loadConfig(configFile) : undefined;
+        const config = resolveConfig(resolveOpts, true)?.config;
         const set = loadPromptSet({
-          userDir: values.user ?? env.userPromptDir,
-          projectDir: values.project ?? join(repo, config?.risk.promptDir ?? ".factory/prompts"),
+          userDir: values["user-dir"] ?? userPromptDir,
+          projectDir: values["project-dir"] ?? join(repo, config?.risk.promptDir ?? join(PROJECT_DIR, "prompts")),
           allowReplace: config?.prompts.allowReplace,
         });
         out(showPrompt(set, positionals[1], { harness: values.harness as Harness | undefined }));
@@ -186,13 +193,13 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       case "export": {
         const id = needRun();
         if (!values.out) throw new UsageError(`usage: software-factory ${known.usage}`);
-        const m = exportRun(store, id, resolve(env.cwd, values.out), { redaction: redaction(configFile, env), includeSessions: values["include-sessions"] });
+        const m = exportRun(store, id, resolve(env.cwd, values.out), { redaction: redaction(resolveOpts, env), includeSessions: values["include-sessions"] });
         out(`exported ${m.files.length} files to ${resolve(env.cwd, values.out)}; redactions: ${JSON.stringify(m.redactions)}; sessions ${m.sessionsIncluded ? "included" : "not included"}`);
         return 0;
       }
       case "archive": {
         const id = needRun();
-        const a = archiveRun(store, id, join(await factoryDir(repo), "archive"), { redaction: redaction(configFile, env), includeSessions: values["include-sessions"] });
+        const a = archiveRun(store, id, join(await factoryDir(repo), "archive"), { redaction: redaction(resolveOpts, env), includeSessions: values["include-sessions"] });
         out(`archived to ${a.dir}; sessions ${a.manifest.sessionsIncluded ? "included" : "not included"}`);
         return 0;
       }
@@ -230,8 +237,8 @@ async function repoRoot(dir: string): Promise<string> {
   }
 }
 
-function redaction(configFile: string, env: CliEnv) {
-  const config: Config | undefined = existsSync(configFile) ? loadConfig(configFile) : undefined;
+function redaction(opts: ResolveOptions, env: CliEnv) {
+  const config: Config | undefined = resolveConfig(opts, true)?.config;
   return { patterns: config?.trace.redactPatterns, envNames: config?.trace.redactEnv, env: env.parentEnv };
 }
 

@@ -51,6 +51,8 @@ export interface DriveDeps {
   clock?: () => Date;
   /** A directory of user prompt files; the per-user default when unset. */
   userPromptDir?: string;
+  /** Settings the project configuration sets less strictly than the user's, shown at the plan gate. */
+  loosened?: string[];
   openspecBin?: string;
   verifyTimeoutMs?: number;
   stepTimeoutMs?: number;
@@ -141,7 +143,7 @@ export async function drive(deps: DriveDeps, runId: string): Promise<Run> {
 
       case "awaiting_plan_approval": {
         const r = await planGate({
-          store, runId, workspace: ws, change: run.change!, channel: deps.channel, log, notes: prompts.describeCustomizations(),
+          store, runId, workspace: ws, change: run.change!, channel: deps.channel, log, notes: prompts.describeCustomizations(), loosened: deps.loosened,
         });
         if (!r.approved) {
           // Keep the human's reason for the next planning attempt, and start it from a clean plan directory.

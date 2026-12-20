@@ -54,6 +54,10 @@ function scripted(...decisions: (ApprovalDecision | ((r: ApprovalRequest) => App
 describe("computed risk", () => {
   const level = (f: Partial<RiskFacts>) => computeRisk({ ...quiet, ...f }, risk);
   it("is low for a small, ordinary change", () => expect(level({})).toEqual({ level: "low", reasons: [] }));
+  it("treats the project configuration file as sensitive by default", () => {
+    expect(level({ changedPaths: [".software-factory/config.json"] }).level).toBe("high");
+    expect(level({ changedPaths: [".software-factory/config.local.json"] }).level).toBe("high");
+  });
   it("is high for a sensitive path", () => {
     for (const p of ["src/auth/login.ts", "db/migrations/001.sql", ".github/workflows/ci.yml", "config/.env.production", "infra/main.tf", "src/payment_secret.ts"]) {
       expect(level({ changedPaths: [p] }).level, p).toBe("high");
@@ -61,7 +65,7 @@ describe("computed risk", () => {
     expect(level({ changedPaths: ["src/author.ts"] }).level).toBe("low"); // "auth" in a word is not the auth directory
   });
   it("is high for the project prompt directory", () => {
-    const r = level({ changedPaths: [".factory/prompts/coder.md"] });
+    const r = level({ changedPaths: [".software-factory/prompts/coder.md"] });
     expect(r.level).toBe("high");
     expect(r.reasons[0]!.why).toContain("project prompts");
   });
