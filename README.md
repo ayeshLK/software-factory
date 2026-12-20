@@ -21,10 +21,10 @@ Status: early development. Specs live in `openspec/specs/`; the design behind th
 
 ## Install
 
-Not on npm yet. Once released, the package is `@software-factory/software-factory` and installs the `software-factory` command:
+Not on npm yet. Once released, the package is `@ai-software-factory/software-factory` and installs the `software-factory` command:
 
 ```sh
-npm install -g @software-factory/software-factory
+npm install -g @ai-software-factory/software-factory
 software-factory --help
 ```
 

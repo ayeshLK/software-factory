@@ -56,7 +56,7 @@ describe("package metadata for publishing", () => {
 
   it("is public, named in the organization scope and declares its source", () => {
     expect(pkg.private).toBeUndefined();
-    expect(pkg.name).toBe("@software-factory/software-factory");
+    expect(pkg.name).toBe("@ai-software-factory/software-factory");
     expect(pkg.publishConfig).toEqual({ access: "public" });
     expect(obj(pkg.repository).url).toBe("git+https://github.com/ayeshLK/software-factory.git");
   });

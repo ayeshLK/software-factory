@@ -5,7 +5,7 @@
 - The package is `private`, version `0.0.0`, with no tag, changelog or `repository` field. `files` already limits the archive to `dist`, `assets`, `LICENSE` and `README.md`, and CI smoke-tests the packed archive.
 - `master` is protected by a ruleset (pull request required, `gate` required, admin bypass through pull requests only). Merge commits, squash and rebase are all currently allowed, and the commit history is not conventional (none of 29 commits).
 - The maintainer already runs a release-please setup in another repository (two manual workflows, protected release environment, signed Go binaries). This design reuses its shape and drops what only a native-binary product needs.
-- npm trusted publishing (OIDC) can only be configured for a package that already exists, needs npm 11.15 or newer and Node 22.14 or newer, and a new configuration must complete a first successful publish within 2 days. `software-factory` is taken on npm by an unrelated project; the scope `@software-factory` requires creating an npm organization.
+- npm trusted publishing (OIDC) can only be configured for a package that already exists, needs npm 11.15 or newer and Node 22.14 or newer, and a new configuration must complete a first successful publish within 2 days. `software-factory` is taken on npm by an unrelated project; the scope `@ai-software-factory` is the npm organization created for the project.
 
 ## Goals / Non-Goals
 
@@ -25,7 +25,7 @@
 
 **3. Publish order and retry.** Inside the `release` environment job: build, `npm publish` with provenance, then create the GitHub release at the release commit and flip the pull request label from pending to tagged. If a step fails, rerunning the workflow skips what is already done (a version already on npm is treated as published, a release that exists is edited, not recreated). npm goes first because an npm version cannot be unpublished or replaced, while a GitHub release can be retried. The verify job builds the archive without a dependency cache, so a poisoned cache cannot reach what is published (CodeQL flagged this on the first pull request run). Because code scanning also flags running code from a revision taken from another job's output in a write-capable workflow, the verify job checks out `master` and moves to the release commit only after proving it is a 40-character hash that is an ancestor of `master`.
 
-**4. One package named `@software-factory/software-factory`, command `software-factory`.** Users install once; a future UI ships inside this package as a subcommand, so upgrading is the only step. Splitting into several packages later would break that promise and counts as a major change. The npm organization `software-factory` is created by the maintainer.
+**4. One package named `@ai-software-factory/software-factory`, command `software-factory`.** Users install once; a future UI ships inside this package as a subcommand, so upgrading is the only step. Splitting into several packages later would break that promise and counts as a major change. The npm organization `software-factory` is created by the maintainer.
 
 **5. npm authentication through trusted publishing.** The workflow needs `id-token: write` in the publish job only, a recent Node and npm, and the trusted publisher configured on npm for this repository, the `release-publish.yml` workflow and the `release` environment. Provenance is attached automatically for a public repository. Alternative: a stored `NPM_TOKEN`; rejected because it is a long-lived credential that can publish anything.
 

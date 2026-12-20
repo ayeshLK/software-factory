@@ -34,12 +34,12 @@ Releases are deliberate. Merging a pull request never publishes anything: a rele
 
 Nothing here is done by the workflows, and each GitHub settings step is applied only on purpose (see `docs/repository-settings.md`).
 
-1. **npm organization.** Create the organization `software-factory` on npmjs.com (free for public packages) and turn on two-factor authentication for your account.
-2. **Placeholder package.** npm trusted publishing can only be configured for a package that already exists, so publish a tiny placeholder once from your own machine. In an empty temporary directory (not this repository) create a `package.json` with name `@software-factory/software-factory`, version `0.0.1`, a description saying it is a placeholder, license `Apache-2.0` and the repository URL, plus a one-line `README.md`; then:
+1. **npm organization.** Create the organization `ai-software-factory` on npmjs.com (free for public packages) and turn on two-factor authentication for your account.
+2. **Placeholder package.** npm trusted publishing can only be configured for a package that already exists, so publish a tiny placeholder once from your own machine. In an empty temporary directory (not this repository) create a `package.json` with name `@ai-software-factory/software-factory`, version `0.0.1`, a description saying it is a placeholder, license `Apache-2.0` and the repository URL, plus a one-line `README.md`; then:
    ```sh
    npm login
    npm publish --access public
-   npm deprecate "@software-factory/software-factory@0.0.1" "Placeholder. Use a later version."
+   npm deprecate "@ai-software-factory/software-factory@0.0.1" "Placeholder. Use a later version."
    ```
 3. **Release token.** Create a fine-grained personal access token: resource owner is your account, repository access is **this repository only**, repository permissions are **Contents: read and write** and **Pull requests: read and write**, and **nothing else, in particular not Workflows** (without it a leaked token cannot change workflow files). Expire it within 90 days. Store it as the secret `RELEASE_PLEASE_TOKEN` in the `release-prepare` environment. If the first Prepare run fails while labelling the pull request, add **Issues: read and write**; that is the one permission not yet confirmed.
 4. **Environments** (Settings, Environments): `release-prepare` (deployment branches: `master` only; no reviewers) holding the token, and `release` (deployment branches: `master` only; you as required reviewer, with "prevent self-review" off since you are the only reviewer).

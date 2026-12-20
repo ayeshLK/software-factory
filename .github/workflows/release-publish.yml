@@ -41,7 +41,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  PACKAGE: "@software-factory/software-factory"
+  PACKAGE: "@ai-software-factory/software-factory"
 
 jobs:
   resolve:
