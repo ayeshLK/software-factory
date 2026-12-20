@@ -25,12 +25,12 @@
 
 ## 4. Harness adapters and roles
 
-- [ ] 4.1 Implement the adapter interface and the Claude Code adapter (invocation, privilege restriction, system prompt, result, exit status, pre-assigned session id) and verify with an integration test against a stub harness binary plus a manual run against the real CLI
-- [ ] 4.2 Implement the Codex adapter (sandbox mode per role, model arg, result, session id capture) and verify with the same stub-based integration test plus a manual run
-- [ ] 4.3 Implement the role registry with planner, coder, reviewer and approver contracts and the role-to-harness-and-model binding, and verify tests cover rejecting an unknown harness and reporting a missing or logged-out harness before a run starts
-- [ ] 4.4 Implement the agent environment allow-list and verify a test that a non-allow-listed variable is absent in the child process
-- [ ] 4.5 Implement post-step path privilege checks (planner: plan directory only; reviewer: tests only; coder: not the plan) and verify tests for each violation case
-- [ ] 4.6 Record the session reference on every agent step (null when none) and the end-of-run existence check, and verify tests cover a null reference and a deleted session file
+- [x] 4.1 Implement the adapter interface and the Claude Code adapter (invocation, privilege restriction, system prompt, result, exit status, pre-assigned session id) and verify with an integration test against a stub harness binary plus a manual run against the real CLI
+- [x] 4.2 Implement the Codex adapter (sandbox mode per role, model arg, result, session id capture) and verify with the same stub-based integration test plus a manual run
+- [x] 4.3 Implement the role registry with planner, coder, reviewer and approver contracts and the role-to-harness-and-model binding, and verify tests cover rejecting an unknown harness and reporting a missing or logged-out harness before a run starts
+- [x] 4.4 Implement the agent environment allow-list and verify a test that a non-allow-listed variable is absent in the child process
+- [x] 4.5 Implement post-step path privilege checks (planner: plan directory only; reviewer: tests only; coder: not the plan) and verify tests for each violation case
+- [x] 4.6 Record the session reference on every agent step (null when none) and the end-of-run existence check, and verify tests cover a null reference and a deleted session file
 
 ## 5. Workspace and shipping
 

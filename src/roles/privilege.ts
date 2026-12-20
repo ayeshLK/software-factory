@@ -1,0 +1,89 @@
+// Copyright 2026 Ayesh Almeida
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { runCommand } from "../platform/index.js";
+import type { RoleDefinition } from "./registry.js";
+
+export interface PathRules {
+  /** Directory that holds the plan, relative to the workspace root. */
+  planDir: string;
+  /** Extra patterns that mark a file as a test file. */
+  testPatterns?: RegExp[];
+}
+
+const DEFAULT_TEST_PATTERNS = [
+  /(^|\/)(tests?|__tests__|spec|specs)\//i,
+  /\.(test|spec)\.[^/]+$/i,
+  /(^|\/)test_[^/]+$/i,
+  /_test\.[^/]+$/i,
+  /(^|\/)conftest\.py$/,
+];
+
+export function isTestFile(path: string, rules: PathRules): boolean {
+  return [...DEFAULT_TEST_PATTERNS, ...(rules.testPatterns ?? [])].some((re) => re.test(path));
+}
+
+function inPlanDir(path: string, rules: PathRules): boolean {
+  const dir = rules.planDir.replace(/\/+$/, "");
+  return path === dir || path.startsWith(`${dir}/`);
+}
+
+export interface PrivilegeViolation {
+  role: string;
+  path: string;
+  rule: string;
+}
+
+/** Pure check of which changed paths a role was not allowed to touch. */
+export function findViolations(role: RoleDefinition, changed: string[], rules: PathRules): PrivilegeViolation[] {
+  const bad = (path: string, rule: string) => ({ role: role.name, path, rule });
+  switch (role.writes) {
+    case "plan-directory":
+      return changed.filter((p) => !inPlanDir(p, rules)).map((p) => bad(p, `${role.name} may only write ${rules.planDir}/`));
+    case "tests":
+      return changed.filter((p) => !isTestFile(p, rules)).map((p) => bad(p, `${role.name} may only write test files`));
+    case "anything-but-plan":
+      return changed.filter((p) => inPlanDir(p, rules)).map((p) => bad(p, `${role.name} may not change the plan`));
+    case "nothing":
+      return changed.map((p) => bad(p, `${role.name} may not write anything`));
+  }
+}
+
+export type Snapshot = Map<string, string>;
+
+/** Hash of every path git reports as changed or untracked, so a step's own changes can be told apart from earlier ones. */
+export async function snapshot(cwd: string): Promise<Snapshot> {
+  const r = await runCommand("git", ["status", "--porcelain", "-z", "--untracked-files=all"], { cwd });
+  if (r.code !== 0) throw new Error(`git status failed in ${cwd}: ${r.stderr.trim()}`);
+  const parts = r.stdout.split("\0").filter(Boolean);
+  const snap: Snapshot = new Map();
+  for (let i = 0; i < parts.length; i++) {
+    const entry = parts[i]!;
+    const status = entry.slice(0, 2);
+    const path = entry.slice(3);
+    if (status[0] === "R" || status[0] === "C") i++; // the next entry is the original path
+    const file = join(cwd, path);
+    snap.set(path, existsSync(file) ? createHash("sha256").update(readFileSync(file)).digest("hex") : "<deleted>");
+  }
+  return snap;
+}
+
+/** Paths whose content differs between two snapshots. */
+export function changedBetween(before: Snapshot, after: Snapshot): string[] {
+  const paths = new Set([...before.keys(), ...after.keys()]);
+  return [...paths].filter((p) => (before.get(p) ?? "<clean>") !== (after.get(p) ?? "<clean>")).sort();
+}

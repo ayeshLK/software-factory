@@ -20,6 +20,8 @@ export interface RunOptions {
   env?: Record<string, string | undefined>;
   input?: string;
   timeoutMs?: number;
+  /** Called for each complete stdout line as it arrives. */
+  onStdoutLine?: (line: string) => void;
 }
 
 export interface RunResult {
@@ -47,7 +49,19 @@ export function runCommand(command: string, args: string[], options: RunOptions 
           child.kill("SIGKILL");
         }, options.timeoutMs)
       : undefined;
-    child.stdout.on("data", (d: Buffer) => (stdout += d.toString()));
+    let pending = "";
+    child.stdout.on("data", (d: Buffer) => {
+      const text = d.toString();
+      stdout += text;
+      if (options.onStdoutLine) {
+        pending += text;
+        let i: number;
+        while ((i = pending.indexOf("\n")) !== -1) {
+          options.onStdoutLine(pending.slice(0, i));
+          pending = pending.slice(i + 1);
+        }
+      }
+    });
     child.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
     child.on("error", (err) => {
       if (timer) clearTimeout(timer);
@@ -55,6 +69,7 @@ export function runCommand(command: string, args: string[], options: RunOptions 
     });
     child.on("close", (code, signal) => {
       if (timer) clearTimeout(timer);
+      if (pending && options.onStdoutLine) options.onStdoutLine(pending);
       resolve({ code, signal, stdout, stderr, timedOut });
     });
     child.stdin.on("error", () => undefined);

@@ -6,7 +6,7 @@ Findings from the group 2 spikes, verified on 2026-12-20 against Claude Code 2.1
 
 | Need | Mechanism |
 |---|---|
-| Non-interactive run | `-p "<prompt>"`; prompt may also come on stdin |
+| Non-interactive run | `-p` with the prompt on stdin (verified; avoids argument-length limits) |
 | Choose the session id up front | `--session-id <uuid>`; the JSON result echoes the same `session_id` |
 | Machine-readable result | `--output-format json`: `result`, `session_id`, `total_cost_usd`, `usage`, `num_turns`, `is_error`, `permission_denials`, `duration_ms` |
 | Model | `--model <alias or id>`; aliases such as `opus`, `sonnet`, `haiku` work, or a full ID such as `claude-opus-5-5` |
@@ -32,7 +32,7 @@ Implications: cost and token usage come straight from the result; the session id
 | Plain folders | `--skip-git-repo-check` |
 | System prompt | No flag; prepend role text to the prompt (or use project instructions files) |
 | Usage | `turn.completed` carries token counts; there is no cost field, so cost must be estimated from tokens or left null |
-| Resume | `codex exec resume <id>` / `--last` |
+| Resume | `codex exec resume <id>` / `--last`. It has no `--sandbox` flag, so a resumed thread keeps its original sandbox: only resume within the same role and privilege |
 | Session log | `~/.codex/sessions/YYYY/MM/DD/rollout-<timestamp>-<thread_id>.jsonl` |
 | Approvals | `exec` rejects approval requests instead of prompting, so a role never blocks on a human |
 
