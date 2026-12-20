@@ -19,9 +19,9 @@
 
 ## 3. Dependency updates and repository protection files
 
-- [ ] 3.1 Add `.github/dependabot.yml` for `npm` and `github-actions` per the design (weekly, grouped, `zod` separate, majors one each, cooldown, open-PR limit, no auto-merge)
-- [ ] 3.2 Add `.github/rulesets/master.json` per the design and a short `docs/repository-settings.md` listing the ruleset, the settings to enable (secret scanning, push protection, Dependabot alerts, private vulnerability reporting) and the order to apply them
-- [ ] 3.3 Add README badges: CI, scheduled audit, Scorecard, last commit, license, supported Node range
+- [x] 3.1 Add `.github/dependabot.yml` for `npm` and `github-actions` per the design (weekly, grouped, `zod` separate, majors one each, cooldown, open-PR limit, no auto-merge)
+- [x] 3.2 Add `.github/rulesets/master.json` per the design and a short `docs/repository-settings.md` listing the ruleset, the settings to enable (secret scanning, push protection, Dependabot alerts, private vulnerability reporting) and the order to apply them
+- [x] 3.3 Add README badges: CI, scheduled audit, Scorecard, last commit, license, supported Node range
 
 ## 4. Verification
 
