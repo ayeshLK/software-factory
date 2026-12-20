@@ -46,6 +46,8 @@ Nothing here is done by the workflows, and each GitHub settings step is applied 
 5. **Merge settings and ruleset:** squash only, with the pull request title and description as the commit message; then apply the updated ruleset. See `docs/repository-settings.md`.
 6. **Trusted publisher on npm, right before the first real release.** A new trusted publisher configuration expires if its first successful publish does not happen within 2 days, so do this step only when you are about to run "Publish release" for the first time (after step 4 of "Every release"). In the package's settings on npmjs.com, or with `npm trust` (npm 11.15 or newer and two-factor authentication), configure GitHub Actions with: repository `ayeshLK/software-factory`, workflow file `release-publish.yml`, environment `release`, and permission to publish: tick **`npm publish`** under Allowed actions (the workflow runs a plain `npm publish`, and it is not on by default). Check `npm trust github --help` for the exact flags; they are not exercised by this repository's tests. Field values are case sensitive and npm does not validate them when saving.
 
+7. **After the first successful publish, lock the package down.** In the package's settings on npmjs.com, set Publishing access to "Require two-factor authentication and disallow tokens". Trusted publishing keeps working, and no token can publish any more.
+
 After the first real release the placeholder is just an old, deprecated version. Later releases need none of the steps above.
 
 ## When something goes wrong
@@ -54,6 +56,7 @@ After the first real release the placeholder is just an old, deprecated version.
 - **A bad version reached npm:** published versions cannot be replaced. Fix forward with a new release and mark the bad one with `npm deprecate`.
 - **"Expected exactly one merged release pull request":** none is labelled `autorelease: pending` (run Prepare release and merge its pull request) or more than one is (finish or close the older release pull request).
 - **Prepare release says the token is required, or fails to authenticate:** the token is missing, expired or revoked. Create a new one as in step 3 and update the environment secret.
+- **Publish release is refused creating the tag or release ("Resource not accessible by integration"):** the workflow token seems unable to create a tag at a commit whose workflow files differ from `master`'s, which happens once a workflow change has merged after the release commit (the cause is not documented by GitHub, only observed). Publish soon after merging the release pull request. If it still happens, push the tag once by hand with your own credentials (`git tag vX.Y.Z <release commit>`, `git push origin vX.Y.Z`; check that the commit is on `master`) and run "Publish release" again: it reuses a tag at the reviewed commit and only creates the release and the label. The npm part is already done on a rerun.
 - **npm refuses to publish (authentication or "not a trusted publisher"):** the trusted publisher is missing, expired, or does not match the repository, workflow file name or environment name exactly.
 
 ## The release token
