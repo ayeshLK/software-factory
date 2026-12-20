@@ -52,12 +52,12 @@
 
 ## 7. Verification gates
 
-- [ ] 7.1 Implement pinned verification commands (proposal, human approval, execution by exit status, immutability after approval) and verify tests for substitution attempts and human edits
-- [ ] 7.2 Implement the tests-ran rule (zero exit plus test files in the change) and verify the zero-exit-without-tests case fails
-- [ ] 7.3 Implement spec immutability by content hash after every agent step and verify a test where an agent edits the plan
-- [ ] 7.4 Define the scenario ID format and claim convention, implement the deterministic traceability gate and verify tests for unclaimed and failing-but-claimed scenarios
-- [ ] 7.5 Implement the red-then-green flow (reviewer writes acceptance tests first, they must fail before the coder, pass after, and a test passing on empty code is rejected) and verify with a fixture project and stub agents
-- [ ] 7.6 Implement the reviewer diff review with a structured verdict and retry feedback to the coder, and verify tests for reject and approve paths
+- [x] 7.1 Implement pinned verification commands (proposal, human approval, execution by exit status, immutability after approval) and verify tests for substitution attempts and human edits
+- [x] 7.2 Implement the tests-ran rule (zero exit plus test files in the change) and verify the zero-exit-without-tests case fails
+- [x] 7.3 Implement spec immutability by content hash after every agent step and verify a test where an agent edits the plan
+- [x] 7.4 Define the scenario ID format and claim convention, implement the deterministic traceability gate and verify tests for unclaimed and failing-but-claimed scenarios
+- [x] 7.5 Implement the red-then-green flow (reviewer writes acceptance tests first, they must fail before the coder, pass after, and a test passing on empty code is rejected) and verify with a fixture project and stub agents
+- [x] 7.6 Implement the reviewer diff review with a structured verdict and retry feedback to the coder, and verify tests for reject and approve paths
 
 ## 8. Approval policy
 

@@ -33,7 +33,7 @@ const HARNESS_PREFIXES: Record<Harness, string[]> = {
  * Build the environment an agent process receives: an allow-list, never the whole parent environment.
  * `extra` adds exact variable names the user opted in to.
  */
-export function buildEnv(parent: NodeJS.ProcessEnv, harness: Harness, extra: readonly string[] = []): Record<string, string> {
+export function buildEnv(parent: NodeJS.ProcessEnv, harness: Harness | undefined, extra: readonly string[] = []): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(parent)) {
     if (v === undefined) continue;
@@ -41,7 +41,7 @@ export function buildEnv(parent: NodeJS.ProcessEnv, harness: Harness, extra: rea
       ALLOWED.has(k) ||
       extra.includes(k) ||
       PREFIXES.some((p) => k.startsWith(p)) ||
-      HARNESS_PREFIXES[harness].some((p) => k.startsWith(p));
+      (harness !== undefined && HARNESS_PREFIXES[harness].some((p) => k.startsWith(p)));
     if (ok) out[k] = v;
   }
   return out;

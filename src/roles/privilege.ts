@@ -34,6 +34,8 @@ const DEFAULT_TEST_PATTERNS = [
 ];
 
 export function isTestFile(path: string, rules: PathRules): boolean {
+  // Nothing under the plan directory is a test, even where its layout looks like one (OpenSpec keeps requirements in specs/).
+  if (inPlanDir(path, rules)) return false;
   return [...DEFAULT_TEST_PATTERNS, ...(rules.testPatterns ?? [])].some((re) => re.test(path));
 }
 

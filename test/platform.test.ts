@@ -44,6 +44,15 @@ describe("platform.runCommand", () => {
   });
 });
 
+describe("platform.runCommand timeouts", () => {
+  it("returns promptly and kills the whole process tree, not just the shell", async () => {
+    const started = Date.now();
+    const r = await runCommand("sh", ["-c", "sleep 30 & sleep 30"], { timeoutMs: 300 });
+    expect(r.timedOut).toBe(true);
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+});
+
 describe("runtime API isolation", () => {
   it("only src/platform imports child_process or uses file watching", () => {
     const offenders = sourceFiles("src")

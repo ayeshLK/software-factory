@@ -61,6 +61,20 @@ After plan approval the factory SHALL detect any change to the approved plan con
 - **WHEN** the hash of the approved plan differs after an agent step
 - **THEN** the run stops, the change is reported, and the step's result is discarded
 
+### Requirement: Protected acceptance tests
+After the acceptance tests are accepted, the factory SHALL prevent the coder from changing or deleting them, and SHALL restore any that were changed.
+
+#### Scenario: Coder weakens an acceptance test
+- **WHEN** a coder step changes an acceptance test file
+- **THEN** the factory restores the file, fails the attempt and tells the coder the tests are protected
+
+### Requirement: Plan is never a test location
+The factory SHALL NOT classify any file under the plan directory as a test file, so a role allowed to write tests cannot write the plan.
+
+#### Scenario: Reviewer writes a plan spec
+- **WHEN** a reviewer step changes a file under the plan directory whose path looks like a test directory
+- **THEN** the factory treats it as a privilege violation
+
 ### Requirement: Reviewer diff review
 After the gates pass, the reviewer SHALL review the diff for quality, security and scope creep and SHALL return a structured verdict that the factory records.
 

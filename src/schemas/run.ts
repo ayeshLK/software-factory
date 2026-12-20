@@ -48,6 +48,17 @@ export const WorkspaceSchema = z.object({
 });
 export type Workspace = z.infer<typeof WorkspaceSchema>;
 
+export const PinnedCommandSchema = z.object({ name: z.string().min(1), command: z.string().min(1) });
+export type PinnedCommand = z.infer<typeof PinnedCommandSchema>;
+
+export const PlanApprovalSchema = z.object({
+  change: z.string().min(1),
+  contentHash: z.string().min(1),
+  approvedAt: z.string().min(1),
+  approvedBy: z.string().min(1),
+});
+export type PlanApproval = z.infer<typeof PlanApprovalSchema>;
+
 export const RunSchema = z.object({
   version: z.literal(1),
   id: z.string().min(1),
@@ -59,6 +70,9 @@ export const RunSchema = z.object({
   /** Where the run goes when a human resolves awaiting_human. */
   resumeTo: RunState.optional(),
   workspace: WorkspaceSchema.optional(),
+  /** Set once, when a human approves the plan. Agents have no access to run state. */
+  approval: PlanApprovalSchema.optional(),
+  pinnedCommands: z.array(PinnedCommandSchema).optional(),
   tasks: z.array(TaskRecordSchema),
   calls: z.number().int().nonnegative(),
 });

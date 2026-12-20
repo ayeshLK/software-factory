@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { runCommand } from "../src/platform/index.js";
-import { changedBetween, findViolations, snapshot, type PathRules } from "../src/roles/privilege.js";
+import { changedBetween, findViolations, isTestFile, snapshot, type PathRules } from "../src/roles/privilege.js";
 import { defaultRegistry } from "../src/roles/registry.js";
 
 const rules: PathRules = { planDir: "openspec" };
@@ -35,6 +35,13 @@ describe("path privileges", () => {
 
   it("rejects a coder step that changes the plan, but allows source and tests", () => {
     expect(paths("coder", ["src/a.ts", "test/a.test.ts", "openspec/changes/x/tasks.md"])).toEqual(["openspec/changes/x/tasks.md"]);
+  });
+
+  it("never lets the reviewer write the plan, even where the plan's layout looks like a test directory", () => {
+    const planSpec = "openspec/changes/add-slugify/specs/text-utils/spec.md";
+    expect(isTestFile(planSpec, rules)).toBe(false);
+    expect(isTestFile("specs/user_spec.rb", rules)).toBe(true); // a real specs/ test directory outside the plan
+    expect(paths("reviewer", [planSpec, "test/a.test.ts"])).toEqual([planSpec]);
   });
 
   it("lets the approver write nothing", () => {

@@ -51,6 +51,13 @@ Planner gates are generic: touched only the plan directory, passes the validator
 - **Traceability:** each test claims scenario IDs through a convention given in the generic prompt (name or marker). The factory checks that every scenario ID is claimed by a passing test. The LLM reviewer only judges assertion quality and reviews the diff.
 - **Spec immutability:** content-hash check of the approved plan after every agent step.
 - **Path privileges:** post-run diff checks per role (planner: plan directory only; reviewer: tests only; coder: not the plan).
+Decisions made while building this:
+- **Scenario ids** are `<requirement slug>/<scenario slug>`, derived from the plan's names. A test claims one with `scenario: <id>` in its name or a nearby comment, in any language; one occurrence may list several ids. Plan files are never treated as tests, even where their layout looks like a test directory.
+- **Red** is judged at suite level: with the reviewer's acceptance tests added, at least one pinned command must fail. A suite that passes means the tests do not discriminate. Per-test red would need per-framework output parsing, which the factory deliberately avoids.
+- **Claimed-and-failing** is attributed from the failing output (a claimed id that appears in it); when none can be attributed, every claimed scenario is reported unverified, since the suite is red.
+- **Acceptance tests are protected:** the coder cannot change them, and the factory restores them if it tries.
+- **The reviewer in the verify phase cannot be stopped from reading implementation files** by the harness restriction alone (it needs read access to see project conventions). That is enforced by instruction and by the red gate, not by a mechanism.
+- Verification commands run in an allow-listed environment and in their own process group, so a timeout kills everything they spawned.
 Alternatives: reviewer-after-coder (blind verifier) was considered; red/green was chosen for a clearer coder target and independence from the coder's own tests.
 
 ### D6. Approver is deterministic policy

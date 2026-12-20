@@ -39,6 +39,9 @@ export function runCommand(command: string, args: string[], options: RunOptions 
       cwd: options.cwd,
       env: options.env as NodeJS.ProcessEnv | undefined,
       stdio: ["pipe", "pipe", "pipe"],
+      // Own process group, so a timeout can kill the command and everything it spawned (a killed shell alone
+      // would leave its children holding the output pipes open).
+      detached: process.platform !== "win32",
     });
     let stdout = "";
     let stderr = "";
@@ -46,7 +49,7 @@ export function runCommand(command: string, args: string[], options: RunOptions 
     const timer = options.timeoutMs
       ? setTimeout(() => {
           timedOut = true;
-          child.kill("SIGKILL");
+          killTree(child.pid, () => child.kill("SIGKILL"));
         }, options.timeoutMs)
       : undefined;
     let pending = "";
@@ -89,6 +92,18 @@ export function runInteractive(command: string, args: string[], options: { cwd?:
     child.on("error", reject);
     child.on("close", (code, signal) => resolve({ code, signal }));
   });
+}
+
+function killTree(pid: number | undefined, fallback: () => void): void {
+  if (pid !== undefined && process.platform !== "win32") {
+    try {
+      process.kill(-pid, "SIGKILL");
+      return;
+    } catch {
+      // the group is already gone
+    }
+  }
+  fallback();
 }
 
 export interface Watcher {

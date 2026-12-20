@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { runCommand } from "../platform/index.js";
 import type { Workspace } from "../schemas/run.js";
@@ -116,4 +116,36 @@ export async function reuseWorkspace(ws: Workspace): Promise<Workspace> {
 export async function commitSubjects(ws: Workspace): Promise<string[]> {
   const out = await git(ws.path, ["log", "--format=%s", `${ws.baseCommit}..HEAD`]);
   return out ? out.split("\n").reverse() : [];
+}
+
+/**
+ * Undo changes to specific paths.
+ * - source "head": back to the last commit; files that are not in it are removed.
+ * - source "index": back to what is staged (the state the factory staged for review); files not staged are removed.
+ */
+export async function revertPaths(ws: Workspace, paths: readonly string[], source: "head" | "index" = "head"): Promise<void> {
+  for (const p of paths) {
+    if (source === "head") {
+      const inHead = await runCommand("git", ["cat-file", "-e", `HEAD:${p}`], { cwd: ws.path });
+      if (inHead.code === 0) {
+        await git(ws.path, ["checkout", "HEAD", "--", p]);
+        continue;
+      }
+      await runCommand("git", ["rm", "--cached", "-q", "-f", "--ignore-unmatch", "--", p], { cwd: ws.path });
+    } else {
+      const staged = await runCommand("git", ["ls-files", "--error-unmatch", "--", p], { cwd: ws.path });
+      if (staged.code === 0) {
+        await git(ws.path, ["checkout", "--", p]);
+        continue;
+      }
+    }
+    rmSync(join(ws.path, p), { force: true, recursive: true });
+  }
+}
+
+/** Everything changed since HEAD, as one diff, including new files. Truncated for an agent's context. */
+export async function diffForReview(ws: Workspace, maxChars = 60_000): Promise<string> {
+  await git(ws.path, ["add", "-A"]);
+  const diff = await git(ws.path, ["diff", "--cached", "HEAD"]);
+  return diff.length > maxChars ? `${diff.slice(0, maxChars)}\n... (diff truncated at ${maxChars} characters)` : diff;
 }
