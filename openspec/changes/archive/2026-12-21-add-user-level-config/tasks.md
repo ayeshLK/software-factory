@@ -27,8 +27,8 @@
 ## 5. Verification and pull request
 
 - [x] 5.1 Run the full local CI, validate the change and specs with `--strict`, and try the CLI by hand: user-only config, project override, a loosening project against a strict user file, and the home-is-a-repository case in a scratch directory.
-- [ ] 5.2 With the maintainer's approval, push the branch and open a pull request with a conventional title (a `feat:` title: this is the first user-visible change for the first release); fix failures until `gate` is green; the maintainer merges.
+- [x] 5.2 With the maintainer's approval, push the branch and open a pull request with a conventional title (a `feat:` title: this is the first user-visible change for the first release); fix failures until `gate` is green; the maintainer merges.
 
 ## 6. After the merge
 
-- [ ] 6.1 Archive this change on a branch and merge it through a pull request so the specs reach `openspec/specs/`.
+- [x] 6.1 Archive this change on a branch and merge it through a pull request so the specs reach `openspec/specs/`.
