@@ -2,13 +2,13 @@
 
 ## 1. Project scaffolding
 
-- [ ] 1.1 Create the TypeScript project (strict mode, test runner, lint, build) and verify `build`, `lint` and `test` run cleanly on an empty suite
-- [ ] 1.2 Add a CI workflow running build, lint and test, and verify it passes on the scaffold
-- [ ] 1.3 Create the internal platform module that wraps process spawning and file watching, with no native addons or runtime-specific calls elsewhere, and verify with a lint rule or test that other modules do not import runtime APIs directly
-- [ ] 1.4 Add the Apache 2.0 `LICENSE` file and the `license` field in package metadata, and verify a license-detection check (or a manual compare against the canonical text) reports Apache-2.0
-- [ ] 1.5 Define the standard license header (`Copyright <year> Ayesh Almeida` plus the Apache boilerplate, year = creation year of the file) per comment syntax, add a script that adds missing headers using the current year for new files and never rewrites existing years, and add a CI check that fails on any covered file without it; verify with a fixture file missing the header (fails) and the same file after the script runs (passes)
-- [ ] 1.6 Add a CI dependency license check for Apache 2.0 compatibility and verify it fails on a fixture dependency with an incompatible license
-- [ ] 1.7 Add a short README covering install, prerequisites (Claude Code and Codex CLIs) and the project layout, and verify the documented install and `--help` commands run as written
+- [x] 1.1 Create the TypeScript project (strict mode, test runner, lint, build) and verify `build`, `lint` and `test` run cleanly on an empty suite
+- [x] 1.2 Add a CI workflow running build, lint and test, and verify it passes on the scaffold
+- [x] 1.3 Create the internal platform module that wraps process spawning and file watching, with no native addons or runtime-specific calls elsewhere, and verify with a lint rule or test that other modules do not import runtime APIs directly
+- [x] 1.4 Add the Apache 2.0 `LICENSE` file and the `license` field in package metadata, and verify a license-detection check (or a manual compare against the canonical text) reports Apache-2.0
+- [x] 1.5 Define the standard license header (`Copyright <year> Ayesh Almeida` plus the Apache boilerplate, year = creation year of the file) per comment syntax, add a script that adds missing headers using the current year for new files and never rewrites existing years, and add a CI check that fails on any covered file without it; verify with a fixture file missing the header (fails) and the same file after the script runs (passes)
+- [x] 1.6 Add a CI dependency license check for Apache 2.0 compatibility and verify it fails on a fixture dependency with an incompatible license
+- [x] 1.7 Add a short README covering install, prerequisites (Claude Code and Codex CLIs) and the project layout, and verify the documented install and `--help` commands run as written
 
 ## 2. Harness spikes (resolve design open questions before building adapters)
 

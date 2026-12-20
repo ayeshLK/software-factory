@@ -1,0 +1,34 @@
+{
+  "name": "software-factory",
+  "version": "0.0.0",
+  "description": "A spec-driven control plane that automates the development loop on top of Claude Code and Codex.",
+  "license": "Apache-2.0",
+  "author": "Ayesh Almeida",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "software-factory": "dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run --passWithNoTests",
+    "license:check": "tsx scripts/license-headers.ts --check",
+    "license:fix": "tsx scripts/license-headers.ts --fix",
+    "deps:check": "tsx scripts/check-dep-licenses.ts",
+    "ci": "npm run build && npm run typecheck && npm run lint && npm run test && npm run license:check && npm run deps:check"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "eslint": "^10.17.0",
+    "tsx": "^4.23.16",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
+  }
+}
