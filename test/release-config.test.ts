@@ -43,10 +43,11 @@ describe("release configuration", () => {
     expect(config["bootstrap-sha"]).toMatch(/^[0-9a-f]{40}$/);
   });
 
-  it("has a manifest entry for the package, below the first release", () => {
+  it("has one manifest entry for the package, equal to its version", () => {
+    // A release pull request moves both together; a hand edit of only one would make the next release wrong.
     const manifest = json(".release-please-manifest.json");
     expect(Object.keys(manifest)).toEqual(["."]);
-    expect(manifest["."]).toBe("0.0.0");
+    expect(manifest["."]).toMatch(/^\d+\.\d+\.\d+$/);
     expect(pkg.version).toBe(manifest["."]);
   });
 });
