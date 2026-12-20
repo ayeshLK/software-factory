@@ -91,6 +91,16 @@ The first attempt at this run failed before any code was written, and it is the 
 ## Not yet covered by a real run
 
 - A retry or an escalation (every gate passed first time), the reviewer rejecting, and the coder being sent back.
-- An interactive planning session, and the OpenSpec planner with the real CLI inside a run.
+- The OpenSpec planner with the real CLI inside a run.
 - The `human_plus_reviewer` path with two real people, and `gh pr create`.
 - Larger tasks: the sample was small enough that cost and time say little about real projects.
+
+## Interactive planning session (task 6.3)
+
+A person ran `scripts/spikes/plan-smoke.ts --interactive` with Claude Code (`sonnet`) on a throwaway TypeScript repo, asking for "a small text helper module with slugify and truncateWords".
+
+- The planner first explored the repository read-only (directory listing, `package.json`, `src/`), then asked **one** question, about the one thing that changed the interface: should `truncateWords` limit by word count or by characters on a word boundary. It offered both with a recommended default ("Max word count"), and the person's answer is reflected in the plan.
+- It then wrote the plan and summarised it, the assumptions and the risk. The factory's check passed on the first attempt: three requirements with 10 scenarios, four tasks with dependencies, verification commands `npm test`, `npm run lint`, `npm run typecheck` (inferred from `package.json`), risk low, and five recorded assumptions (including that the repo has no `tsconfig.json` or eslint config, so task 1.1 adds them).
+- Everything it wrote is under `openspec/` (`git status` showed only `?? openspec/`).
+- Not covered: the same session with Codex as the planner.
+

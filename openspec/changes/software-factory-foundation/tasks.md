@@ -43,7 +43,7 @@
 
 - [x] 6.1 Implement plan validation for the built-in format (requirements with scenarios and IDs, tasks, risk, verification commands, purpose statements) and verify tests per failure case in the planning spec
 - [x] 6.2 Implement the planner interface and the OpenSpec planner (detection, validate, task listing, finalize via archive) and verify against a fixture project with the OpenSpec CLI
-- [ ] 6.3 Implement the built-in interactive planner as a harness session that asks clarifying questions and writes the OpenSpec-compatible layout, and verify with a scripted harness stub plus a manual session
+- [x] 6.3 Implement the built-in interactive planner as a harness session that asks clarifying questions and writes the OpenSpec-compatible layout, and verify with a scripted harness stub plus a manual session
 - [x] 6.4 Implement headless planning that records assumptions and verify a test that no input is requested
 - [x] 6.5 Implement planner selection with auto-detect and flag override and verify tests for the three selection scenarios
 - [x] 6.6 Implement planner gates (plan directory only, valid plan, purpose present, bounded retries with validator feedback) and verify tests including retry exhaustion into awaiting human
