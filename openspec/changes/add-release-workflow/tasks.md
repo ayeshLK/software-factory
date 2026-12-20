@@ -27,7 +27,7 @@
 
 ## 5. Verification
 
-- [ ] 5.1 Run `npm run ci`, `openspec validate --strict` and zizmor locally; verify the title-check script against sample titles
+- [x] 5.1 Run `npm run ci`, `openspec validate --strict` and zizmor locally; verify the title-check script against sample titles
 - [ ] 5.2 With the maintainer's approval, push a branch and open a pull request; fix whatever the first runs report until `gate` is green
 
 ## 6. Setup and first release (each GitHub settings step needs the maintainer's explicit approval; npm and token steps are done by the maintainer)
