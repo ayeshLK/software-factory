@@ -12,4 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-export const FACTORY_VERSION = "0.0.0";
+import { readFileSync } from "node:fs";
+
+/**
+ * The package's own version, read from the `package.json` next to `dist` (or `src`), so it is the one place the
+ * release process changes and the number the CLI prints and the traces record can never drift from it.
+ */
+export const FACTORY_VERSION: string = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;

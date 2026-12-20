@@ -86,6 +86,8 @@ jobs:
           npm init -y
           npm install --no-audit --no-fund "$RUNNER_TEMP"/pack/*.tgz
           ./node_modules/.bin/software-factory --help
+          # The installed package reports the version it was built from.
+          test "$(./node_modules/.bin/software-factory --version)" = "$(node -p 'require("./node_modules/@ai-software-factory/software-factory/package.json").version')"
 
   codeql:
     runs-on: ubuntu-latest
