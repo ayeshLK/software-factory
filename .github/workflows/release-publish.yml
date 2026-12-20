@@ -158,10 +158,12 @@ jobs:
           ref: ${{ needs.resolve.outputs.commit }}
           persist-credentials: false
       # No dependency cache: this job builds the archive that gets published, so a
-      # poisoned cache must not be able to reach it.
+      # poisoned cache must not be able to reach it. Automatic caching is switched
+      # off explicitly as well.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+          package-manager-cache: false
       - run: npm ci
       - name: Run the same checks as pull request CI
         run: npm run ci
@@ -210,6 +212,7 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
+          package-manager-cache: false
       - name: Check the tools and the archive
         env:
           VERSION: ${{ needs.resolve.outputs.version }}

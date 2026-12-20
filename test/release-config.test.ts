@@ -71,6 +71,11 @@ describe("release workflows", () => {
   it("do not use a dependency cache in the publish workflow, which builds what gets published", () => {
     const workflow = readFileSync(".github/workflows/release-publish.yml", "utf8");
     expect(workflow).not.toMatch(/^\s*cache:/m);
+    // Every setup-node step switches automatic caching off, not only the build job's.
+    const setups = workflow.match(/actions\/setup-node@/g)?.length ?? 0;
+    const off = workflow.match(/package-manager-cache: false/g)?.length ?? 0;
+    expect(setups).toBeGreaterThan(0);
+    expect(off).toBe(setups);
   });
 
   it("only the publish job can publish: write and OIDC permissions appear once, in the release environment", () => {
