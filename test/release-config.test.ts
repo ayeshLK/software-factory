@@ -66,3 +66,24 @@ describe("package metadata for publishing", () => {
     expect([...(pkg.files as string[])].sort()).toEqual(["LICENSE", "README.md", "assets", "dist"]);
   });
 });
+
+describe("release workflows", () => {
+  it("do not use a dependency cache in the publish workflow, which builds what gets published", () => {
+    const workflow = readFileSync(".github/workflows/release-publish.yml", "utf8");
+    expect(workflow).not.toMatch(/^\s*cache:/m);
+  });
+
+  it("only the publish job can publish: write and OIDC permissions appear once, in the release environment", () => {
+    const workflow = readFileSync(".github/workflows/release-publish.yml", "utf8");
+    expect(workflow.match(/id-token: write/g)).toHaveLength(1);
+    expect(workflow.match(/contents: write/g)).toHaveLength(1);
+    expect(workflow).toMatch(/environment: release\n\s+permissions:\n\s+contents: write/);
+  });
+
+  it("only the prepare workflow reads the release token", () => {
+    for (const f of ["ci.yml", "scheduled.yml", "release-publish.yml"]) {
+      expect(readFileSync(`.github/workflows/${f}`, "utf8"), f).not.toContain("RELEASE_PLEASE_TOKEN");
+    }
+    expect(readFileSync(".github/workflows/release-prepare.yml", "utf8")).toContain("environment: release-prepare");
+  });
+});
