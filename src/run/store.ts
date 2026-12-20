@@ -14,7 +14,7 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { RunSchema, type Run, type RunState } from "../schemas/run.js";
+import { RunSchema, type Run, type RunState, type Workspace } from "../schemas/run.js";
 import { isTerminal, newRun, transition, type TransitionOptions } from "./state.js";
 
 export class RunNotFoundError extends Error {}
@@ -51,6 +51,10 @@ export class RunStore {
     writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n");
     renameSync(tmp, file);
     return next;
+  }
+
+  setWorkspace(id: string, workspace: Workspace): Run {
+    return this.save({ ...this.load(id), workspace });
   }
 
   /** Change state and persist it. */

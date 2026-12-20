@@ -38,6 +38,16 @@ export const TaskRecordSchema = z.object({
 });
 export type TaskRecord = z.infer<typeof TaskRecordSchema>;
 
+export const WorkspaceSchema = z.object({
+  repo: z.string().min(1),
+  path: z.string().min(1),
+  branch: z.string().min(1),
+  /** Branch the run started from; the pull request targets it. */
+  baseBranch: z.string().min(1),
+  baseCommit: z.string().min(1),
+});
+export type Workspace = z.infer<typeof WorkspaceSchema>;
+
 export const RunSchema = z.object({
   version: z.literal(1),
   id: z.string().min(1),
@@ -48,6 +58,7 @@ export const RunSchema = z.object({
   reason: z.string().optional(),
   /** Where the run goes when a human resolves awaiting_human. */
   resumeTo: RunState.optional(),
+  workspace: WorkspaceSchema.optional(),
   tasks: z.array(TaskRecordSchema),
   calls: z.number().int().nonnegative(),
 });

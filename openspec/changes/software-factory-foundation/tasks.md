@@ -34,10 +34,10 @@
 
 ## 5. Workspace and shipping
 
-- [ ] 5.1 Implement worktree-and-branch creation per run, leaving the user's working tree untouched, and verify tests cover a dirty main tree and a non-repository directory
-- [ ] 5.2 Implement the commit per completed task and exclusion of abandoned work, and verify a test with one passing and one abandoned task
-- [ ] 5.3 Implement push and pull request creation with a plan summary, verification results and effective risk, and verify against a local bare remote and a stubbed PR client, including the no-remote case
-- [ ] 5.4 Implement resume against the run's worktree and branch and verify a test that interrupts a run and resumes it without repeating completed tasks
+- [x] 5.1 Implement worktree-and-branch creation per run, leaving the user's working tree untouched, and verify tests cover a dirty main tree and a non-repository directory
+- [x] 5.2 Implement the commit per completed task and exclusion of abandoned work, and verify a test with one passing and one abandoned task
+- [x] 5.3 Implement push and pull request creation with a plan summary, verification results and effective risk, and verify against a local bare remote and a stubbed PR client, including the no-remote case
+- [x] 5.4 Implement resume against the run's worktree and branch and verify a test that interrupts a run and resumes it without repeating completed tasks
 
 ## 6. Planning
 
