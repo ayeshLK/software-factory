@@ -1,0 +1,289 @@
+# Copyright 2026 Ayesh Almeida
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: Publish release
+
+# Manual only, and only from master. Publishes the release that "Prepare
+# release" opened and the maintainer reviewed and merged. Merging the release
+# pull request never publishes anything by itself.
+#
+#   resolve  finds the merged, reviewed release pull request and its commit
+#   verify   reruns the CI checks on that commit and builds the package
+#   publish  (environment `release`: needs the maintainer's approval) publishes
+#            to npm with provenance, then creates the GitHub release
+#
+# Only the publish job has write and OIDC permissions, and it installs no
+# dependencies: it publishes the archive the verify job built. A rerun after a
+# failure skips what is already done.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_readiness:
+        description: Confirm the release pull request was reviewed and merged, and the release settings are in place (see RELEASING.md)
+        required: true
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
+
+env:
+  PACKAGE: "@software-factory/software-factory"
+
+jobs:
+  resolve:
+    name: Resolve the reviewed release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      commit: ${{ steps.release.outputs.commit }}
+      pr: ${{ steps.release.outputs.pr }}
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - name: Require a run from master, with confirmation
+        env:
+          CONFIRMED: ${{ inputs.confirm_readiness }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/master" ]]; then
+            echo "Releases are published from master, not $GITHUB_REF" >&2
+            exit 1
+          fi
+          if [[ "$CONFIRMED" != "true" ]]; then
+            echo "Publishing requires confirming that the release pull request was reviewed and the release settings are in place" >&2
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find the reviewed release pull request and its version
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # A pull request approved on its final commit by someone with write
+          # access who is not its author. A merge by a repository administrator
+          # also passes (the sole-maintainer case) and is logged as a warning.
+          require_approval() {
+            local number="$1" head author reviewer permission merger
+            head="$(gh pr view "$number" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)"
+            author="$(gh pr view "$number" --repo "$GITHUB_REPOSITORY" --json author --jq .author.login)"
+            while read -r reviewer; do
+              [[ -n "$reviewer" && "$reviewer" != "$author" ]] || continue
+              permission="$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$reviewer/permission" --jq .permission 2>/dev/null || true)"
+              if [[ "$permission" == admin || "$permission" == maintain || "$permission" == write ]]; then
+                return 0
+              fi
+            done < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$number/reviews" --paginate \
+              --jq ".[] | select(.state == \"APPROVED\" and .commit_id == \"$head\") | .user.login" | sort -u)
+            merger="$(gh pr view "$number" --repo "$GITHUB_REPOSITORY" --json mergedBy --jq '.mergedBy.login // empty')"
+            if [[ -n "$merger" ]]; then
+              permission="$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$merger/permission" --jq .permission 2>/dev/null || true)"
+              if [[ "$permission" == admin ]]; then
+                echo "::warning::Pull request #$number has no independent approval; accepted because repository administrator $merger merged it"
+                return 0
+              fi
+            fi
+            echo "Pull request #$number has no approval from someone with write access other than its author, and was not merged by a repository administrator" >&2
+            return 1
+          }
+
+          mapfile -t pending < <(
+            gh pr list --repo "$GITHUB_REPOSITORY" --state merged --label "autorelease: pending" \
+              --json number,mergeCommit,headRefName \
+              --jq '.[] | select(.mergeCommit.oid != null) | "\(.number) \(.mergeCommit.oid) \(.headRefName)"'
+          )
+          if (( ${#pending[@]} != 1 )); then
+            echo "Expected exactly one merged release pull request labeled 'autorelease: pending', found ${#pending[@]}. Run 'Prepare release' and merge its pull request first." >&2
+            exit 1
+          fi
+          read -r pr commit branch <<<"${pending[0]}"
+          if [[ "$branch" != release-please--branches--master* ]]; then
+            echo "Pull request #$pr is not a release-please pull request (branch $branch)" >&2
+            exit 1
+          fi
+          git cat-file -e "$commit^{commit}"
+          git merge-base --is-ancestor "$commit" HEAD || { echo "Release commit $commit is not on master" >&2; exit 1; }
+          require_approval "$pr"
+
+          manifest_version="$(git show "$commit:.release-please-manifest.json" | jq -r '.["."]')"
+          package_version="$(git show "$commit:package.json" | jq -r .version)"
+          if [[ "$manifest_version" != "$package_version" ]]; then
+            echo "Manifest version $manifest_version does not match package.json version $package_version" >&2
+            exit 1
+          fi
+          if [[ ! "$package_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Unsupported version: $package_version" >&2
+            exit 1
+          fi
+          {
+            echo "commit=$commit"
+            echo "pr=$pr"
+            echo "version=$package_version"
+            echo "tag=v$package_version"
+          } >> "$GITHUB_OUTPUT"
+          echo "Release v$package_version from pull request #$pr at $commit"
+
+  verify:
+    name: Verify and package the release commit
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # Check out the constant branch, then move to the release commit only after
+      # proving it is a commit on master, so the job never trusts the output of
+      # another job blindly.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Switch to the reviewed release commit
+        env:
+          COMMIT: ${{ needs.resolve.outputs.commit }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Not a commit hash: $COMMIT" >&2
+            exit 1
+          fi
+          git merge-base --is-ancestor "$COMMIT" HEAD || { echo "Release commit $COMMIT is not on master" >&2; exit 1; }
+          git checkout --detach "$COMMIT"
+          [[ "$(git rev-parse HEAD)" == "$COMMIT" ]]
+      # No dependency cache: this job builds the archive that gets published, so a
+      # poisoned cache must not be able to reach it. Automatic caching is switched
+      # off explicitly as well.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm ci
+      - name: Run the same checks as pull request CI
+        run: npm run ci
+      - name: Pack the package and extract the release notes
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir release
+          npm pack --pack-destination release
+          # The section of CHANGELOG.md for this version, without its heading.
+          awk -v v="$VERSION" '
+            /^## / { if (found) exit; if (index($0, "[" v "]") || $0 == "## " v || index($0, "## " v " ")) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md | sed '/./,$!d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' > release/notes.md
+          if [[ ! -s release/notes.md ]]; then
+            echo "CHANGELOG.md has no notes for $VERSION" >&2
+            exit 1
+          fi
+          ls -l release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish to npm and GitHub
+    needs: [resolve, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Needs the maintainer's approval, and trusted publishing on npm is tied to
+    # this workflow file and this environment name.
+    environment: release
+    permissions:
+      contents: write # create the GitHub release and its tag
+      pull-requests: write # mark the release pull request as tagged
+      id-token: write # npm trusted publishing (OIDC)
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Check the tools and the archive
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          # npm trusted publishing needs npm 11.5.1 or newer.
+          npm_version="$(npm --version)"
+          if [[ "$(printf '%s\n' 11.5.1 "$npm_version" | sort -V | head -n1)" != "11.5.1" ]]; then
+            echo "npm $npm_version is too old for trusted publishing (needs 11.5.1 or newer)" >&2
+            exit 1
+          fi
+          shopt -s nullglob
+          archives=(release/*.tgz)
+          if (( ${#archives[@]} != 1 )); then
+            echo "Expected one package archive, found ${#archives[@]}" >&2
+            exit 1
+          fi
+          name="$(tar -xOzf "${archives[0]}" package/package.json | jq -r .name)"
+          version="$(tar -xOzf "${archives[0]}" package/package.json | jq -r .version)"
+          if [[ "$name" != "$PACKAGE" || "$version" != "$VERSION" ]]; then
+            echo "Archive is $name@$version, expected $PACKAGE@$VERSION" >&2
+            exit 1
+          fi
+          echo "ARCHIVE=${archives[0]}" >> "$GITHUB_ENV"
+      - name: Publish to npm with provenance
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          if npm view "$PACKAGE@$VERSION" version >/dev/null 2>&1; then
+            echo "::notice::$PACKAGE@$VERSION is already on npm; skipping the publish"
+          else
+            npm publish "$ARCHIVE" --access public --provenance
+          fi
+          npm view "$PACKAGE@$VERSION" dist.attestations.url || echo "::warning::No provenance attestation is visible yet for $PACKAGE@$VERSION"
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          COMMIT: ${{ needs.resolve.outputs.commit }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            tagged="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)"
+            if [[ "$tagged" != "$COMMIT" ]]; then
+              echo "Release $TAG already exists at $tagged, not at the reviewed commit $COMMIT" >&2
+              exit 1
+            fi
+            echo "::notice::Release $TAG already exists at the reviewed commit"
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --title "$TAG" --notes-file release/notes.md
+          fi
+      - name: Mark the release pull request as tagged
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.resolve.outputs.pr }}
+        run: |
+          gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --remove-label "autorelease: pending" --add-label "autorelease: tagged"

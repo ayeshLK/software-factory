@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "bootstrap-sha": "84b8993f4c5c40e64bfe12873280dece1d92aec4",
+  "packages": {
+    ".": {
+      "release-type": "node",
+      "package-name": "@software-factory/software-factory",
+      "include-component-in-tag": false,
+      "initial-version": "0.1.0",
+      "bump-minor-pre-major": true
+    }
+  }
+}

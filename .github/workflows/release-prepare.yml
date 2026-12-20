@@ -1,0 +1,59 @@
+# Copyright 2026 Ayesh Almeida
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: Prepare release
+
+# Manual only. Opens or updates the release pull request and never tags or
+# publishes (publishing is the separate "Publish release" workflow). It does
+# not update on pushes, so run it again before releasing.
+#
+# The token below opens pull requests as the maintainer, so that CI runs on
+# them. It lives in the `release-prepare` environment (limited to master) and
+# must not be able to change workflow files; see RELEASING.md.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-prepare
+  cancel-in-progress: false
+
+jobs:
+  release-pr:
+    name: Create or update the release pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release-prepare
+    steps:
+      - name: Require a run from master and the release token
+        env:
+          RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/master" ]]; then
+            echo "Releases are prepared from master, not $GITHUB_REF" >&2
+            exit 1
+          fi
+          if [[ -z "$RELEASE_PLEASE_TOKEN" ]]; then
+            echo "RELEASE_PLEASE_TOKEN is required in the release-prepare environment: the default workflow token does not start CI on the pull requests it opens. See RELEASING.md." >&2
+            exit 1
+          fi
+      - name: Create or update the release pull request
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          target-branch: master
+          skip-github-release: true

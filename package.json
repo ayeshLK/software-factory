@@ -1,11 +1,18 @@
 {
-  "name": "software-factory",
+  "name": "@software-factory/software-factory",
   "version": "0.0.0",
   "description": "A spec-driven control plane that automates the development loop on top of Claude Code and Codex.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ayeshLK/software-factory.git"
+  },
+  "homepage": "https://github.com/ayeshLK/software-factory#readme",
+  "bugs": {
+    "url": "https://github.com/ayeshLK/software-factory/issues"
+  },
   "author": "Ayesh Almeida",
   "type": "module",
-  "private": true,
   "engines": {
     "node": ">=22.12"
   },
@@ -39,5 +46,8 @@
     "assets",
     "LICENSE",
     "README.md"
-  ]
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
 }

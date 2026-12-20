@@ -20,6 +20,9 @@ on:
   push:
     branches: [master]
   pull_request:
+    # `edited` re-runs everything when a title changes, so the title check and
+    # the required `gate` always reflect the current title.
+    types: [opened, synchronize, reopened, edited]
   schedule:
     # Weekly: rescans with newer CodeQL queries and checks that master still
     # builds against current dependencies.
@@ -118,6 +121,26 @@ jobs:
           license-check: false
           comment-summary-in-pr: never
 
+  # Squash merges use the pull request title as the commit message, and releases
+  # are versioned from it, so it has to be a conventional commit title.
+  title:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Check the pull request title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: npx tsx scripts/check-pr-title.ts
+
   workflow-lint:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -131,11 +154,11 @@ jobs:
           annotations: true
 
   # The only required check. It fails unless every blocking job succeeded; a
-  # skipped or cancelled job counts as a failure. The one exception is
-  # dependency review, which only runs on pull requests.
+  # skipped or cancelled job counts as a failure. The exceptions are the
+  # dependency review and the title check, which only run on pull requests.
   gate:
     if: always()
-    needs: [test, smoke, codeql, dependency-review, workflow-lint]
+    needs: [test, smoke, codeql, dependency-review, title, workflow-lint]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -148,7 +171,9 @@ jobs:
           for job in $(jq -r 'keys[]' <<<"$NEEDS"); do
             result=$(jq -r --arg job "$job" '.[$job].result' <<<"$NEEDS")
             if [ "$result" = success ]; then continue; fi
-            if [ "$result" = skipped ] && [ "$job" = dependency-review ] && [ "$EVENT" != pull_request ]; then continue; fi
+            if [ "$result" = skipped ] && [ "$EVENT" != pull_request ]; then
+              case "$job" in dependency-review | title) continue ;; esac
+            fi
             echo "::error::$job finished with result: $result"
             failed=1
           done
