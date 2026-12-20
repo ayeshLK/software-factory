@@ -58,7 +58,7 @@
 ## Migration Plan
 
 1. Land the files on a branch and open a pull request (needs the maintainer's go-ahead to push).
-2. Fix whatever the first CI, CodeQL, zizmor and matrix runs report.
+2. Fix whatever the first CI, CodeQL, zizmor and matrix runs report. Dependency review needs the repository's dependency graph, which is off until Dependabot alerts are enabled, so enable alerts (with approval) at this step; the first run failed on exactly this.
 3. Merge once green; confirm the badges and the `gate` check on `master`.
-4. With explicit approval, apply the ruleset and enable the repository settings; check that a direct push is rejected and a pull request merges.
+4. With explicit approval, apply the ruleset and enable the remaining repository settings (secret scanning and push protection were already on by default for this public repository); check that a direct push is rejected and a pull request merges.
 5. Rollback: delete the ruleset or disable a setting in the repository settings; the workflow files can be reverted like any commit.

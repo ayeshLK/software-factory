@@ -26,13 +26,13 @@
 ## 4. Verification
 
 - [x] 4.1 Run the new workflow files through a local YAML and workflow linter, and run `npm run ci` and `openspec validate --strict` locally
-- [ ] 4.2 With the maintainer's approval, push a branch and open a pull request; fix whatever the first runs of the matrix, CodeQL, dependency review and workflow lint report, until `gate` is green
+- [x] 4.2 With the maintainer's approval, push a branch and open a pull request; fix whatever the first runs of the matrix, CodeQL, dependency review and workflow lint report, until `gate` is green (this includes enabling Dependabot alerts, with approval, so the dependency graph exists)
 - [ ] 4.3 Confirm the badges render and a scheduled run of `scheduled.yml` succeeds (a manual dispatch is enough)
 
 ## 5. Apply repository protection (each step needs the maintainer's explicit approval)
 
 - [ ] 5.1 Merge the pull request, confirm `gate` has passed on `master`, then apply the ruleset with `gh api`
-- [ ] 5.2 Enable secret scanning, push protection, Dependabot alerts and private vulnerability reporting
+- [ ] 5.2 Enable the remaining settings: Dependabot security updates and private vulnerability reporting (secret scanning and push protection were already on; Dependabot alerts were enabled in 4.2)
 - [ ] 5.3 Check that a direct push to `master` is rejected and that a pull request merges, including a bypassed merge with a red check
 
 ## Workflow follow-up

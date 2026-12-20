@@ -107,11 +107,15 @@ The intended protection for the default branch SHALL be stored in the repository
 - **THEN** the merge is allowed as a recorded bypass and a direct push to the default branch is still rejected
 
 ### Requirement: Repository settings change only with approval
-Applying the recorded protection, and enabling secret scanning, push protection and vulnerability alerts, SHALL happen only after the maintainer explicitly approves, and only after the required checks exist and have passed once.
+Applying the recorded protection, and enabling any repository security setting, SHALL happen only after the maintainer explicitly approves. The protection SHALL be applied only after the required checks exist and have passed once. Settings a check depends on, such as the dependency graph, SHALL be enabled before that check is required.
 
 #### Scenario: Protection before checks exist
 - **WHEN** the required check has never run in the repository
 - **THEN** the protection is not applied
+
+#### Scenario: Check depends on a setting
+- **WHEN** a required check cannot run until a repository setting is enabled
+- **THEN** the setting is enabled, with approval, before the protection that requires the check is applied
 
 #### Scenario: No approval given
 - **WHEN** the maintainer has not approved applying the protection

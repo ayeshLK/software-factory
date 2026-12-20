@@ -4,10 +4,11 @@ Some protection lives in GitHub settings, not in files. This page records what i
 
 ## Order matters
 
-1. Merge the change that adds the workflows (`.github/workflows/ci.yml`).
-2. Check that the `gate` job has passed at least once on `master`. A required check that has never run leaves every pull request waiting.
-3. Apply the ruleset, then the settings below.
-4. Check the result: a direct push to `master` is rejected, and a pull request merges.
+1. Enable Dependabot alerts first. Dependency review needs the dependency graph, which GitHub turns on with them; without it the `dependency-review` job fails with `Forbidden` and so does `gate`.
+2. Merge the change that adds the workflows (`.github/workflows/ci.yml`).
+3. Check that the `gate` job has passed at least once on `master`. A required check that has never run leaves every pull request waiting.
+4. Apply the ruleset, then the remaining settings below.
+5. Check the result: a direct push to `master` is rejected, and a pull request merges.
 
 ## Branch ruleset
 
@@ -33,8 +34,8 @@ To change it later, edit the file and update the ruleset with `gh api -X PUT rep
 
 | Setting | Why | Command |
 |---|---|---|
-| Secret scanning and push protection | stops a pushed credential from landing | `gh api -X PATCH repos/{owner}/{repo} --input -` with `{"security_and_analysis":{"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"}}}` |
-| Dependabot alerts | advisories for dependencies | `gh api -X PUT repos/{owner}/{repo}/vulnerability-alerts` |
+| Secret scanning and push protection | stops a pushed credential from landing (already on by default for a public repository) | `gh api -X PATCH repos/{owner}/{repo} --input -` with `{"security_and_analysis":{"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"}}}` |
+| Dependabot alerts | advisories for dependencies, and the dependency graph that dependency review needs (enable this first) | `gh api -X PUT repos/{owner}/{repo}/vulnerability-alerts` |
 | Dependabot security updates | immediate security update pull requests | `gh api -X PUT repos/{owner}/{repo}/automated-security-fixes` |
 | Private vulnerability reporting | the route `SECURITY.md` points to | `gh api -X PUT repos/{owner}/{repo}/private-vulnerability-reporting` |
 
