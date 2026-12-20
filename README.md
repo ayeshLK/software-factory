@@ -1,12 +1,20 @@
 # software-factory
 
+[![ci](https://github.com/ayeshLK/software-factory/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/ayeshLK/software-factory/actions/workflows/ci.yml?query=branch%3Amaster)
+[![scheduled checks](https://github.com/ayeshLK/software-factory/actions/workflows/scheduled.yml/badge.svg)](https://github.com/ayeshLK/software-factory/actions/workflows/scheduled.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/ayeshLK/software-factory/badge)](https://scorecard.dev/viewer/?uri=github.com/ayeshLK/software-factory)
+[![last commit](https://img.shields.io/github/last-commit/ayeshLK/software-factory/master)](https://github.com/ayeshLK/software-factory/commits/master)
+[![license](https://img.shields.io/github/license/ayeshLK/software-factory)](LICENSE)
+[![node](https://img.shields.io/badge/node-%3E%3D22.12-brightgreen)](package.json)
+
 A spec-driven control plane that automates the development loop (plan, build, verify, review, ship) on top of the agent harnesses you already use: Claude Code and Codex.
 
-Status: early development. Design and specs live in `openspec/changes/software-factory-foundation/`.
+Status: early development. Specs live in `openspec/specs/`; the design behind them is in `openspec/changes/archive/2026-12-20-software-factory-foundation/`.
 
 ## Prerequisites
 
-- Node.js 20 or newer and npm
+- Node.js 22.12 or newer and npm
+- Linux or macOS. Windows is not supported (the factory runs verification commands through `sh` and stops them by process group); use WSL
 - [Claude Code](https://claude.com/claude-code) and/or [Codex](https://github.com/openai/codex) CLI, installed and logged in
 - git
 - Optional: the [OpenSpec](https://github.com/Fission-AI/OpenSpec) CLI (the factory has a built-in planner without it)
