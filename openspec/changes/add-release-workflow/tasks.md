@@ -2,9 +2,9 @@
 
 ## 1. Package and release configuration
 
-- [ ] 1.1 Make the package publishable: remove `private`, add `repository`, `publishConfig.access: public`, and confirm `files` still limits the archive to `dist`, `assets`, `LICENSE` and `README.md`
-- [ ] 1.2 Add `release-please-config.json` and `.release-please-manifest.json` (node release type, initial version 0.1.0, minor bump below 1.0.0, no component in the tag, bootstrap commit at the current `master`)
-- [ ] 1.3 Add a test that fails if the release configuration loses the initial version, the below-1.0.0 rule or the manifest, and check it runs in `npm run ci`
+- [x] 1.1 Make the package publishable: remove `private`, add `repository`, `publishConfig.access: public`, and confirm `files` still limits the archive to `dist`, `assets`, `LICENSE` and `README.md`
+- [x] 1.2 Add `release-please-config.json` and `.release-please-manifest.json` (node release type, initial version 0.1.0, minor bump below 1.0.0, no component in the tag, bootstrap commit at the current `master`)
+- [x] 1.3 Add a test that fails if the release configuration loses the initial version, the below-1.0.0 rule or the manifest, and check it runs in `npm run ci`
 
 ## 2. Conventional commits enforced
 
