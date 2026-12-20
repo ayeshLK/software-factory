@@ -74,7 +74,8 @@ jobs:
       - run: npm ci
       - run: npm run build
       - name: Pack, install and run
-        run: |
+        # Installing the packed archive outside a lockfile is the point of this test.
+        run: | # zizmor: ignore[adhoc-packages]
           set -eu
           mkdir "$RUNNER_TEMP/pack" "$RUNNER_TEMP/install"
           npm pack --pack-destination "$RUNNER_TEMP/pack"

@@ -21,7 +21,7 @@ updates:
     open-pull-requests-limit: 5
     # Wait after a release before proposing it. Security updates ignore this.
     cooldown:
-      default-days: 5
+      default-days: 7
     groups:
       # Development tools: minor and patch updates arrive together.
       # Major versions and the runtime dependency (zod) get their own proposals.
@@ -35,7 +35,7 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     cooldown:
-      default-days: 5
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]

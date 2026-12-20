@@ -25,7 +25,7 @@
 
 ## 4. Verification
 
-- [ ] 4.1 Run the new workflow files through a local YAML and workflow linter, and run `npm run ci` and `openspec validate --strict` locally
+- [x] 4.1 Run the new workflow files through a local YAML and workflow linter, and run `npm run ci` and `openspec validate --strict` locally
 - [ ] 4.2 With the maintainer's approval, push a branch and open a pull request; fix whatever the first runs of the matrix, CodeQL, dependency review and workflow lint report, until `gate` is green
 - [ ] 4.3 Confirm the badges render and a scheduled run of `scheduled.yml` succeeds (a manual dispatch is enough)
 
