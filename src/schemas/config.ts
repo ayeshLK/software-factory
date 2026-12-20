@@ -38,6 +38,8 @@ export const BudgetsSchema = z.object({
 export type Budgets = z.infer<typeof BudgetsSchema>;
 
 export const ConfigSchema = z.object({
+  /** Branch that runs start from and pull requests target. Detected from the repository when omitted. */
+  baseBranch: z.string().min(1).optional(),
   roles: z.object({
     planner: RoleBindingSchema,
     coder: RoleBindingSchema,

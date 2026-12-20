@@ -58,6 +58,7 @@ Effective risk = max(planner-declared risk, factory-computed risk). Computed ris
 
 ### D7. Git-native workspace and shipping
 A worktree per run, a commit per task, a PR on ship. Replaces copy-to-`shipped/`. Resume maps to the worktree plus `run.json`.
+The base branch is the project's, not whatever is checked out: the explicit `baseBranch` setting, else the remote's default branch, else a local `main` or `master`, else git's `init.defaultBranch`, and the checked-out branch only as a last resort. The run's branch starts from the tip of that branch and the pull request targets it, so the PR contains only the run's commits.
 
 ### D8. Trace by reference, redact on export
 Factory events are small and content-free by construction: ids, role, harness, model, CLI version, prompt-layer hashes, gate and verdict flags, tokens, cost, duration, causal `parent`, and `session_ref` (harness, session id, path). Harness session logs hold the content and are parsed lazily by small tolerant per-harness readers, so in-agent activity needs no write-time normalization. `session_ref: null` is valid when the user disables session persistence; factory-level metrics still work.

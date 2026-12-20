@@ -19,7 +19,7 @@ import { describe, expect, it } from "vitest";
 import { RunStore, TerminalRunError } from "../src/run/store.js";
 import { abandonTask, completeTask, startAttempt } from "../src/run/tasks.js";
 import { PlanSchema } from "../src/schemas/plan.js";
-import { commitSubjects, commitTask, createWorkspace, discardUncommitted, GitError, NotAGitRepositoryError, WorkspaceMissingError, reuseWorkspace } from "../src/workspace/git.js";
+import { commitSubjects, commitTask, createWorkspace, detectBaseBranch, discardUncommitted, GitError, NotAGitRepositoryError, WorkspaceMissingError, reuseWorkspace } from "../src/workspace/git.js";
 import { resumeInWorkspace } from "../src/workspace/resume.js";
 import { buildPullRequestBody, ship, type PullRequestClient, type PullRequestRequest } from "../src/workspace/ship.js";
 import { addBareRemote, initRepo, put, sh } from "./support/git.js";
@@ -90,6 +90,55 @@ class FakePrClient implements PullRequestClient {
     return "https://example.test/pr/1";
   }
 }
+
+describe("base branch", () => {
+  it("starts from main and targets main even when a feature branch is checked out", async () => {
+    const repo = await initRepo();
+    await sh(repo, ["checkout", "-q", "-b", "feature/unrelated"]);
+    put(repo, "feature.txt", "not for this run\n");
+    await sh(repo, ["add", "."]);
+    await sh(repo, ["commit", "-qm", "unrelated feature work"]);
+    const ws = await createWorkspace(repo, "run1");
+    expect(ws.baseBranch).toBe("main");
+    expect(existsSync(join(ws.path, "feature.txt"))).toBe(false);
+    expect(await sh(repo, ["rev-parse", "--abbrev-ref", "HEAD"])).toBe("feature/unrelated"); // untouched
+    put(ws.path, "src/a.ts", "a\n");
+    await commitTask(ws, { id: "T1", description: "a" });
+    const client = new FakePrClient();
+    await addBareRemote(repo);
+    await ship(ws, summary, client);
+    expect(client.requests[0]?.base).toBe("main");
+    expect(await sh(ws.path, ["log", "--format=%s", "main..HEAD"])).toBe("task T1: a"); // only the run's commit
+  });
+
+  it("uses the remote's default branch when it is not main", async () => {
+    const repo = await initRepo();
+    await sh(repo, ["branch", "-m", "trunk"]);
+    const bare = await addBareRemote(repo);
+    await sh(repo, ["push", "-q", "origin", "trunk"]);
+    await sh(bare, ["symbolic-ref", "HEAD", "refs/heads/trunk"]);
+    await sh(repo, ["fetch", "-q", "origin"]);
+    await sh(repo, ["remote", "set-head", "origin", "-a"]);
+    expect(await detectBaseBranch(repo)).toBe("trunk");
+    expect((await createWorkspace(repo, "run1")).baseBranch).toBe("trunk");
+  });
+
+  it("falls back to master, then the checked-out branch, and honors an explicit setting", async () => {
+    const repo = await initRepo();
+    await sh(repo, ["branch", "-m", "master"]);
+    expect(await detectBaseBranch(repo)).toBe("master");
+    await sh(repo, ["branch", "-m", "develop"]);
+    expect(await detectBaseBranch(repo)).toBe("develop");
+    await sh(repo, ["branch", "release"]);
+    expect(await detectBaseBranch(repo, "release")).toBe("release");
+    expect((await createWorkspace(repo, "run1", { baseBranch: "release" })).baseBranch).toBe("release");
+  });
+
+  it("rejects an explicit base branch that does not exist", async () => {
+    const repo = await initRepo();
+    await expect(createWorkspace(repo, "run1", { baseBranch: "nope" })).rejects.toThrow(GitError);
+  });
+});
 
 describe("shipping", () => {
   it("pushes the branch and opens a pull request with plan, verification results and risk", async () => {

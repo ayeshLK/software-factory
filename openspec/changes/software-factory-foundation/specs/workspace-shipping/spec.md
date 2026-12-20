@@ -21,6 +21,21 @@ The factory SHALL perform each run in its own git worktree on its own branch and
 - **WHEN** a run is started outside a git repository
 - **THEN** the factory reports that a repository is required
 
+### Requirement: Project base branch
+The factory SHALL start each run from the tip of the project's base branch and target that branch with the pull request, determined from the explicit setting, else the remote's default branch, else a local main or master, regardless of which branch is checked out.
+
+#### Scenario: Feature branch checked out
+- **WHEN** a run starts while an unrelated feature branch is checked out
+- **THEN** the run's branch starts from the base branch and the pull request contains none of the feature branch's commits
+
+#### Scenario: Non-main default branch
+- **WHEN** the remote's default branch is not main
+- **THEN** that branch is used as the base
+
+#### Scenario: Explicit setting
+- **WHEN** the configuration names a base branch
+- **THEN** that branch is used, and a nonexistent one is rejected before the run starts
+
 ### Requirement: Commit per task
 The factory SHALL create one commit for each task that completes its gates, with a message that references the task.
 

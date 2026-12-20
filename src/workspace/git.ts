@@ -33,21 +33,48 @@ async function worktreeRoot(repo: string): Promise<string> {
   return join(resolve(repo, common), "factory", "worktrees");
 }
 
+async function refExists(repo: string, ref: string): Promise<boolean> {
+  return (await runCommand("git", ["rev-parse", "--verify", "-q", `${ref}^{commit}`], { cwd: repo })).code === 0;
+}
+
 /**
- * Create the run's own worktree and branch from the repository's current commit.
- * The user's working tree, index and branch are not touched, whatever state they are in.
+ * The branch pull requests target and runs start from. In order: the explicit setting, the remote's default
+ * branch, a local main or master, git's configured default branch, and only then the checked-out branch.
  */
-export async function createWorkspace(repoPath: string, runId: string): Promise<Workspace> {
+export async function detectBaseBranch(repo: string, explicit?: string): Promise<string> {
+  if (explicit) {
+    if (!(await refExists(repo, explicit)) && !(await refExists(repo, `origin/${explicit}`))) {
+      throw new GitError(`configured base branch "${explicit}" does not exist in ${repo}`);
+    }
+    return explicit;
+  }
+  const remoteHead = await runCommand("git", ["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"], { cwd: repo });
+  if (remoteHead.code === 0 && remoteHead.stdout.trim().startsWith("origin/")) return remoteHead.stdout.trim().slice("origin/".length);
+  for (const name of ["main", "master"]) if (await refExists(repo, name)) return name;
+  const configured = await runCommand("git", ["config", "--get", "init.defaultBranch"], { cwd: repo });
+  const name = configured.stdout.trim();
+  if (name && (await refExists(repo, name))) return name;
+  const head = await runCommand("git", ["symbolic-ref", "--short", "-q", "HEAD"], { cwd: repo });
+  if (head.code === 0 && head.stdout.trim()) return head.stdout.trim();
+  throw new GitError("could not determine the base branch; set baseBranch in the configuration");
+}
+
+/**
+ * Create the run's own worktree and branch, starting from the tip of the base branch (not from whatever is
+ * checked out), so the pull request contains only the run's work. The user's working tree, index and checked-out
+ * branch are not touched, whatever state they are in.
+ */
+export async function createWorkspace(repoPath: string, runId: string, options: { baseBranch?: string } = {}): Promise<Workspace> {
   const probe = await runCommand("git", ["rev-parse", "--show-toplevel"], { cwd: repoPath });
   if (probe.code !== 0) {
     throw new NotAGitRepositoryError(`${repoPath} is not inside a git repository; the factory needs one to isolate each run`);
   }
   const repo = realpathSync(probe.stdout.trim());
-  const baseCommit = await git(repo, ["rev-parse", "HEAD"]).catch(() => {
-    throw new GitError("the repository has no commits yet; make an initial commit first");
-  });
-  const head = await runCommand("git", ["symbolic-ref", "--short", "-q", "HEAD"], { cwd: repo });
-  const baseBranch = head.code === 0 && head.stdout.trim() ? head.stdout.trim() : "main";
+  if (!(await refExists(repo, "HEAD"))) throw new GitError("the repository has no commits yet; make an initial commit first");
+  const baseBranch = await detectBaseBranch(repo, options.baseBranch);
+  // Prefer the local branch; fall back to the remote-tracking one when there is no local copy.
+  const startRef = (await refExists(repo, baseBranch)) ? baseBranch : `origin/${baseBranch}`;
+  const baseCommit = await git(repo, ["rev-parse", `${startRef}^{commit}`]);
   const branch = `factory/${runId}`;
   const path = join(await worktreeRoot(repo), runId);
   await git(repo, ["worktree", "add", "-b", branch, path, baseCommit]);
