@@ -262,6 +262,45 @@ describe("user-level configuration and prompts", () => {
   });
 });
 
+describe("a project that loosens the user's settings", () => {
+  const strictUser = { ...configOf(), policy: { low: "auto", medium: "human", high: "human_plus_reviewer" } };
+  const eventsOf = async (w: World) => {
+    const id = await lastRun(w);
+    return readFileSync(runFiles(await storeOf(w), id).events, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { type: string; data?: Record<string, unknown> });
+  };
+
+  it("is listed at the plan gate and recorded in the trace, and the run is not blocked", async () => {
+    const w = await world({ config: { policy: { low: "auto", medium: "auto", high: "auto" }, budgets: { maxCalls: 200 } } });
+    writeFileSync(join(w.home, "config.json"), JSON.stringify({ ...strictUser, budgets: { maxCalls: 60, maxRetriesPerTask: 3 } }));
+    expect(await main(["run", "add a slugify helper"], w.env())).toBe(0);
+    const plan = w.asked[0]!;
+    expect(plan.kind).toBe("plan"); // a human still approves the plan before any code
+    expect(plan.summary).toContain("This project's configuration is less strict than yours:");
+    expect(plan.summary).toContain("policy.high: the project uses auto, your configuration uses human_plus_reviewer");
+    expect(plan.summary).toContain("budgets.maxCalls: the project allows 200, your configuration allows 60");
+    const recorded = (await eventsOf(w)).find((e) => e.type === "config.loosened");
+    expect(recorded?.data?.count).toBe(3);
+    expect(String(recorded?.data?.settings)).toContain("policy.medium");
+    expect(w.prs).toHaveLength(1);
+  });
+
+  it("shows nothing when the project is as strict as the user", async () => {
+    const w = await world({ config: { budgets: { maxCalls: 30 } } });
+    writeFileSync(join(w.home, "config.json"), JSON.stringify({ ...strictUser, budgets: { maxCalls: 60 } }));
+    expect(await main(["run", "add a slugify helper"], w.env())).toBe(0);
+    expect(w.asked[0]!.summary).not.toContain("less strict than yours");
+    expect((await eventsOf(w)).some((e) => e.type === "config.loosened")).toBe(false);
+  });
+
+  it("still asks for a named human at the plan gate even when the project sets everything to auto", async () => {
+    const w = await world({ config: { policy: { low: "auto", medium: "auto", high: "auto" } } });
+    writeFileSync(join(w.home, "config.json"), JSON.stringify(strictUser));
+    w.decisions.push(async () => ({ approved: true, by: "", automated: true, at: "2026-01-01T00:00:00Z" }) as never);
+    expect(await main(["run", "add a slugify helper"], w.env())).toBe(1);
+    expect(w.prs).toHaveLength(0);
+  });
+});
+
 function configOf() {
   return {
     roles: { planner: { harness: "claude", model: "opus" }, coder: { harness: "codex", model: "gpt-6.2-sol" }, reviewer: { harness: "claude", model: "sonnet" } },

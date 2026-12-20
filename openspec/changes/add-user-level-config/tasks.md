@@ -15,9 +15,9 @@
 
 ## 3. Visible loosening
 
-- [ ] 3.1 Compute the loosened settings from the user and project layers as the design describes (approval action order, larger budgets, higher risk thresholds, sensitive patterns dropped); nothing when the user does not set the section or the layers are the same file.
-- [ ] 3.2 Show them at the plan gate and record them in the trace through the mechanism used for a replaced role prompt; do not block the run.
-- [ ] 3.3 Tests: each kind of loosening; stricter or equal settings list nothing; user section unset lists nothing; the plan gate still asks for approval when a project loosens the policy; the trace carries the record.
+- [x] 3.1 Compute the loosened settings from the user and project layers as the design describes (approval action order, larger budgets, higher risk thresholds, sensitive patterns dropped); nothing when the user does not set the section or the layers are the same file.
+- [x] 3.2 Show them at the plan gate and record them in the trace through the mechanism used for a replaced role prompt; do not block the run.
+- [x] 3.3 Tests: each kind of loosening; stricter or equal settings list nothing; user section unset lists nothing; the plan gate still asks for approval when a project loosens the policy; the trace carries the record.
 
 ## 4. Documentation
 

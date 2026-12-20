@@ -95,6 +95,8 @@ export async function planGate(input: {
   log: EventLog;
   /** Things the human should know before approving, such as custom prompts in use. */
   notes?: string[];
+  /** Settings the project configuration sets less strictly than the user's. Shown, and recorded in the trace. */
+  loosened?: string[];
   /** Commands the human pins, overriding the planner's proposal. */
   commands?: PinnedCommand[];
 }): Promise<PlanGateResult> {
@@ -106,10 +108,16 @@ export async function planGate(input: {
   const shown = parsePlanDir(dir);
   if (!shown.plan) throw new PlanGateError(`the plan is not valid:\n${shown.problems.join("\n")}`);
 
+  const loosened = input.loosened ?? [];
+  if (loosened.length) log.append({ type: "config.loosened", data: { count: loosened.length, settings: loosened.join("; ") } });
   const request = { kind: "plan" as const, reviewerIndex: 0 };
   const decision = await channel.request({
     ...request, runId, title: `Approve the plan for run ${runId}`,
-    summary: [summarizePlan(shown.plan), ...(input.notes?.length ? ["", "Custom prompts in use:", ...input.notes.map((n) => `  - ${n}`)] : [])].join("\n"), alreadyApprovedBy: [],
+    summary: [
+      summarizePlan(shown.plan),
+      ...(input.notes?.length ? ["", "Custom prompts in use:", ...input.notes.map((n) => `  - ${n}`)] : []),
+      ...(loosened.length ? ["", "This project's configuration is less strict than yours:", ...loosened.map((n) => `  - ${n}`)] : []),
+    ].join("\n"), alreadyApprovedBy: [],
   });
   if (decision.automated || !decision.by.trim()) {
     throw new PlanGateError("the plan gate needs a decision from a named person; an automated decision does not count");

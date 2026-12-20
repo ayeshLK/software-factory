@@ -227,3 +227,69 @@ describe("no configuration at all", () => {
     expect(p).toContain("software-factory init");
   });
 });
+
+describe("settings the project loosens", () => {
+  const base = { roles: roles("u") };
+  const loosened = (u: object, pr: object): string[] => {
+    user({ ...base, policy, ...u });
+    project(pr);
+    return resolveIt().loosened;
+  };
+
+  it("lists a less strict approval action, for each risk level", () => {
+    const l = loosened({}, { policy: { low: "auto", medium: "auto", high: "human" } });
+    expect(l).toHaveLength(2);
+    expect(l[0]).toContain("policy.medium");
+    expect(l[1]).toContain("policy.high");
+    expect(l.join()).toContain("human_plus_reviewer");
+  });
+
+  it("lists nothing for equal or stricter actions", () => {
+    expect(loosened({ policy: { low: "auto", medium: "human", high: "human" } }, { policy: { low: "human", medium: "human", high: "human_plus_reviewer" } })).toEqual([]);
+  });
+
+  it("lists larger budgets and nothing for smaller ones", () => {
+    const l = loosened({ budgets: { maxCalls: 10, maxRetriesPerTask: 2, maxElapsedMs: 1000 } }, { budgets: { maxCalls: 11, maxRetriesPerTask: 1, maxElapsedMs: 2000 } });
+    expect(l.map((x) => x.split(":")[0])).toEqual(["budgets.maxCalls", "budgets.maxElapsedMs"]);
+  });
+
+  it("lists higher risk thresholds and nothing for lower ones", () => {
+    const l = loosened({ risk: { mediumDiffLines: 400, highDiffLines: 1500, mediumConcerns: 4 } }, { risk: { mediumDiffLines: 800, highDiffLines: 1000, mediumConcerns: 5 } });
+    expect(l.map((x) => x.split(":")[0])).toEqual(["risk.mediumDiffLines", "risk.mediumConcerns"]);
+  });
+
+  it("lists a sensitive pattern the project drops, but not one it adds", () => {
+    const l = loosened({ risk: { sensitivePaths: ["a/**", "b/**"] } }, { risk: { sensitivePaths: ["b/**", "c/**"] } });
+    expect(l).toHaveLength(1);
+    expect(l[0]).toContain("a/**");
+    expect(l[0]).not.toContain("b/**");
+    expect(loosened({ risk: { sensitivePaths: ["a/**"] } }, { risk: { sensitivePaths: ["a/**", "c/**"] } })).toEqual([]);
+  });
+
+  it("lists nothing for budgets and thresholds equal to the user's", () => {
+    const same = { budgets: { maxCalls: 10, maxRetriesPerTask: 2, maxElapsedMs: 1000 }, risk: { mediumDiffLines: 400, highDiffLines: 1500, mediumRetries: 3, highRetries: 8, mediumConcerns: 4 } };
+    expect(loosened(same, same)).toEqual([]);
+  });
+
+  it("lists nothing for a setting the user file does not set", () => {
+    expect(loosened({}, { budgets: { maxCalls: 100000 }, risk: { sensitivePaths: [], highDiffLines: 99999 } })).toEqual([]);
+  });
+
+  it("lists nothing without both layers, or when both levels are one file", () => {
+    project({ roles: roles("p"), policy: { low: "auto", medium: "auto", high: "auto" } });
+    expect(resolveIt().loosened).toEqual([]);
+    rmSync(join(repo, ".software-factory"), { recursive: true });
+    user({ roles: roles("u"), policy });
+    expect(resolveIt().loosened).toEqual([]);
+    const f = put(join(repo, ".software-factory", "config.json"), { roles: roles("h"), policy: { low: "auto", medium: "auto", high: "auto" }, budgets: { maxCalls: 5 } });
+    expect(resolveConfig({ repo, env: { HOME: repo } }).loosened).toEqual([]);
+    expect(f).toContain(".software-factory");
+  });
+
+  it("compares the explicit --config file, not the repository's own project file", () => {
+    user({ ...base, policy });
+    project({ policy: { low: "auto", medium: "auto", high: "auto" } });
+    const other = put(join(dir, "other.json"), { budgets: { maxCalls: 1 } });
+    expect(resolveIt({ configFile: other }).loosened).toEqual([]);
+  });
+});

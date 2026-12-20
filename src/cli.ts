@@ -132,11 +132,14 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       if (!store.list().includes(id)) throw new UsageError(`no run "${id}". \`status\` lists the runs.`);
       return id;
     };
-    const deps = (): DriveDeps => ({
-      repo, store, config: resolveConfig(resolveOpts).config, adapters: env.adapters ?? defaultAdapters(),
-      channel: env.channel ?? new CliChannel({ input: env.stdin as NodeJS.ReadableStream & import("node:stream").Readable, output: env.stdout as unknown as import("node:stream").Writable }),
-      prClient: env.prClient ?? new GhPullRequestClient(), out, userPromptDir, verifyTimeoutMs: env.verifyTimeoutMs,
-    });
+    const deps = (): DriveDeps => {
+      const resolved = resolveConfig(resolveOpts);
+      return {
+        repo, store, config: resolved.config, loosened: resolved.loosened, adapters: env.adapters ?? defaultAdapters(),
+        channel: env.channel ?? new CliChannel({ input: env.stdin as NodeJS.ReadableStream & import("node:stream").Readable, output: env.stdout as unknown as import("node:stream").Writable }),
+        prClient: env.prClient ?? new GhPullRequestClient(), out, userPromptDir, verifyTimeoutMs: env.verifyTimeoutMs,
+      };
+    };
 
     switch (command) {
       case "init": {

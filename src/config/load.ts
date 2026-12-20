@@ -16,6 +16,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { ConfigSchema, type Config } from "../schemas/config.js";
+import { findLoosenings } from "./loosening.js";
 
 export class ConfigError extends Error {
   constructor(readonly problems: string[]) {
@@ -53,6 +54,8 @@ export interface ResolvedConfig {
   config: Config;
   /** The layers that were read, lowest first. A file that both levels point at appears once, as the user layer. */
   layers: ConfigLayer[];
+  /** Settings the project file sets less strictly than the user file, for the plan gate and the trace. */
+  loosened: string[];
 }
 
 export interface ResolveOptions {
@@ -147,7 +150,7 @@ export function resolveConfig(opts: ResolveOptions, optional = false): ResolvedC
   }
   const merged = layers.reduce<Json>((acc, l) => mergeLayers(acc, l.raw), {});
   const r = ConfigSchema.safeParse(merged);
-  if (r.success) return { config: r.data, layers };
+  if (r.success) return { config: r.data, layers, loosened: findLoosenings(layers) };
   const problems = r.error.issues.map((i) => {
     const from = source(layers, i.path);
     const missing = /received undefined/.test(i.message);
