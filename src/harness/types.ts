@@ -60,4 +60,9 @@ export interface HarnessAdapter {
   /** The CLI's version string. Rejects if the CLI is not installed. */
   version(): Promise<string>;
   run(request: StepRequest): Promise<StepResult>;
+  /**
+   * Run the harness's interactive session attached to the user's terminal, seeded with the request's prompt.
+   * Used where a human converses with the agent, such as clarifying questions during planning.
+   */
+  runInteractive?(request: StepRequest): Promise<StepResult>;
 }

@@ -1,0 +1,110 @@
+// Copyright 2026 Ayesh Almeida
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import type { HarnessAdapter } from "../harness/types.js";
+import { changedBetween, findViolations, snapshot } from "../roles/privilege.js";
+import { defaultRegistry } from "../roles/registry.js";
+import type { Plan } from "../schemas/plan.js";
+import type { EventLog } from "../trace/log.js";
+import { listChanges, PLAN_DIR, type Planner, type PlanningMode } from "./planner.js";
+import { plannerPrompt } from "./prompts.js";
+
+export interface PlanningInput {
+  idea: string;
+  /** The run's worktree. */
+  workspace: string;
+  planner: Planner;
+  adapter: HarnessAdapter;
+  model: string;
+  mode: PlanningMode;
+  /** Attempts before escalating to a human. */
+  maxAttempts?: number;
+  /** Spend cap for each headless planner call. */
+  maxBudgetUsd?: number;
+  log?: EventLog;
+}
+
+export type PlanningResult =
+  | { ok: true; change: string; plan: Plan; attempts: number }
+  | { ok: false; reason: "step-failed" | "privilege" | "invalid"; problems: string[]; attempts: number };
+
+function parseChangeName(reply: string): string | undefined {
+  const m = /\{[^{}]*"change"\s*:\s*"([^"]+)"[^{}]*\}/.exec(reply);
+  return m?.[1];
+}
+
+/**
+ * Run the planner role and gate its output: it may only write the plan directory, the plan must validate
+ * against the planner's rules and the Plan contract, and it must state a purpose. Failures go back to the planner
+ * as feedback until the attempt limit, then the caller escalates to a human with the evidence.
+ */
+export async function runPlanning(input: PlanningInput): Promise<PlanningResult> {
+  const { workspace, planner, adapter, log } = input;
+  const max = input.maxAttempts ?? 2;
+  const planningRole = defaultRegistry().get("planner");
+  let feedback: string | undefined;
+  let change: string | undefined;
+  let lastProblems: string[] = [];
+
+  for (let attempt = 1; attempt <= max; attempt++) {
+    const beforeChanges = new Set(listChanges(workspace));
+    const before = await snapshot(workspace);
+    log?.append({ type: "plan.attempt", attempt, role: "planner", harness: adapter.name, model: input.model, data: { planner: planner.name, mode: input.mode } });
+
+    const request = {
+      role: "planner" as const,
+      system: planner.system(input.mode),
+      prompt: plannerPrompt(input.idea, feedback),
+      cwd: workspace,
+      model: input.model,
+      privilege: "plan-write" as const,
+      maxBudgetUsd: input.maxBudgetUsd,
+    };
+    if (input.mode === "interactive" && !adapter.runInteractive) {
+      return { ok: false, reason: "step-failed", problems: [`${adapter.name} cannot run interactively`], attempts: attempt };
+    }
+    const step = input.mode === "interactive" ? await adapter.runInteractive!(request) : await adapter.run(request);
+    log?.append({ type: "plan.step", attempt, role: "planner", ok: step.ok, sessionRef: step.sessionRef, costUsd: step.costUsd, durationMs: step.durationMs, versions: { harnessCli: step.harnessVersion } });
+    if (!step.ok) return { ok: false, reason: "step-failed", problems: [step.error ?? "planner step failed"], attempts: attempt };
+
+    // GATE: the planner plans; it does not touch anything outside the plan directory.
+    const changed = changedBetween(before, await snapshot(workspace));
+    const violations = findViolations(planningRole, changed, { planDir: PLAN_DIR });
+    log?.append({ type: "gate", gate: "planner-plan-dir-only", ok: violations.length === 0, data: { violations: violations.length } });
+    if (violations.length > 0) {
+      return { ok: false, reason: "privilege", problems: violations.map((v) => `${v.path}: ${v.rule}`), attempts: attempt };
+    }
+
+    const fresh = listChanges(workspace).filter((c) => !beforeChanges.has(c));
+    const named = parseChangeName(step.output);
+    change = change ?? (named && listChanges(workspace).includes(named) ? named : fresh.length === 1 ? fresh[0] : undefined);
+    if (!change) {
+      lastProblems = ["no new change was created; create exactly one change"];
+      feedback = lastProblems.join("\n");
+      log?.append({ type: "gate", gate: "plan-exists", ok: false });
+      continue;
+    }
+
+    const v = await planner.validate(workspace, change);
+    const validEvent = log?.append({ type: "gate", gate: "plan-valid", ok: v.structural.length === 0, data: { change, problems: v.structural.length } });
+    log?.append({ type: "gate", gate: "plan-purpose", ok: v.purpose.length === 0, parent: validEvent?.seq });
+    lastProblems = [...v.structural, ...v.purpose];
+    if (lastProblems.length === 0) {
+      return { ok: true, change, plan: planner.load(workspace, change), attempts: attempt };
+    }
+    feedback = lastProblems.join("\n");
+  }
+  log?.append({ type: "plan.exhausted", ok: false, data: { attempts: max } });
+  return { ok: false, reason: "invalid", problems: lastProblems, attempts: max };
+}

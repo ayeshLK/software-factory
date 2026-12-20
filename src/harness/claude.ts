@@ -14,7 +14,7 @@
 
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { runCommand } from "../platform/index.js";
+import { runCommand, runInteractive } from "../platform/index.js";
 import type { SessionRef } from "../schemas/events.js";
 import { buildEnv } from "./env.js";
 import { claudeLogPath } from "./session.js";
@@ -63,6 +63,30 @@ export class ClaudeAdapter implements HarnessAdapter {
       this.cachedVersion = r.stdout.trim() || "unknown";
     }
     return this.cachedVersion;
+  }
+
+  /** Interactive session with the prompt as the opening message. The session id is chosen up front, as in run(). */
+  async runInteractive(req: StepRequest): Promise<StepResult> {
+    const started = Date.now();
+    const harnessVersion = await this.version();
+    const cwd = realpathSync(req.cwd);
+    const sessionId = req.resumeSessionId ?? req.sessionId ?? randomUUID();
+    const ref: SessionRef = { harness: "claude", sessionId, path: claudeLogPath(cwd, sessionId, this.options.home) };
+    req.onSession?.(ref);
+    const args = [
+      "--model", req.model,
+      "--allowedTools", CLAUDE_TOOLS[req.privilege],
+      "--append-system-prompt", req.system,
+      ...(req.resumeSessionId ? ["--resume", req.resumeSessionId] : ["--session-id", sessionId]),
+      req.prompt,
+    ];
+    const r = await runInteractive(this.bin, args, { cwd, env: this.env() });
+    const ok = r.code === 0;
+    return {
+      ok, output: "", exitCode: r.code, timedOut: false,
+      error: ok ? undefined : `claude exited ${r.code}${r.signal ? ` (${r.signal})` : ""}`,
+      sessionRef: ref, costUsd: null, durationMs: Date.now() - started, harnessVersion,
+    };
   }
 
   async run(req: StepRequest): Promise<StepResult> {

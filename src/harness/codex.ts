@@ -15,10 +15,10 @@
 import { mkdtempSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runCommand } from "../platform/index.js";
+import { runCommand, runInteractive } from "../platform/index.js";
 import type { SessionRef } from "../schemas/events.js";
 import { buildEnv } from "./env.js";
-import { findCodexRollout } from "./session.js";
+import { findCodexRollout, findNewestCodexRollout } from "./session.js";
 import type { HarnessAdapter, Privilege, StepRequest, StepResult } from "./types.js";
 
 /** Role privilege expressed as a Codex sandbox mode. Path-level limits are enforced after the step by the factory. */
@@ -64,6 +64,27 @@ export class CodexAdapter implements HarnessAdapter {
       this.cachedVersion = r.stdout.trim() || "unknown";
     }
     return this.cachedVersion;
+  }
+
+  /**
+   * Interactive session seeded with the prompt. Codex prints no event stream here, so the session reference is
+   * the newest rollout written during the session (recorded after it ends).
+   */
+  async runInteractive(req: StepRequest): Promise<StepResult> {
+    const startedAt = Date.now();
+    const harnessVersion = await this.version();
+    const args = ["--sandbox", CODEX_SANDBOX[req.privilege], "-m", req.model, `${req.system}\n\n---\n\n${req.prompt}`];
+    const r = await runInteractive(this.bin, args, { cwd: req.cwd, env: this.env() });
+    const path = findNewestCodexRollout(startedAt, this.options.home);
+    const id = path?.match(/-([0-9a-f]{8}-[0-9a-f-]{27})\.jsonl$/)?.[1];
+    const ref: SessionRef | null = path && id ? { harness: "codex", sessionId: id, path } : null;
+    if (ref) req.onSession?.(ref);
+    const ok = r.code === 0;
+    return {
+      ok, output: "", exitCode: r.code, timedOut: false,
+      error: ok ? undefined : `codex exited ${r.code}${r.signal ? ` (${r.signal})` : ""}`,
+      sessionRef: ref, costUsd: null, durationMs: Date.now() - startedAt, harnessVersion,
+    };
   }
 
   async run(req: StepRequest): Promise<StepResult> {

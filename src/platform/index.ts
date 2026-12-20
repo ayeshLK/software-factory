@@ -77,6 +77,20 @@ export function runCommand(command: string, args: string[], options: RunOptions 
   });
 }
 
+export interface InteractiveResult {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+}
+
+/** Run a command attached to the user's terminal (stdin, stdout and stderr inherited) until it exits. */
+export function runInteractive(command: string, args: string[], options: { cwd?: string; env?: Record<string, string | undefined> } = {}): Promise<InteractiveResult> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { cwd: options.cwd, env: options.env as NodeJS.ProcessEnv | undefined, stdio: "inherit" });
+    child.on("error", reject);
+    child.on("close", (code, signal) => resolve({ code, signal }));
+  });
+}
+
 export interface Watcher {
   close(): void;
 }

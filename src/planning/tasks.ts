@@ -1,0 +1,84 @@
+// Copyright 2026 Ayesh Almeida
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { readFileSync, writeFileSync } from "node:fs";
+
+export interface ParsedTask {
+  id: string;
+  description: string;
+  done: boolean;
+  dependsOn: string[];
+  /** 1-based line in tasks.md. */
+  line: number;
+}
+
+const TASK_LINE = /^- \[( |x|X)\] (\S+) (.*)$/;
+const DEPENDS = /\s*\(depends:\s*([^)]*)\)\s*$/i;
+
+/**
+ * Parse tasks.md checkbox lines (`- [ ] 1.1 description`). A task depends on the one before it unless the line
+ * ends with `(depends: 1.1, 1.2)` or `(depends: none)`, which is how independent tasks are declared.
+ */
+export function parseTasks(text: string): ParsedTask[] {
+  const tasks: ParsedTask[] = [];
+  text.split("\n").forEach((raw, i) => {
+    const m = TASK_LINE.exec(raw);
+    if (!m) return;
+    let description = m[3]!.trim();
+    let dependsOn: string[] | undefined;
+    const d = DEPENDS.exec(description);
+    if (d) {
+      description = description.slice(0, d.index).trim();
+      const list = d[1]!.trim();
+      dependsOn = /^none$/i.test(list) || list === "" ? [] : list.split(/[,\s]+/).filter(Boolean);
+    }
+    tasks.push({
+      id: m[2]!,
+      description,
+      done: m[1] !== " ",
+      dependsOn: dependsOn ?? (tasks.length > 0 ? [tasks[tasks.length - 1]!.id] : []),
+      line: i + 1,
+    });
+  });
+  return tasks;
+}
+
+export function readTasks(tasksFile: string): ParsedTask[] {
+  return parseTasks(readFileSync(tasksFile, "utf8"));
+}
+
+/** Checkbox state by task id. */
+export function taskStates(tasksFile: string): Map<string, boolean> {
+  return new Map(readTasks(tasksFile).map((t) => [t.id, t.done]));
+}
+
+/**
+ * Only the factory marks a task done, and only after its gates pass. Agents never mark their own homework.
+ * This is the single function that ticks a checkbox.
+ */
+export function markTaskDone(tasksFile: string, taskId: string): void {
+  const lines = readFileSync(tasksFile, "utf8").split("\n");
+  const task = readTasks(tasksFile).find((t) => t.id === taskId);
+  if (!task) throw new Error(`task ${taskId} not found in ${tasksFile}`);
+  const i = task.line - 1;
+  if (!lines[i]!.startsWith("- [ ]")) throw new Error(`task ${taskId} is not pending: ${lines[i]}`);
+  lines[i] = lines[i]!.replace("- [ ]", "- [x]");
+  writeFileSync(tasksFile, lines.join("\n"));
+}
+
+/** Task ids whose completion state differs between two snapshots, plus any added or removed tasks. */
+export function changedTaskStates(before: Map<string, boolean>, after: Map<string, boolean>): string[] {
+  const ids = new Set([...before.keys(), ...after.keys()]);
+  return [...ids].filter((id) => before.get(id) !== after.get(id)).sort();
+}

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { SessionRef } from "../schemas/events.js";
@@ -39,6 +39,25 @@ export function findCodexRollout(threadId: string, home: string = homedir()): st
     return undefined;
   };
   return walk(root);
+}
+
+/** The most recent rollout written at or after `sinceMs`. Used when Codex runs interactively and prints no event stream. */
+export function findNewestCodexRollout(sinceMs: number, home: string = homedir()): string | undefined {
+  const root = join(home, ".codex", "sessions");
+  if (!existsSync(root)) return undefined;
+  let best: { path: string; mtime: number } | undefined;
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, entry.name);
+      if (entry.isDirectory()) walk(p);
+      else if (entry.name.startsWith("rollout-") && entry.name.endsWith(".jsonl")) {
+        const mtime = statSync(p).mtimeMs;
+        if (mtime >= sinceMs && (!best || mtime > best.mtime)) best = { path: p, mtime };
+      }
+    }
+  };
+  walk(root);
+  return best?.path;
 }
 
 export function sessionExists(ref: SessionRef | null, home: string = homedir()): boolean {
