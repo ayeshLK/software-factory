@@ -4,7 +4,7 @@
   "packages": {
     ".": {
       "release-type": "node",
-      "package-name": "@software-factory/software-factory",
+      "package-name": "@ai-software-factory/software-factory",
       "include-component-in-tag": false,
       "initial-version": "0.1.0",
       "bump-minor-pre-major": true

@@ -23,7 +23,7 @@
 ## 4. Documentation
 
 - [x] 4.1 Write `RELEASING.md`: the release steps, versioning rules and how to declare 1.0.0, the placeholder bootstrap and the 2-day trusted-publisher window, recovery after a failed publish, and token rotation
-- [x] 4.2 Update the README (install command for `@software-factory/software-factory`, the `software-factory` command) and `docs/repository-settings.md` (environments, merge settings, the release token, the ordered setup steps)
+- [x] 4.2 Update the README (install command for `@ai-software-factory/software-factory`, the `software-factory` command) and `docs/repository-settings.md` (environments, merge settings, the release token, the ordered setup steps)
 
 ## 5. Verification
 
@@ -32,7 +32,7 @@
 
 ## 6. Setup and first release (each GitHub settings step needs the maintainer's explicit approval; npm and token steps are done by the maintainer)
 
-- [ ] 6.1 Maintainer creates the `software-factory` npm organization, enables two-factor authentication, and publishes the placeholder version of `@software-factory/software-factory`, then deprecates it
+- [ ] 6.1 Maintainer creates the `ai-software-factory` npm organization, enables two-factor authentication, and publishes the placeholder version of `@ai-software-factory/software-factory`, then deprecates it
 - [ ] 6.2 Maintainer creates the fine-grained token (this repository only, Contents and Pull requests write, no Workflows, 90-day expiry); with approval, create the `release-prepare` and `release` environments (limited to `master`; the latter requires the maintainer as reviewer) and store the token in `release-prepare`
 - [ ] 6.3 With approval, set the squash merge settings (title from the pull request title, message from the body) and apply the updated ruleset after the merged pull request has passed `gate`
 - [ ] 6.4 After a conventional feature or fix lands, run Prepare, review and merge the release pull request, configure the trusted publisher on npm, then run Publish within 2 days and approve the environment
