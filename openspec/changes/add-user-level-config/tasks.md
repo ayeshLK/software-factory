@@ -7,11 +7,11 @@
 
 ## 2. Move the project folder and the user prompts
 
-- [ ] 2.1 Change the schema defaults: `risk.promptDir` to `.software-factory/prompts` and the default sensitive path to `.software-factory/config*`.
-- [ ] 2.2 Use the resolver in the CLI for every command that reads configuration (including `prompts show` and the redaction used by export and archive) and change the default project paths and help text.
-- [ ] 2.3 Move the default user prompt directory to `<user factory directory>/prompts`; keep the explicit `--user` and test-injected overrides working.
-- [ ] 2.4 `init` writes the project starter into `.software-factory/config.json`; `init --user` writes the user file; neither overwrites an existing file.
-- [ ] 2.5 Update every test and test support file that writes `.factory/...` (approval, cli, prompts, end-to-end support) and add tests for the default sensitive path, the user prompts location, and that legacy prompt locations are not loaded.
+- [x] 2.1 Change the schema defaults: `risk.promptDir` to `.software-factory/prompts` and the default sensitive path to `.software-factory/config*`.
+- [x] 2.2 Use the resolver in the CLI for every command that reads configuration (including `prompts show` and the redaction used by export and archive) and change the default project paths and help text.
+- [x] 2.3 Move the default user prompt directory to `<user factory directory>/prompts`; keep the explicit `--user` and test-injected overrides working.
+- [x] 2.4 `init` writes the project starter into `.software-factory/config.json`; `init --user` writes the user file; neither overwrites an existing file.
+- [x] 2.5 Update every test and test support file that writes `.factory/...` (approval, cli, prompts, end-to-end support) and add tests for the default sensitive path, the user prompts location, and that legacy prompt locations are not loaded.
 
 ## 3. Visible loosening
 

@@ -30,16 +30,6 @@ export function parseConfig(input: unknown): Config {
   throw new ConfigError(r.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`));
 }
 
-export function loadConfig(file: string): Config {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(readFileSync(file, "utf8"));
-  } catch (e) {
-    throw new ConfigError([`${file}: ${(e as Error).message}`]);
-  }
-  return parseConfig(raw);
-}
-
 /** The user's factory directory: `SOFTWARE_FACTORY_HOME` when set, otherwise `~/.software-factory`. */
 export function factoryHome(env: NodeJS.ProcessEnv = process.env): string {
   const set = env.SOFTWARE_FACTORY_HOME;

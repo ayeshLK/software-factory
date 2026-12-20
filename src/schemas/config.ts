@@ -41,14 +41,14 @@ export const DEFAULT_SENSITIVE_PATHS = [
   "**/auth/**", "**/auth.*", "**/authn/**", "**/authz/**", "**/security/**",
   "**/*secret*", "**/*credential*", "**/*password*", "**/.env*",
   "**/migrations/**", "**/migration/**",
-  ".factory/config*", ".github/workflows/**", ".gitlab-ci.yml", "**/Dockerfile*", "**/*.tf",
+  ".software-factory/config*", ".github/workflows/**", ".gitlab-ci.yml", "**/Dockerfile*", "**/*.tf",
 ];
 
 export const RiskConfigSchema = z.object({
   /** Glob patterns for paths where any change is high risk. */
   sensitivePaths: z.array(z.string().min(1)).default(DEFAULT_SENSITIVE_PATHS),
   /** Project prompt directory: changing it changes what agents are told, so it is high risk. */
-  promptDir: z.string().min(1).default(".factory/prompts"),
+  promptDir: z.string().min(1).default(".software-factory/prompts"),
   /** Changed lines (added plus removed) at which risk rises to medium, and to high. */
   mediumDiffLines: z.number().int().positive().default(400),
   highDiffLines: z.number().int().positive().default(1500),

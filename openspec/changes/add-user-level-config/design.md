@@ -38,6 +38,8 @@
 
 **9. Defaults that name the folder move with it.** `risk.promptDir` defaults to `.software-factory/prompts` and the default sensitive path becomes `.software-factory/config*`, so the existing high-risk rules keep protecting the same things. Run state in `.git/factory` is not renamed (inside `.git`, no clash).
 
+**10. `--user` belongs to `init`.** The undocumented `prompts show --user <dir>` and `--project <dir>` overrides (a debugging aid, used by no test or document) are renamed `--user-dir` and `--project-dir`, so `--user` can be the boolean that selects the user starter in `init`.
+
 ## Risks / Trade-offs
 
 - **A cloned repository can loosen the user's settings** → shown at the plan gate and in the trace; the plan gate itself cannot be switched off by any configuration.

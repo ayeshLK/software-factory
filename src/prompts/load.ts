@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { factoryHome } from "../config/load.js";
 import { join } from "node:path";
 import { listAssets, readAsset } from "../platform/assets.js";
 import { HARNESS_VARIANTS, isPromptKey, PROMPT_KEYS, type PromptKey } from "./core.js";
@@ -112,13 +112,13 @@ export function builtInPromptSet(): PromptSet {
 }
 
 export function defaultUserPromptDir(env: NodeJS.ProcessEnv = process.env): string {
-  return join(env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "software-factory", "prompts");
+  return join(factoryHome(env), "prompts");
 }
 
 export interface LoadOptions {
   /** The user's prompt directory. Defaults to the per-user configuration directory. */
   userDir?: string;
-  /** The project's prompt directory, `.factory/prompts` unless configured. */
+  /** The project's prompt directory, `.software-factory/prompts` unless configured. */
   projectDir?: string;
   allowReplace?: boolean;
 }
