@@ -8,7 +8,7 @@ You can expect an acknowledgement within a week. This is a one-maintainer projec
 
 ## Supported versions
 
-The project is in early development and has no releases yet. Only the latest commit on `master` is supported.
+The project is in early development. Only the latest release and the latest commit on `master` are supported.
 
 ## Scope
 
