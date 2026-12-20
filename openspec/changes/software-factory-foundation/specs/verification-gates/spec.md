@@ -1,0 +1,73 @@
+# Spec Delta
+
+## Purpose
+
+Defines the checks the factory itself runs to decide whether work is acceptable, so that no agent certifies its own output and the factory stays independent of language and test framework.
+
+## ADDED Requirements
+
+### Requirement: Pinned verification commands
+The factory SHALL run only verification commands that were proposed in the plan and approved by a human at the plan gate, SHALL decide pass or fail from their exit status, and SHALL NOT let an agent or prompt file change them after approval.
+
+#### Scenario: Command approved at plan gate
+- **WHEN** a human approves a plan with a test command
+- **THEN** the factory runs exactly that command at each verification point
+
+#### Scenario: Agent substitutes a command
+- **WHEN** an agent attempts to change the approved verification commands
+- **THEN** the factory ignores the change and the run continues with the pinned commands
+
+#### Scenario: Human overrides a command
+- **WHEN** a human edits a proposed command before approving
+- **THEN** the edited command is pinned
+
+### Requirement: Tests must have run
+A verification pass SHALL require both a zero exit status and evidence that tests ran, including that the change adds or modifies test files.
+
+#### Scenario: Zero exit but no tests
+- **WHEN** the test command exits zero and the change contains no test files
+- **THEN** the gate fails
+
+### Requirement: Red then green acceptance tests
+Before the coder runs for a task, the reviewer SHALL write acceptance tests from the task's scenarios without reading the implementation, and the factory SHALL verify that those tests fail before implementation and pass after it.
+
+#### Scenario: Tests fail before implementation
+- **WHEN** the reviewer's tests run before the coder step
+- **THEN** the factory confirms they fail
+
+#### Scenario: Test passes on empty code
+- **WHEN** an acceptance test passes before any implementation exists
+- **THEN** the gate rejects it as a non-discriminating test and returns it to the reviewer
+
+#### Scenario: Tests pass after implementation
+- **WHEN** the coder step finishes
+- **THEN** the factory runs the pinned commands and the acceptance tests must pass
+
+### Requirement: Scenario traceability
+Each scenario identifier in the plan SHALL be claimed by at least one passing test, and the factory SHALL check this deterministically using a claim convention defined in the role prompts.
+
+#### Scenario: Unclaimed scenario
+- **WHEN** a scenario identifier is claimed by no test
+- **THEN** the gate fails and lists the unclaimed identifiers
+
+#### Scenario: Claimed but failing
+- **WHEN** a test claiming a scenario fails
+- **THEN** that scenario is reported as unverified
+
+### Requirement: Spec immutability
+After plan approval the factory SHALL detect any change to the approved plan content by comparing a content hash after every agent step.
+
+#### Scenario: Plan changed by an agent
+- **WHEN** the hash of the approved plan differs after an agent step
+- **THEN** the run stops, the change is reported, and the step's result is discarded
+
+### Requirement: Reviewer diff review
+After the gates pass, the reviewer SHALL review the diff for quality, security and scope creep and SHALL return a structured verdict that the factory records.
+
+#### Scenario: Reviewer rejects
+- **WHEN** the reviewer returns a rejection with comments
+- **THEN** the comments are given to the coder for a retry within the retry limit
+
+#### Scenario: Reviewer approves
+- **WHEN** the reviewer approves and all gates pass
+- **THEN** the task is marked done by the factory

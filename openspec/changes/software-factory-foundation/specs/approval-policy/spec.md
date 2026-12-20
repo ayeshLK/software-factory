@@ -1,0 +1,76 @@
+# Spec Delta
+
+## Purpose
+
+Defines how the factory decides which actions need a human, using a configurable policy over declared and computed risk, so that criticality drives review rather than agent opinion.
+
+## ADDED Requirements
+
+### Requirement: Mandatory plan gate
+The factory SHALL require a human approval of every plan before any code is written, regardless of policy configuration.
+
+#### Scenario: Auto-approve configured
+- **WHEN** the policy is configured to auto-approve everything
+- **THEN** the plan gate still requires a human
+
+#### Scenario: Plan edited at the gate
+- **WHEN** the human edits the plan before approving
+- **THEN** the approved version is pinned and the difference from the draft is recorded
+
+### Requirement: Computed risk
+The factory SHALL compute risk from facts about the change, including paths touched, diff size, retries used, dependency changes and reviewer flags.
+
+#### Scenario: Sensitive path touched
+- **WHEN** a change touches a path matching a configured sensitive pattern
+- **THEN** the computed risk is at least high
+
+#### Scenario: Prompt directory changed
+- **WHEN** a change modifies files in the project prompt directory
+- **THEN** the computed risk is at least high
+
+### Requirement: Effective risk is the maximum
+The effective risk SHALL be the greater of the planner's declared risk and the computed risk, and a declared risk SHALL NOT lower a computed one.
+
+#### Scenario: Planner declares low
+- **WHEN** the planner declares low risk and the computed risk is high
+- **THEN** the effective risk is high
+
+#### Scenario: Planner declares high
+- **WHEN** the planner declares high risk and the computed risk is low
+- **THEN** the effective risk is high
+
+### Requirement: Configurable policy table
+The factory SHALL map each effective risk level to an action chosen from auto, human review and human review with an additional reviewer, as set by the user's configuration.
+
+#### Scenario: Low risk auto
+- **WHEN** low risk is mapped to auto and a change has low effective risk
+- **THEN** no human review is requested
+
+#### Scenario: Medium risk human
+- **WHEN** medium risk is mapped to human review and a change has medium effective risk
+- **THEN** the run enters awaiting human until a decision is made
+
+#### Scenario: Invalid policy
+- **WHEN** the configuration leaves a risk level unmapped
+- **THEN** the factory rejects the configuration or applies the strictest action and reports it
+
+### Requirement: Approver is not an agent
+The approval decision SHALL be made by policy and humans only, and an agent MAY supply an advisory summary that does not decide the outcome.
+
+#### Scenario: Advisory summary disagrees
+- **WHEN** an advisory summary recommends approval but policy requires human review
+- **THEN** human review is still requested
+
+### Requirement: Approval channel interface
+Approval requests and decisions SHALL go through a channel that the first release implements as a command-line prompt and that can later be replaced without changing the policy.
+
+#### Scenario: Decision recorded
+- **WHEN** a human approves or rejects a request
+- **THEN** the decision, who made it and when are recorded
+
+### Requirement: First release stops at a pull request
+In the first release the factory SHALL open a pull request and SHALL NOT merge it.
+
+#### Scenario: Auto policy outcome
+- **WHEN** the policy action is auto
+- **THEN** the pull request is opened and left for the human to merge
