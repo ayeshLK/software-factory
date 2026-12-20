@@ -153,10 +153,26 @@ jobs:
     permissions:
       contents: read
     steps:
+      # Check out the constant branch, then move to the release commit only after
+      # proving it is a commit on master, so the job never trusts the output of
+      # another job blindly.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.resolve.outputs.commit }}
+          ref: master
+          fetch-depth: 0
           persist-credentials: false
+      - name: Switch to the reviewed release commit
+        env:
+          COMMIT: ${{ needs.resolve.outputs.commit }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Not a commit hash: $COMMIT" >&2
+            exit 1
+          fi
+          git merge-base --is-ancestor "$COMMIT" HEAD || { echo "Release commit $COMMIT is not on master" >&2; exit 1; }
+          git checkout --detach "$COMMIT"
+          [[ "$(git rev-parse HEAD)" == "$COMMIT" ]]
       # No dependency cache: this job builds the archive that gets published, so a
       # poisoned cache must not be able to reach it. Automatic caching is switched
       # off explicitly as well.

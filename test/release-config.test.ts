@@ -78,6 +78,11 @@ describe("release workflows", () => {
     expect(off).toBe(setups);
   });
 
+  it("never checks out a ref taken from another job's output", () => {
+    const workflow = readFileSync(".github/workflows/release-publish.yml", "utf8");
+    expect(workflow).not.toMatch(/^\s*ref:\s*\$\{\{\s*needs\./m);
+  });
+
   it("only the publish job can publish: write and OIDC permissions appear once, in the release environment", () => {
     const workflow = readFileSync(".github/workflows/release-publish.yml", "utf8");
     expect(workflow.match(/id-token: write/g)).toHaveLength(1);
