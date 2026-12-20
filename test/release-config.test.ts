@@ -94,6 +94,16 @@ describe("release workflows", () => {
     expect(code).toContain("autorelease:%20pending");
   });
 
+  it("creates the tag at the reviewed commit first, then the release on that tag, and shows GitHub's answer when refused", () => {
+    // The releases API creating the tag from a commit that is no longer the branch head was refused with a bare 403.
+    const code = readFileSync(".github/workflows/release-publish.yml", "utf8").split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
+    expect(code).not.toMatch(/gh release create/);
+    expect(code).toContain('"repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$COMMIT"');
+    expect(code.indexOf("git/refs")).toBeLessThan(code.indexOf('"repos/$GITHUB_REPOSITORY/releases"'));
+    expect(code).toContain("gh api -i"); // keep the status line and headers (X-Accepted-GitHub-Permissions) for the log
+    expect(code).toContain("GitHub refused");
+  });
+
   it("never checks out a ref taken from another job's output", () => {
     const workflow = readFileSync(".github/workflows/release-publish.yml", "utf8");
     expect(workflow).not.toMatch(/^\s*ref:\s*\$\{\{\s*needs\./m);

@@ -270,17 +270,35 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.resolve.outputs.tag }}
           COMMIT: ${{ needs.resolve.outputs.commit }}
+        # The tag is created first, at the reviewed commit, and the release is made on that existing tag, instead of
+        # letting the releases API create the tag from a commit that is no longer the branch head. Every API call
+        # that fails prints GitHub's whole answer (the status line, headers such as X-Accepted-GitHub-Permissions,
+        # and the message): a bare "HTTP 403" says nothing about why.
         run: |
           set -euo pipefail
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            tagged="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)"
-            if [[ "$tagged" != "$COMMIT" ]]; then
-              echo "Release $TAG already exists at $tagged, not at the reviewed commit $COMMIT" >&2
+          out="$RUNNER_TEMP/api.out"
+          call() {
+            if ! gh api -i "$@" >"$out" 2>&1; then
+              echo "GitHub refused: gh api $*" >&2
+              sed -n '1,30p' "$out" >&2
               exit 1
             fi
-            echo "::notice::Release $TAG already exists at the reviewed commit"
+          }
+          tagged=""
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            tagged="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)"
+            if [[ "$tagged" != "$COMMIT" ]]; then
+              echo "Tag $TAG already exists at $tagged, not at the reviewed commit $COMMIT" >&2
+              exit 1
+            fi
+            echo "::notice::Tag $TAG already exists at the reviewed commit"
           else
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --title "$TAG" --notes-file release/notes.md
+            call -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$COMMIT"
+          fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::notice::Release $TAG already exists"
+          else
+            call -X POST "repos/$GITHUB_REPOSITORY/releases" -f "tag_name=$TAG" -f "name=$TAG" -F "body=@release/notes.md"
           fi
       - name: Mark the release pull request as tagged
         env:
