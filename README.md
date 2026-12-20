@@ -1,72 +1,75 @@
 # software-factory
 
 [![ci](https://github.com/ayeshLK/software-factory/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/ayeshLK/software-factory/actions/workflows/ci.yml?query=branch%3Amaster)
-[![scheduled checks](https://github.com/ayeshLK/software-factory/actions/workflows/scheduled.yml/badge.svg)](https://github.com/ayeshLK/software-factory/actions/workflows/scheduled.yml)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/ayeshLK/software-factory/badge)](https://scorecard.dev/viewer/?uri=github.com/ayeshLK/software-factory)
-[![last commit](https://img.shields.io/github/last-commit/ayeshLK/software-factory/master)](https://github.com/ayeshLK/software-factory/commits/master)
+[![npm](https://img.shields.io/npm/v/@ai-software-factory/software-factory)](https://www.npmjs.com/package/@ai-software-factory/software-factory)
 [![license](https://img.shields.io/github/license/ayeshLK/software-factory)](LICENSE)
-[![node](https://img.shields.io/badge/node-%3E%3D22.12-brightgreen)](package.json)
 
-A spec-driven control plane that automates the development loop (plan, build, verify, review, ship) on top of the agent harnesses you already use: Claude Code and Codex.
+Turn a request into a reviewed pull request, using the [Claude Code](https://claude.com/claude-code) and [Codex](https://github.com/openai/codex) CLIs you already have. The factory plans the work, builds it task by task, verifies it, has a separate reviewer check it, and opens the pull request. **It never merges anything.**
 
-Status: early development. Specs live in `openspec/specs/`; the design behind them is in `openspec/changes/archive/2026-12-20-software-factory-foundation/`.
+```
+request --> plan --> [ tests first --> build --> verify --> review ] per task --> pull request
+              |                                                                       |
+              +------------------ you approve, by risk level -------------------------+
+```
 
-## Prerequisites
+## Why you can trust a run
 
-- Node.js 22.12 or newer and npm
-- Linux or macOS. Windows is not supported (the factory runs verification commands through `sh` and stops them by process group); use WSL
-- [Claude Code](https://claude.com/claude-code) and/or [Codex](https://github.com/openai/codex) CLI, installed and logged in
-- git
-- Optional: the [OpenSpec](https://github.com/Fission-AI/OpenSpec) CLI (the factory has a built-in planner without it)
+- **It stops at a pull request.** The last step is an opened pull request. Merging is always yours.
+- **Tests come first.** For each task, a reviewer writes acceptance tests from the task's scenarios without reading the implementation. They must fail before the coder starts and pass after. The coder cannot change them, and nothing can change the plan once you have approved it.
+- **The author does not review itself.** A separate reviewer role checks the diff. Approval comes from your policy and people, never from a model, and riskier changes (including any change to a prompt) need more human approval.
+- **A run cannot loosen its own rules.** The safety core of every prompt cannot be overridden, prompt files cannot change limits or budgets, and where a project's configuration is less strict than yours, the plan gate says so.
+- **You can see what happened.** Every run leaves an append-only trace of events (metadata, not content) with a report of gates, failures and cost, and agents are given only an allow-listed set of environment variables, so secrets stay out.
+
+See a real run, recorded end to end, in [docs/first-run.md](docs/first-run.md).
 
 ## Install
 
-Not on npm yet. Once released, the package is `@ai-software-factory/software-factory` and installs the `software-factory` command:
+You need Node.js 22.12 or newer, git, and the Claude Code and/or Codex CLI installed and logged in. Linux and macOS are supported; on Windows use WSL.
 
 ```sh
 npm install -g @ai-software-factory/software-factory
 software-factory --help
 ```
 
-## Run from source
+## Quick start
+
+From inside a git repository:
 
 ```sh
-npm install
-npm run build
-node dist/cli.js --help
+software-factory init                          # writes .software-factory/config.json
+software-factory run "add a slugify helper"    # plan, build, verify, review, open a pull request
 ```
+
+`init` writes a starter file that binds the planner, coder and reviewer roles to a harness and model and sets an approval policy. Check both before your first run; `run --probe` makes a tiny call per binding to confirm each works. The plan is shown for your approval before any code is written. The optional [OpenSpec](https://github.com/Fission-AI/OpenSpec) CLI gives richer planning; without it the factory uses a built-in planner.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `init [--user]` | Write a starter config for the repository, or for you with `--user` |
+| `run "<request>"` | Plan, build, verify, review and open a pull request |
+| `status [<run>]` | Show one run, or list all runs |
+| `approve <run>` / `reject <run>` | Let a run that stopped for a person continue, or give up on it |
+| `resume <run>` | Continue an interrupted run |
+| `report [<run>] [--all]` | A run's timeline, or first-pass rate, failures per gate and cost across runs |
+| `prompts show <role>` | Print the assembled prompt for a role, layer by layer |
+| `export <run>` / `archive <run>` | Write a redacted copy of a run |
+
+Run `software-factory --help` for all options.
 
 ## Configuration
 
-Settings live at two levels, with the project winning: `~/.software-factory/config.json` (yours, for every repository) and `<repo>/.software-factory/config.json`. User prompts go in `~/.software-factory/prompts/` and project prompts in `<repo>/.software-factory/prompts/`. `software-factory init` writes a starter file (`init --user` for yours). See [docs/configuration.md](docs/configuration.md).
+Settings live at two levels, and the project wins: `~/.software-factory/config.json` (yours, for every repository) and `<repo>/.software-factory/config.json`. Prompts are layered the same way, in a `prompts/` folder next to each. See [docs/configuration.md](docs/configuration.md) for roles, approval policy, budgets and prompts.
 
-## Development
+## Learn more
 
-Pull request titles must be conventional commit titles (`feat: ...`, `fix(cli): ...`, `docs: ...`); merges are squash-only and the title decides the next version. See [RELEASING.md](RELEASING.md) for how releases are made.
-
-```sh
-npm run ci   # build, typecheck, lint, test, license headers, dependency licenses
-```
-
-| Script | Purpose |
-|---|---|
-| `npm run build` | Compile `src/` to `dist/` |
-| `npm run typecheck` | Type-check sources, tests and scripts |
-| `npm run lint` | ESLint (also forbids spawning processes outside `src/platform`) |
-| `npm test` | Run the test suite |
-| `npm run license:check` / `license:fix` | Check or add the Apache license header on source files |
-| `npm run deps:check` | Fail on dependency licenses incompatible with Apache-2.0 |
-
-## Layout
-
-```
-src/            factory source (src/platform wraps process spawning and file watching)
-test/           tests
-scripts/        repository tooling (license headers, dependency license check)
-docs/           design notes and harness findings
-openspec/       specs, design and tasks for the factory itself
-```
+- [docs/first-run.md](docs/first-run.md): a real run, with its timeline and cost
+- [docs/configuration.md](docs/configuration.md): every setting
+- [openspec/specs/](openspec/specs): the behaviour the factory promises, as requirements and scenarios
+- [CONTRIBUTING.md](CONTRIBUTING.md): build, test and contribute
+- [RELEASING.md](RELEASING.md): how releases are made
+- [SECURITY.md](SECURITY.md): reporting a vulnerability
 
 ## License
 
-Apache License 2.0. See `LICENSE`. Every source file carries the license header; `npm run license:fix` adds it.
+Apache License 2.0. See [LICENSE](LICENSE).
