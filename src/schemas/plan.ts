@@ -1,0 +1,86 @@
+// Copyright 2026 Ayesh Almeida
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { z } from "zod";
+
+export const RiskLevel = z.enum(["low", "medium", "high"]);
+export type RiskLevel = z.infer<typeof RiskLevel>;
+
+const Id = z.string().min(1).regex(/^\S+$/, "ids must not contain whitespace");
+
+export const ScenarioSchema = z.object({
+  id: Id,
+  name: z.string().min(1),
+  when: z.string().min(1),
+  then: z.string().min(1),
+});
+
+export const RequirementSchema = z.object({
+  id: Id,
+  name: z.string().min(1),
+  text: z.string().min(1),
+  scenarios: z.array(ScenarioSchema).min(1, "a requirement needs at least one scenario"),
+});
+
+export const PlanTaskSchema = z.object({
+  id: Id,
+  description: z.string().min(1),
+  dependsOn: z.array(Id).default([]),
+});
+
+export const VerificationCommandSchema = z.object({
+  name: z.string().min(1),
+  command: z.string().min(1),
+});
+
+export const ApprovalSchema = z.object({
+  contentHash: z.string().min(1),
+  approvedAt: z.string().min(1),
+  approvedBy: z.string().min(1),
+});
+
+/** The factory-owned Plan contract. Every planner produces this; every downstream role consumes it. */
+export const PlanSchema = z
+  .object({
+    version: z.literal(1),
+    name: z.string().min(1),
+    purpose: z.string().min(1),
+    requirements: z.array(RequirementSchema).min(1),
+    tasks: z.array(PlanTaskSchema).min(1),
+    risk: RiskLevel,
+    verificationCommands: z.array(VerificationCommandSchema).min(1, "at least one verification command is required"),
+    assumptions: z.array(z.string()).default([]),
+    approval: ApprovalSchema.optional(),
+  })
+  .superRefine((plan, ctx) => {
+    const dup = (items: string[], path: string) => {
+      const seen = new Set<string>();
+      for (const id of items) {
+        if (seen.has(id)) ctx.addIssue({ code: "custom", message: `duplicate ${path} id: ${id}`, path: [path] });
+        seen.add(id);
+      }
+    };
+    dup(plan.requirements.map((r) => r.id), "requirements");
+    dup(plan.requirements.flatMap((r) => r.scenarios.map((s) => s.id)), "scenarios");
+    dup(plan.tasks.map((t) => t.id), "tasks");
+    const taskIds = new Set(plan.tasks.map((t) => t.id));
+    for (const t of plan.tasks) {
+      for (const d of t.dependsOn) {
+        if (!taskIds.has(d)) ctx.addIssue({ code: "custom", message: `task ${t.id} depends on unknown task ${d}`, path: ["tasks"] });
+      }
+    }
+  });
+
+export type Plan = z.infer<typeof PlanSchema>;
+export type PlanTask = z.infer<typeof PlanTaskSchema>;

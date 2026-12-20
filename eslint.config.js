@@ -29,6 +29,11 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
+    rules: {
+      "@typescript-eslint/no-unused-vars": ["error", { varsIgnorePattern: "^_", argsIgnorePattern: "^_", ignoreRestSiblings: true }],
+    },
+  },
+  {
     files: ["src/**/*.ts", "test/**/*.ts"],
     rules: { "no-restricted-imports": ["error", restrictedRuntimeImports] },
   },

@@ -17,11 +17,11 @@
 
 ## 3. Shared schemas and run state
 
-- [ ] 3.1 Define typed schemas for the Plan contract, run state, events and config (run-lifecycle, planning, run-trace specs) and verify schema tests accept valid and reject invalid fixtures, including a plan with a requirement lacking a scenario
-- [ ] 3.2 Implement the persisted run state machine with transitions written to disk after each change (awaiting plan approval, building, awaiting human, shipping, done, failed) and verify tests cover state surviving restart and refusal to resume a terminal run
-- [ ] 3.3 Implement budgets (calls, retries per task, elapsed time) and escalation to awaiting human and verify tests cover each limit stopping the run
-- [ ] 3.4 Represent task dependencies and mark independent tasks as eligible together and verify a test with two independent tasks and one dependent task
-- [ ] 3.5 Implement the append-only event log with causal links and version attribution (factory version, harness CLI version, prompt layer hashes) and verify tests cover append-only behavior and a retry event referencing its failing gate
+- [x] 3.1 Define typed schemas for the Plan contract, run state, events and config (run-lifecycle, planning, run-trace specs) and verify schema tests accept valid and reject invalid fixtures, including a plan with a requirement lacking a scenario
+- [x] 3.2 Implement the persisted run state machine with transitions written to disk after each change (awaiting plan approval, building, awaiting human, shipping, done, failed) and verify tests cover state surviving restart and refusal to resume a terminal run
+- [x] 3.3 Implement budgets (calls, retries per task, elapsed time) and escalation to awaiting human and verify tests cover each limit stopping the run
+- [x] 3.4 Represent task dependencies and mark independent tasks as eligible together and verify a test with two independent tasks and one dependent task
+- [x] 3.5 Implement the append-only event log with causal links and version attribution (factory version, harness CLI version, prompt layer hashes) and verify tests cover append-only behavior and a retry event referencing its failing gate
 
 ## 4. Harness adapters and roles
 
