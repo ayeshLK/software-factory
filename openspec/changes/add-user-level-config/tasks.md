@@ -1,9 +1,9 @@
 ## 1. Locations and resolver
 
-- [ ] 1.1 Add a function that returns the user's factory directory (`SOFTWARE_FACTORY_HOME` or `~/.software-factory`), taking the environment as a parameter so tests can set it.
-- [ ] 1.2 Add a configuration resolver that reads the user file and the project file (or the `--config` file in place of the project file), merges by section and by role with lists replaced, validates the merged result with the existing schema, and returns the effective configuration with the source of each layer; read the file once when both resolve to the same real path.
-- [ ] 1.3 Name the source file in each attributable error (invalid JSON, unknown key, bad value); for settings missing everywhere, say where configuration can be placed and that `init` writes a starter; when only a legacy `.factory/config.json` exists, say the folder is now `.software-factory`.
-- [ ] 1.4 Tests: default and relocated user directory; project only; project overrides user; user supplies what the project omits; one role changed; list replaced; required setting missing everywhere; invalid value and invalid JSON naming their file; explicit `--config` replaces only the project layer; same-folder case; the legacy hint; the configuration is read from the checkout and home, not from a run.
+- [x] 1.1 Add a function that returns the user's factory directory (`SOFTWARE_FACTORY_HOME` or `~/.software-factory`), taking the environment as a parameter so tests can set it.
+- [x] 1.2 Add a configuration resolver that reads the user file and the project file (or the `--config` file in place of the project file), merges by section and by role with lists replaced, validates the merged result with the existing schema, and returns the effective configuration with the source of each layer; read the file once when both resolve to the same real path.
+- [x] 1.3 Name the source file in each attributable error (invalid JSON, bad value, incomplete section); for settings missing everywhere, say where configuration can be placed and that `init` writes a starter; when only a legacy `.factory/config.json` exists, say the folder is now `.software-factory`.
+- [x] 1.4 Tests: default and relocated user directory; project only; project overrides user; user supplies what the project omits; one role changed; list replaced; required setting missing everywhere; invalid value and invalid JSON naming their file; explicit `--config` replaces only the project layer; same-folder case; the legacy hint; the configuration is read from the checkout and home, not from a run.
 
 ## 2. Move the project folder and the user prompts
 

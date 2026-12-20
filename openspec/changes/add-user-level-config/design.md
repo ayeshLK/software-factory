@@ -24,7 +24,7 @@
 
 **2. `SOFTWARE_FACTORY_HOME` relocates the user directory.** It makes tests hermetic, lets people who prefer XDG point elsewhere, and is not passed to agents (the harness environment allow-list is unchanged).
 
-**3. Resolution returns the layers, not just the result.** A resolver reads the user file and the project file (or the `--config` file in place of the project file), merges them, validates the merged object once with the existing schema, and returns the effective configuration plus the source of each layer. Validating the merge, not each file, lets a file hold only the sections it sets. To name the source of a problem the resolver also validates each present file's own values as a partial (unknown keys and bad values are attributable to one file); only the "required setting missing everywhere" error belongs to the merge, and it names where configuration can be placed.
+**3. Resolution returns the layers, not just the result.** A resolver reads the user file and the project file (or the `--config` file in place of the project file), merges them, validates the merged object once with the existing schema, and returns the effective configuration plus the layers it read. To name the file a problem comes from, it looks up which layer sets the setting at the problem's path (the project layer first, then the user layer), and falls back to the file that sets the surrounding section. A setting no file sets is reported as required and the message says where configuration can go. Alternative: validate each file on its own as a partial schema (rejected: it needs partial versions of every section schema that could drift from the real one).
 
 **4. Merge by section, roles by role, lists replace.** Objects merge key by key (so `roles` merges per role and `budgets` per field), arrays and scalars replace. A list that merged by union would make it impossible for a project to remove a sensitive path it knows is irrelevant; the loosening notice (below) is the guard instead.
 
@@ -42,5 +42,5 @@
 
 - **A cloned repository can loosen the user's settings** → shown at the plan gate and in the trace; the plan gate itself cannot be switched off by any configuration.
 - **A silent loss of the old folder for prototype users** → the legacy hint in the error; a one-time move of the folder.
-- **Per-file validation of partial configuration duplicates part of the schema** → derive the partial from the same schema (`partial()` on the sections) so the two cannot drift, and test that each section accepted at the top level is accepted alone.
+- **Attributing an error to a file is by lookup, not by validating each file separately** → the schema stays the single source of truth, and an unattributable problem still gets the "where configuration can go" hint.
 - **`~` as a repository** → handled by decision 7 and covered by a test.
