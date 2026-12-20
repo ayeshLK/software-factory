@@ -153,7 +153,7 @@ export function resolveConfig(opts: ResolveOptions, optional = false): ResolvedC
   if (r.success) return { config: r.data, layers, loosened: findLoosenings(layers) };
   const problems = r.error.issues.map((i) => {
     const from = source(layers, i.path);
-    const missing = /received undefined/.test(i.message);
+    const missing = !has(merged, i.path);
     return `${i.path.join(".") || "(root)"}: ${missing ? "required, but no configuration file sets it" : i.message}${from ? ` (${from})` : ""}`;
   });
   if (r.error.issues.some((i) => !source(layers, i.path))) problems.push(`settings no file sets can go in ${where}; \`software-factory init\` writes a starter`);

@@ -152,9 +152,11 @@ describe("validation and error sources", () => {
     expect(problems(resolveIt).find((x) => x.startsWith("policy.low"))).toContain(f);
   });
 
-  it("names the file whose section is incomplete", () => {
+  it("names the file whose section is incomplete, and says the setting is missing", () => {
     const f = project({ roles: roles("p"), policy: { low: "auto" } });
-    expect(problems(resolveIt).find((x) => x.startsWith("policy.medium"))).toContain(f);
+    const p = problems(resolveIt).find((x) => x.startsWith("policy.medium"));
+    expect(p).toContain(f);
+    expect(p).toContain("required, but no configuration file sets it");
   });
 
   it("names a file that is not valid JSON", () => {
