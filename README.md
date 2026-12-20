@@ -36,6 +36,10 @@ npm run build
 node dist/cli.js --help
 ```
 
+## Configuration
+
+Settings live at two levels, with the project winning: `~/.software-factory/config.json` (yours, for every repository) and `<repo>/.software-factory/config.json`. User prompts go in `~/.software-factory/prompts/` and project prompts in `<repo>/.software-factory/prompts/`. `software-factory init` writes a starter file (`init --user` for yours). See [docs/configuration.md](docs/configuration.md).
+
 ## Development
 
 Pull request titles must be conventional commit titles (`feat: ...`, `fix(cli): ...`, `docs: ...`); merges are squash-only and the title decides the next version. See [RELEASING.md](RELEASING.md) for how releases are made.

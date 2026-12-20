@@ -21,8 +21,8 @@
 
 ## 4. Documentation
 
-- [ ] 4.1 Update `docs/configuration.md` (locations, layering and precedence, `SOFTWARE_FACTORY_HOME`, `init --user`, the loosening notice and why it is a warning) and the README.
-- [ ] 4.2 Note in `docs/configuration.md` that `.software-factory` replaced `.factory` and why (another tool uses `.factory`).
+- [x] 4.1 Update `docs/configuration.md` (locations, layering and precedence, `SOFTWARE_FACTORY_HOME`, `init --user`, the loosening notice and why it is a warning) and the README.
+- [x] 4.2 Note in `docs/configuration.md` that `.software-factory` replaced `.factory` and why (another tool uses `.factory`).
 
 ## 5. Verification and pull request
 

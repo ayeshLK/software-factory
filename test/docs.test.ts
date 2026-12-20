@@ -14,7 +14,7 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { parseConfig } from "../src/config/load.js";
+import { mergeLayers, parseConfig } from "../src/config/load.js";
 
 describe("docs/configuration.md", () => {
   const doc = readFileSync("docs/configuration.md", "utf8");
@@ -29,6 +29,24 @@ describe("docs/configuration.md", () => {
     for (const key of ["roles", "policy", "budgets", "retrySession", "baseBranch", "risk", "prompts", "trace", "sensitivePaths", "promptDir", "allowReplace", "redactPatterns", "redactEnv", "maxCalls", "maxRetriesPerTask", "maxElapsedMs"]) {
       expect(doc, key).toContain(key);
     }
+  });
+
+  it("has a layering example whose user and project files merge into a valid configuration", () => {
+    const user = /```jsonc user\n([\s\S]*?)```/.exec(doc)?.[1];
+    const project = /```jsonc project\n([\s\S]*?)```/.exec(doc)?.[1];
+    expect(user).toBeTruthy();
+    expect(project).toBeTruthy();
+    const config = parseConfig(mergeLayers(JSON.parse(user!), JSON.parse(project!)));
+    expect(config.roles.planner.model).toBe("opus"); // from the user file
+    expect(config.roles.reviewer.harness).toBe("codex"); // from the project file
+    expect(() => parseConfig(JSON.parse(project!))).toThrow(); // the project file alone is not a complete configuration
+  });
+
+  it("documents the user level: locations, the override, init --user and the loosening notice", () => {
+    for (const t of ["~/.software-factory/config.json", ".software-factory/config.json", "~/.software-factory/prompts", "SOFTWARE_FACTORY_HOME", "init --user", "--config", "config.loosened", "less strict"]) {
+      expect(doc, t).toContain(t);
+    }
+    expect(doc).not.toMatch(/`\.factory\/(config|prompts)/); // the former folder is only mentioned as history
   });
 
   it("documents each prompt the factory can assemble", () => {
