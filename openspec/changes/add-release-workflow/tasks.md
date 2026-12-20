@@ -22,8 +22,8 @@
 
 ## 4. Documentation
 
-- [ ] 4.1 Write `RELEASING.md`: the release steps, versioning rules and how to declare 1.0.0, the placeholder bootstrap and the 2-day trusted-publisher window, recovery after a failed publish, and token rotation
-- [ ] 4.2 Update the README (install command for `@software-factory/software-factory`, the `software-factory` command) and `docs/repository-settings.md` (environments, merge settings, the release token, the ordered setup steps)
+- [x] 4.1 Write `RELEASING.md`: the release steps, versioning rules and how to declare 1.0.0, the placeholder bootstrap and the 2-day trusted-publisher window, recovery after a failed publish, and token rotation
+- [x] 4.2 Update the README (install command for `@software-factory/software-factory`, the `software-factory` command) and `docs/repository-settings.md` (environments, merge settings, the release token, the ordered setup steps)
 
 ## 5. Verification
 

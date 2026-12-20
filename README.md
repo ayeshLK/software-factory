@@ -19,7 +19,16 @@ Status: early development. Specs live in `openspec/specs/`; the design behind th
 - git
 - Optional: the [OpenSpec](https://github.com/Fission-AI/OpenSpec) CLI (the factory has a built-in planner without it)
 
-## Install and run from source
+## Install
+
+Not on npm yet. Once released, the package is `@software-factory/software-factory` and installs the `software-factory` command:
+
+```sh
+npm install -g @software-factory/software-factory
+software-factory --help
+```
+
+## Run from source
 
 ```sh
 npm install
@@ -28,6 +37,8 @@ node dist/cli.js --help
 ```
 
 ## Development
+
+Pull request titles must be conventional commit titles (`feat: ...`, `fix(cli): ...`, `docs: ...`); merges are squash-only and the title decides the next version. See [RELEASING.md](RELEASING.md) for how releases are made.
 
 ```sh
 npm run ci   # build, typecheck, lint, test, license headers, dependency licenses
