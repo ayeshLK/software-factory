@@ -86,3 +86,25 @@ Reading harness session logs for analysis SHALL tolerate format differences and 
 #### Scenario: Unreadable session format
 - **WHEN** a session log cannot be parsed
 - **THEN** analysis features report it as unreadable and the run's results are unchanged
+
+### Requirement: Failing evidence kept beside the log
+The factory SHALL store the output behind a failing gate in an evidence file under the run directory and reference it from the gate event.
+
+#### Scenario: Verification fails
+- **WHEN** the pinned commands fail
+- **THEN** the gate event carries an evidence reference and the output is in that file, not in the event
+
+### Requirement: Archives never overwrite and need a finished run
+The factory SHALL archive only runs that have finished, SHALL NOT overwrite an existing archive, and SHALL leave the live run in place.
+
+#### Scenario: Archive a running run
+- **WHEN** a user archives a run that is still in progress
+- **THEN** the archive is refused
+
+### Requirement: No network use of its own
+The factory SHALL make no network calls itself. Only the harness programs and the git remote it starts as separate programs MAY use the network.
+
+#### Scenario: Source inspection
+- **WHEN** the factory's source is checked
+- **THEN** it imports no network module and calls no network API
+

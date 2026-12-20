@@ -71,6 +71,13 @@ Decisions made while building prompt layering:
 - **One knob for the prompt directory.** The risk rule and the loader both use `risk.promptDir`, so a project cannot move prompts out of the high-risk path.
 - **Built-in prompt files carry an HTML-comment license header**, checked by `license:check` and stripped by the loader. Built-in assets are read through `src/platform/assets.ts` so a single-binary build can embed them.
 
+Decisions made while building the trace:
+- **Content-light is enforced, not just intended.** Event `data` strings are clamped to 500 characters; anything longer belongs in an evidence file under the run directory, referenced by `evidenceRef`. The run directory is the unit of export and archive.
+- **Redaction is textual and applied to every file in a bundle**, not to chosen fields, so a secret in an unexpected place is still caught. Built-in shapes (private keys, AWS, GitHub and Slack tokens, `sk-` keys, JWTs, bearer tokens), `name = value` assignments with secret-looking names, environment variables with secret-looking names (or named in `trace.redactEnv`), and `trace.redactPatterns`. Replacements never contain quotes, so JSON stays valid. Redaction is best effort: a secret with no recognisable shape and not in the environment cannot be found, so exports remain something a person should look at before sharing.
+- **Session readers know two shapes and say so.** They report `ok`, `unrecognized` (valid JSON lines, nothing familiar), `unreadable` or `missing`, skip damaged lines, never throw and never write; reports and the run's results do not depend on them.
+- **Reports use factory events only**, so they work when sessions are gone. "First pass" means the role's work was accepted by its gate on the first attempt; Codex steps report tokens but no cost, and the report counts them separately.
+- **Lint forbids network modules and `fetch`**, and a test checks the source and the set of programs the factory starts.
+
 Alternatives: reviewer-after-coder (blind verifier) was considered; red/green was chosen for a clearer coder target and independence from the coder's own tests.
 
 ### D6. Approver is deterministic policy

@@ -12,73 +12,20 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { HarnessAdapter, StepRequest, StepResult } from "../src/harness/types.js";
 import { parsePlanDir } from "../src/planning/format.js";
 import { changeDir } from "../src/planning/planner.js";
-import { runTask, type TaskOutcome } from "../src/pipeline/task.js";
+import { runTask } from "../src/pipeline/task.js";
 import { parseVerdict } from "../src/pipeline/verdict.js";
 import { BudgetsSchema } from "../src/schemas/config.js";
 import { EventLog } from "../src/trace/log.js";
-import { approvePlan } from "../src/verify/approval.js";
 import { checkFinalTraceability } from "../src/verify/traceability.js";
 import { sh } from "./support/git.js";
 import { planFixture } from "./support/workspace.js";
-
-const SCEN = "slugify-text/punctuation-and-case, slugify-text/surrounding-separators";
-const GOOD_TEST = `// scenario: ${SCEN}
-const test = require("node:test");
-const assert = require("node:assert");
-test("slugify", () => {
-  const { slugify } = require("../slug.js");
-  assert.strictEqual(slugify("Hello, World!"), "hello-world");
-  assert.strictEqual(slugify("  --Hi--  "), "hi");
-});
-`;
-const TRIVIAL_TEST = `// scenario: ${SCEN}\nconst test = require("node:test");\ntest("slugify", () => {});\n`;
-const GOOD_IMPL = `exports.slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");\n`;
-const BAD_IMPL = `exports.slugify = (s) => s.toLowerCase();\n`;
-const APPROVE = JSON.stringify({ approve: true, comments: "", concerns: ["touches nothing risky"] });
-
-type Fn = (n: number, ws: string, req: StepRequest) => string | void;
-interface Scripts { verify?: Fn; code?: Fn; review?: Fn; failStep?: "verify" | "code" | "review" }
-
-function write(ws: string, rel: string, text: string): void {
-  mkdirSync(join(ws, rel, ".."), { recursive: true });
-  writeFileSync(join(ws, rel), text);
-}
-
-function agents(s: Scripts) {
-  const counts = { verify: 0, code: 0, review: 0 };
-  const prompts: Record<string, string[]> = { verify: [], code: [], review: [] };
-  const mk = (name: "claude" | "codex"): HarnessAdapter => ({
-    name,
-    version: async () => "stub",
-    run: async (req): Promise<StepResult> => {
-      const phase = req.prompt.startsWith("PHASE: VERIFY") ? "verify" : req.prompt.startsWith("PHASE: CODE") ? "code" : "review";
-      counts[phase]++;
-      prompts[phase]!.push(req.prompt);
-      const fn = s[phase];
-      const out = fn?.(counts[phase], req.cwd, req) ?? "";
-      const failed = s.failStep === phase;
-      return { ok: !failed, output: out, exitCode: failed ? 1 : 0, timedOut: false, error: failed ? "agent crashed" : undefined, sessionRef: { harness: name, sessionId: `${phase}${counts[phase]}` }, costUsd: 0.01, durationMs: 1, harnessVersion: "stub" };
-    },
-  });
-  return { coder: { adapter: mk("codex"), model: "gpt-6.2-sol" }, reviewer: { adapter: mk("claude"), model: "sonnet" }, counts, prompts };
-}
-
-async function setup(budgets: Record<string, number> = {}) {
-  const f = await planFixture();
-  await approvePlan(f.store, f.runId, f.ws, f.change, { approvedBy: "ayesh", commands: [{ name: "test", command: "node --test" }] });
-  const plan = parsePlanDir(changeDir(f.ws.path, f.change)).plan!;
-  const log = new EventLog(join(mkdtempSync(join(tmpdir(), "plog-")), "e.jsonl"), f.runId, { factory: "0.0.0" });
-  const go = (a: ReturnType<typeof agents>): Promise<TaskOutcome> =>
-    runTask({ store: f.store, runId: f.runId, workspace: f.ws, plan, task: plan.tasks[0]!, coder: a.coder, reviewer: a.reviewer, budgets: BudgetsSchema.parse({ maxRetriesPerTask: 2, ...budgets }), log });
-  return { ...f, plan, log, go, events: () => log.read(), gates: (name: string) => log.read().filter((e) => e.gate === name).map((e) => e.ok) };
-}
+import { agents, APPROVE, BAD_IMPL, GOOD_IMPL, GOOD_TEST, setup, TRIVIAL_TEST, write } from "./support/pipeline.js";
 
 describe("task pipeline: red, green, review", () => {
   it("runs a task end to end and has the factory tick and commit it", async () => {

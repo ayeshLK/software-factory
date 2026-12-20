@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HarnessAdapter, Privilege, StepResult } from "../harness/types.js";
 import { changeDir } from "../planning/planner.js";
@@ -54,6 +54,8 @@ export interface TaskInput {
   budgets: Budgets;
   log: EventLog;
   rules?: PathRules;
+  /** Where failing evidence (command output, feedback) is kept, referenced from gate events. Under the run directory. */
+  evidenceDir?: string;
   /** Prompt layers. Defaults to the built-in prompts only. */
   prompts?: PromptSet;
   verifyTimeoutMs?: number;
@@ -102,8 +104,15 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
   let lastFailureSeq: number | undefined;
 
   /** Record a gate result. A failure also becomes the evidence the next attempt (or a human) is shown. */
-  const gate = (name: string, ok: boolean, attempt: number, evidence = "", data?: Record<string, string | number | boolean | null>): boolean => {
-    const seq = log.append({ type: "gate", gate: name, ok, taskId: task.id, attempt, parent: ok ? undefined : lastFailureSeq, data }).seq;
+  const gate = (name: string, ok: boolean, attempt: number, evidence = "", data?: Record<string, string | number | boolean | null>, full?: string): boolean => {
+    let evidenceRef: string | undefined;
+    if (!ok && full && input.evidenceDir) {
+      evidenceRef = `evidence/${task.id}-${attempt}-${name}.txt`;
+      mkdirSync(join(input.evidenceDir, ".."), { recursive: true });
+      mkdirSync(input.evidenceDir, { recursive: true });
+      writeFileSync(join(input.evidenceDir, `${task.id}-${attempt}-${name}.txt`), full);
+    }
+    const seq = log.append({ type: "gate", gate: name, ok, taskId: task.id, attempt, parent: ok ? undefined : lastFailureSeq, evidenceRef, data }).seq;
     if (!ok) {
       lastFailure = `${name}: ${evidence}`;
       lastFailureSeq = seq;
@@ -215,7 +224,7 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
       // Claims only here: when the commands fail, the failing output is the evidence, not a second "unverified" gate.
       const trace = checkTraceability(plan, claims);
       codeFeedback = [...evaluation.problems, ...trace.problems, failureFeedback(results)].filter(Boolean).join("\n\n");
-      gate("verification", evaluation.ok, attempt, codeFeedback.slice(0, 300), { failing: results.filter((r) => !r.ok).length });
+      gate("verification", evaluation.ok, attempt, codeFeedback.slice(0, 300), { failing: results.filter((r) => !r.ok).length }, codeFeedback);
       gate("traceability", trace.ok, attempt, trace.problems.join("; ").slice(0, 300), { claimed: claims.size });
       if (!evaluation.ok || !trace.ok) continue;
       codeFeedback = undefined;

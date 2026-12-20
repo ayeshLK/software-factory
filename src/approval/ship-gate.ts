@@ -18,7 +18,10 @@ import type { Config, RiskConfig } from "../schemas/config.js";
 import type { Plan } from "../schemas/plan.js";
 import type { Run, Workspace } from "../schemas/run.js";
 import type { EventLog } from "../trace/log.js";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { runCommands } from "../verify/commands.js";
+import { failureFeedback } from "../verify/evaluate.js";
 import { checkFinalTraceability } from "../verify/traceability.js";
 import { ship, type PullRequestClient } from "../workspace/ship.js";
 import { git } from "../workspace/git.js";
@@ -71,6 +74,8 @@ export async function shipGate(input: {
   rules?: PathRules;
   /** Written by an agent. Shown to the humans, recorded, and ignored by the decision. */
   advisory?: AdvisorySummary;
+  /** Where failing evidence is kept, referenced from events. */
+  evidenceDir?: string;
   verifyTimeoutMs?: number;
   clock?: () => Date;
 }): Promise<ShipGateResult> {
@@ -90,7 +95,13 @@ export async function shipGate(input: {
   const results = await runCommands(ws.path, pinned, { timeoutMs: input.verifyTimeoutMs });
   const green = { ok: results.every((r) => r.ok), output: results.map((r) => r.output).join("\n") };
   const trace = await checkFinalTraceability(plan, ws.path, rules, green);
-  log.append({ type: "gate", gate: "final-verification", ok: green.ok, data: { failing: results.filter((r) => !r.ok).map((r) => r.name).join(", ") } });
+  let evidenceRef: string | undefined;
+  if (!green.ok && input.evidenceDir) {
+    mkdirSync(input.evidenceDir, { recursive: true });
+    writeFileSync(join(input.evidenceDir, "final-verification.txt"), failureFeedback(results));
+    evidenceRef = "evidence/final-verification.txt";
+  }
+  log.append({ type: "gate", gate: "final-verification", ok: green.ok, evidenceRef, data: { failing: results.filter((r) => !r.ok).map((r) => r.name).join(", ") } });
   log.append({ type: "gate", gate: "final-traceability", ok: trace.ok });
   if (!green.ok || !trace.ok) {
     const problems = [...results.filter((r) => !r.ok).map((r) => `${r.name} failed (exit ${r.exitCode})`), ...trace.problems];

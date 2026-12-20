@@ -67,7 +67,27 @@ export const PromptsConfigSchema = z.object({
 });
 export type PromptsConfig = z.infer<typeof PromptsConfigSchema>;
 
+export const TraceConfigSchema = z.object({
+  /** Extra regular expressions to redact from exported and archived runs, on top of the built-in secret patterns. */
+  redactPatterns: z
+    .array(z.string().min(1))
+    .default([])
+    .superRefine((list, ctx) => {
+      list.forEach((p, i) => {
+        try {
+          new RegExp(p, "g");
+        } catch (e) {
+          ctx.addIssue({ code: "custom", path: [i], message: `not a valid regular expression: ${(e as Error).message}` });
+        }
+      });
+    }),
+  /** Names of environment variables whose values are redacted, besides any whose name looks like a secret. */
+  redactEnv: z.array(z.string().min(1)).default([]),
+});
+export type TraceConfig = z.infer<typeof TraceConfigSchema>;
+
 export const ConfigSchema = z.object({
+  trace: TraceConfigSchema.default(() => TraceConfigSchema.parse({})),
   prompts: PromptsConfigSchema.default(() => PromptsConfigSchema.parse({})),
   risk: RiskConfigSchema.default(() => RiskConfigSchema.parse({})),
   /** Branch that runs start from and pull requests target. Detected from the repository when omitted. */

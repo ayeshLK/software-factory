@@ -21,6 +21,11 @@ const restrictedRuntimeImports = {
   paths: [
     { name: "node:child_process", message: "Use src/platform instead." },
     { name: "child_process", message: "Use src/platform instead." },
+    // A normal run talks to no one but the harnesses and the git remote, which are separate programs.
+    ...["http", "https", "http2", "net", "tls", "dgram", "dns"].flatMap((m) => [
+      { name: `node:${m}`, message: "The factory makes no network calls of its own." },
+      { name: m, message: "The factory makes no network calls of its own." },
+    ]),
   ],
 };
 
@@ -35,7 +40,10 @@ export default tseslint.config(
   },
   {
     files: ["src/**/*.ts", "test/**/*.ts"],
-    rules: { "no-restricted-imports": ["error", restrictedRuntimeImports] },
+    rules: {
+      "no-restricted-imports": ["error", restrictedRuntimeImports],
+      "no-restricted-globals": ["error", { name: "fetch", message: "The factory makes no network calls of its own." }],
+    },
   },
   {
     files: ["src/platform/**/*.ts", "scripts/**/*.ts", "test/platform.test.ts"],

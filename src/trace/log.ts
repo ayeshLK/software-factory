@@ -20,6 +20,13 @@ export type NewEvent = Omit<FactoryEvent, "seq" | "ts" | "runId" | "versions"> &
   versions?: Partial<FactoryEvent["versions"]>;
 };
 
+/** Longest string an event may carry in `data`. Longer content belongs in an evidence file, referenced by `evidenceRef`. */
+export const MAX_DATA_CHARS = 500;
+
+function clampData(data: NonNullable<NewEvent["data"]>): NonNullable<NewEvent["data"]> {
+  return Object.fromEntries(Object.entries(data).map(([k, v]) => [k, typeof v === "string" && v.length > MAX_DATA_CHARS ? `${v.slice(0, MAX_DATA_CHARS)}…` : v]));
+}
+
 /** Append-only JSONL event log. There is deliberately no API to modify or delete an event. */
 export class EventLog {
   private seq = 0;
@@ -37,6 +44,7 @@ export class EventLog {
   append(event: NewEvent): FactoryEvent {
     const full = EventSchema.parse({
       ...event,
+      data: event.data && clampData(event.data),
       seq: this.seq + 1,
       ts: this.clock().toISOString(),
       runId: this.runId,

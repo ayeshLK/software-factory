@@ -79,12 +79,12 @@
 
 ## 10. Trace, reports and export
 
-- [ ] 10.1 Implement content-light event emission across all steps and verify tests that events contain references and not prompts, source or tool output
-- [ ] 10.2 Implement per-harness tolerant session readers and verify tests with valid, changed-format and unreadable logs where run results never change
-- [ ] 10.3 Implement plan-edit diff storage and verify a human task edit is stored
-- [ ] 10.4 Implement `export` and `archive` with redaction (secrets, environment values, configured patterns) and opt-in session inclusion, and verify tests with seeded secrets
-- [ ] 10.5 Implement single-run and aggregate reports (first-pass rate per role, retries per gate, cost per task) and verify against fixture runs
-- [ ] 10.6 Verify that a normal run makes no network calls other than those of the harnesses and the git remote
+- [x] 10.1 Implement content-light event emission across all steps and verify tests that events contain references and not prompts, source or tool output
+- [x] 10.2 Implement per-harness tolerant session readers and verify tests with valid, changed-format and unreadable logs where run results never change
+- [x] 10.3 Implement plan-edit diff storage and verify a human task edit is stored
+- [x] 10.4 Implement `export` and `archive` with redaction (secrets, environment values, configured patterns) and opt-in session inclusion, and verify tests with seeded secrets
+- [x] 10.5 Implement single-run and aggregate reports (first-pass rate per role, retries per gate, cost per task) and verify against fixture runs
+- [x] 10.6 Verify that a normal run makes no network calls other than those of the harnesses and the git remote
 
 ## 11. CLI and integration
 
