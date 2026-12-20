@@ -7,14 +7,14 @@ Defines which automated checks must pass before a change lands on the default br
 ## ADDED Requirements
 
 ### Requirement: Required checks gate the default branch
-A change SHALL reach the default branch only through a pull request whose single aggregate check has passed. The aggregate check SHALL fail if any build, test, static-analysis, dependency-review or workflow-lint check it depends on fails, is cancelled or is skipped.
+A change SHALL reach the default branch only through a pull request whose single aggregate check has passed. The aggregate check SHALL fail if any build, test, static-analysis or workflow-lint check it depends on fails, is cancelled or is skipped, and, on a pull request, if the dependency review does the same (it does not run on other events).
 
 #### Scenario: A required check fails
 - **WHEN** any check the aggregate depends on fails on a pull request
 - **THEN** the aggregate check fails and the pull request cannot merge without the administrator bypass
 
 #### Scenario: A dependency check is skipped
-- **WHEN** a check the aggregate depends on does not run
+- **WHEN** a check the aggregate depends on does not run on a pull request
 - **THEN** the aggregate check fails instead of passing
 
 #### Scenario: Matrix changes

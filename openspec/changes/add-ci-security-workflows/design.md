@@ -22,7 +22,7 @@
 
 **1. Branch name stays `master`.** Triggers are fixed to it. Renaming touches clones and settings for no functional gain, since the factory reads the base branch from the remote.
 
-**2. One aggregate `gate` job is the only required check.** It depends on every blocking job and fails unless each result is `success` (a skipped or cancelled dependency counts as failure). Alternative: require each matrix job by name. Rejected because matrix job names change with the matrix and the ruleset would silently stop matching, leaving a check "expected" forever.
+**2. One aggregate `gate` job is the only required check.** It depends on every blocking job and fails unless each result is `success` (a skipped or cancelled dependency counts as failure). The only exception is dependency review, which runs on pull requests only, so its skip is accepted on other events. Alternative: require each matrix job by name. Rejected because matrix job names change with the matrix and the ruleset would silently stop matching, leaving a check "expected" forever.
 
 **3. Test matrix: Node 22, 24 and 26 on Ubuntu running the full `npm run ci`; Node 22 on macOS.** `engines` becomes `>=22.12`. Node 20 is end-of-life and cannot run the tooling. macOS is included because of process-group and temp-path behavior. Windows is documented unsupported because verification commands run through `sh -c` and timeouts kill POSIX process groups. Alternative considered: keep Node 20 and smoke-test `dist/` on it; rejected as a promise nothing else supports.
 

@@ -8,14 +8,14 @@
 
 ## 2. CI workflow
 
-- [ ] 2.1 Rewrite `ci.yml`: triggers on `master` pushes, pull requests and a weekly schedule; read-only default permissions; concurrency cancelling superseded pull request runs; `timeout-minutes` on every job; no path filters
-- [ ] 2.2 Add the test job with a matrix of Node 22, 24 and 26 on Ubuntu and Node 22 on macOS, each running `npm ci` and `npm run ci`
-- [ ] 2.3 Add the package smoke-test job: build, `npm pack`, install the archive in an empty temp directory, run the installed binary with `--help`
-- [ ] 2.4 Add the CodeQL job (JavaScript/TypeScript and workflow files) with only the extra permission it needs
-- [ ] 2.5 Add the dependency-review job (vulnerabilities only) and the workflow-lint job (zizmor)
-- [ ] 2.6 Add the `gate` job that depends on every blocking job and fails on any result other than success, including skipped and cancelled
-- [ ] 2.7 Pin every action to a full commit SHA with a version comment, and confirm no workflow uses secrets or `pull_request_target`
-- [ ] 2.8 Add `scheduled.yml`: weekly `npm audit` and OpenSSF Scorecard with published results, not required for merging
+- [x] 2.1 Rewrite `ci.yml`: triggers on `master` pushes, pull requests and a weekly schedule; read-only default permissions; concurrency cancelling superseded pull request runs; `timeout-minutes` on every job; no path filters
+- [x] 2.2 Add the test job with a matrix of Node 22, 24 and 26 on Ubuntu and Node 22 on macOS, each running `npm ci` and `npm run ci`
+- [x] 2.3 Add the package smoke-test job: build, `npm pack`, install the archive in an empty temp directory, run the installed binary with `--help`
+- [x] 2.4 Add the CodeQL job (JavaScript/TypeScript and workflow files) with only the extra permission it needs
+- [x] 2.5 Add the dependency-review job (vulnerabilities only) and the workflow-lint job (zizmor)
+- [x] 2.6 Add the `gate` job that depends on every blocking job and fails on any result other than success, including skipped and cancelled
+- [x] 2.7 Pin every action to a full commit SHA with a version comment, and confirm no workflow uses secrets or `pull_request_target`
+- [x] 2.8 Add `scheduled.yml`: weekly `npm audit` and OpenSSF Scorecard with published results, not required for merging
 
 ## 3. Dependency updates and repository protection files
 
