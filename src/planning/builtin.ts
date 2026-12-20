@@ -16,8 +16,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Plan } from "../schemas/plan.js";
 import { parsePlanDir, section } from "./format.js";
-import { changeDir, type PlanValidation, type Planner, type PlanningMode } from "./planner.js";
-import { plannerSystem } from "./prompts.js";
+import { changeDir, type PlanValidation, type Planner } from "./planner.js";
+import { builtInPromptSet, type PromptSet } from "../prompts/load.js";
 
 const MIN_PURPOSE = 50;
 
@@ -25,9 +25,9 @@ const MIN_PURPOSE = 50;
 export class BuiltinPlanner implements Planner {
   readonly name = "builtin" as const;
 
-  system(mode: PlanningMode): string {
-    return plannerSystem("builtin", mode);
-  }
+  readonly promptKey = "planner.builtin" as const;
+
+  constructor(readonly prompts: PromptSet = builtInPromptSet()) {}
 
   async validate(workspace: string, change: string): Promise<PlanValidation> {
     const dir = changeDir(workspace, change);

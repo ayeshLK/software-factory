@@ -14,6 +14,8 @@
 
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import type { PromptKey } from "../prompts/core.js";
+import type { PromptSet } from "../prompts/load.js";
 import type { Plan } from "../schemas/plan.js";
 
 export const PLAN_DIR = "openspec";
@@ -29,8 +31,9 @@ export type PlanningMode = "interactive" | "headless";
 
 export interface Planner {
   readonly name: "openspec" | "builtin";
-  /** Role instructions for the planner agent. */
-  system(mode: PlanningMode): string;
+  /** Which prompt the planner agent is given, and the prompts it is assembled from. */
+  readonly promptKey: PromptKey;
+  readonly prompts: PromptSet;
   /** Check a change: structure, the Plan contract, and purpose. Returns problems, empty when fine. */
   validate(workspace: string, change: string): Promise<PlanValidation>;
   /** Read a valid change into the Plan contract. Throws if it is not valid. */

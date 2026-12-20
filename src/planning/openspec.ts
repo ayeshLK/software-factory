@@ -17,8 +17,8 @@ import { join, relative } from "node:path";
 import { runCommand } from "../platform/index.js";
 import type { Plan } from "../schemas/plan.js";
 import { parsePlanDir } from "./format.js";
-import { changeDir, PLAN_DIR, type PlanValidation, type Planner, type PlanningMode } from "./planner.js";
-import { plannerSystem } from "./prompts.js";
+import { changeDir, PLAN_DIR, type PlanValidation, type Planner } from "./planner.js";
+import { builtInPromptSet, type PromptSet } from "../prompts/load.js";
 
 const MIN_PURPOSE = 50;
 
@@ -47,11 +47,12 @@ export function capabilitiesMissingPurpose(workspace: string, change: string): s
 export class OpenSpecPlanner implements Planner {
   readonly name = "openspec" as const;
 
-  constructor(private readonly bin = "openspec") {}
+  readonly promptKey = "planner.openspec" as const;
 
-  system(mode: PlanningMode): string {
-    return plannerSystem("openspec", mode);
-  }
+  constructor(
+    private readonly bin = "openspec",
+    readonly prompts: PromptSet = builtInPromptSet(),
+  ) {}
 
   async validate(workspace: string, change: string): Promise<PlanValidation> {
     const structural: string[] = [];

@@ -93,6 +93,8 @@ export async function planGate(input: {
   change: string;
   channel: ApprovalChannel;
   log: EventLog;
+  /** Things the human should know before approving, such as custom prompts in use. */
+  notes?: string[];
   /** Commands the human pins, overriding the planner's proposal. */
   commands?: PinnedCommand[];
 }): Promise<PlanGateResult> {
@@ -106,7 +108,8 @@ export async function planGate(input: {
 
   const request = { kind: "plan" as const, reviewerIndex: 0 };
   const decision = await channel.request({
-    ...request, runId, title: `Approve the plan for run ${runId}`, summary: summarizePlan(shown.plan), alreadyApprovedBy: [],
+    ...request, runId, title: `Approve the plan for run ${runId}`,
+    summary: [summarizePlan(shown.plan), ...(input.notes?.length ? ["", "Custom prompts in use:", ...input.notes.map((n) => `  - ${n}`)] : [])].join("\n"), alreadyApprovedBy: [],
   });
   if (decision.automated || !decision.by.trim()) {
     throw new PlanGateError("the plan gate needs a decision from a named person; an automated decision does not count");

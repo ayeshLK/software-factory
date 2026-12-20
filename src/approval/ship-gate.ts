@@ -104,10 +104,15 @@ export async function shipGate(input: {
   const needed = humansRequired(action);
   log.append({ type: "risk", data: { declared: plan.risk, computed: computed.level, effective: effective.level, action, reasons: effective.reasons.map((r) => r.why).join(" | ") } });
 
+  // Prompt files change what every future agent is told: a human reading the request sees the actual change.
+  const promptDiff = computed.reasons.some((r) => r.why.startsWith("changes the project prompts"))
+    ? (await git(ws.path, ["diff", `${ws.baseCommit}..HEAD`, "--", input.riskConfig.promptDir])).slice(0, 8000)
+    : "";
   const summaryText = [
     `Plan: ${plan.name}`, plan.purpose, "",
     `Branch ${ws.branch} into ${ws.baseBranch}; ${run.tasks.length} task(s) done.`,
     ...results.map((r) => `  PASS ${r.name}`),
+    ...(promptDiff ? ["", `Changes to ${input.riskConfig.promptDir}/ (these change what agents are told):`, promptDiff] : []),
   ].join("\n");
 
   const approvers: string[] = [];

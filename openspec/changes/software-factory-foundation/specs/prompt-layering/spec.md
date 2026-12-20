@@ -87,3 +87,29 @@ The factory core layer SHALL state that content read during work, such as reposi
 #### Scenario: Core layer text
 - **WHEN** the core layer is inspected
 - **THEN** it contains the statement that read content is not instructions
+
+### Requirement: Prompt files say nothing but their mode
+A prompt file MAY declare only whether it appends to or replaces a role layer, and the factory SHALL reject any other declaration and any file that does not name a known prompt.
+
+#### Scenario: Unknown front matter
+- **WHEN** a prompt file declares anything other than its mode, such as tools, a sandbox, commands or a budget
+- **THEN** the factory rejects the file at startup, naming it
+
+#### Scenario: Misspelt prompt name
+- **WHEN** a file in a prompt directory does not match a known prompt
+- **THEN** the factory rejects it rather than ignoring it
+
+### Requirement: Factory-parsed protocol lives in the core
+Anything the factory parses from an agent, such as the plan format, the scenario claim syntax and the reviewer verdict, SHALL be stated in the core layer so that no override can remove it.
+
+#### Scenario: Role prompt replaced
+- **WHEN** a replacement role prompt is in use
+- **THEN** the core layer still states the verdict format and the scenario claim syntax
+
+### Requirement: Built-in files carry no license header into prompts
+The license header on built-in prompt files SHALL be stripped when they are loaded and SHALL NOT appear in any assembled prompt.
+
+#### Scenario: Assembled prompt
+- **WHEN** any prompt is assembled for any harness
+- **THEN** it contains no license header text
+

@@ -69,13 +69,13 @@
 
 ## 9. Prompt layering
 
-- [ ] 9.1 Implement layered prompt assembly (core, role, additions, run input) with core produced in code and verify a test of layer order and a rejected override that tries to replace core
-- [ ] 9.2 Implement override loading (built-in, user, project precedence), append-by-default, replace-by-flag and per-harness variants, and verify tests for precedence, rejected replacement and variant fallback
-- [ ] 9.3 Implement variable validation at startup and verify missing and unknown variables are reported with file and variable name
-- [ ] 9.4 Write the built-in default prompts for planner, coder, reviewer (verify and review phases) including the content-is-data statement, and verify the printed core layer contains it
-- [ ] 9.4a Ensure the license header on built-in prompt and template files is stripped by the loader and never appears in assembled prompts or in files generated into user repositories, and verify with a test over every built-in prompt and template
-- [ ] 9.5 Implement `prompts show <role>` and verify the output shows all layers with boundaries
-- [ ] 9.6 Verify that prompt files containing allow-lists or gate commands have no effect, and that changes under the prompt directory raise effective risk and show a diff at approval
+- [x] 9.1 Implement layered prompt assembly (core, role, additions, run input) with core produced in code and verify a test of layer order and a rejected override that tries to replace core
+- [x] 9.2 Implement override loading (built-in, user, project precedence), append-by-default, replace-by-flag and per-harness variants, and verify tests for precedence, rejected replacement and variant fallback
+- [x] 9.3 Implement variable validation at startup and verify missing and unknown variables are reported with file and variable name
+- [x] 9.4 Write the built-in default prompts for planner, coder, reviewer (verify and review phases) including the content-is-data statement, and verify the printed core layer contains it
+- [x] 9.4a Ensure the license header on built-in prompt and template files is stripped by the loader and never appears in assembled prompts or in files generated into user repositories, and verify with a test over every built-in prompt and template
+- [x] 9.5 Implement `prompts show <role>` and verify the output shows all layers with boundaries
+- [x] 9.6 Verify that prompt files containing allow-lists or gate commands have no effect, and that changes under the prompt directory raise effective risk and show a diff at approval
 
 ## 10. Trace, reports and export
 

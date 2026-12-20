@@ -64,6 +64,13 @@ Decisions made while building the approval policy:
 - **While waiting for a human the run is `awaiting_human`**, so a crash or a closed terminal leaves a resumable state. A rejection keeps the run there, resuming to building, with the reason.
 - **An agent's advisory summary is shown, labelled as an opinion, and recorded.** It is never an input to the decision.
 
+Decisions made while building prompt layering:
+- **Prompts are keyed by role and phase** (`planner.openspec`, `planner.builtin`, `coder`, `reviewer.verify`, `reviewer.review`). A per-harness variant is `<key>.<harness>.md`. Locations are built-in, then user (`$XDG_CONFIG_HOME/software-factory/prompts`), then project (`risk.promptDir`, default `.factory/prompts`); user and project files append in that order so the project has the last word.
+- **The core holds everything the factory parses** (plan format, scenario claim syntax, reviewer verdict JSON, planner reply) plus the safety rules, so a replaced role layer cannot break or weaken them. Role layers hold only style and guidance.
+- **A prompt file may declare only `mode`** in its front matter; there is deliberately nowhere to put tools, commands or budgets, so the "prompts cannot change limits" rule holds by construction as well as by enforcement.
+- **One knob for the prompt directory.** The risk rule and the loader both use `risk.promptDir`, so a project cannot move prompts out of the high-risk path.
+- **Built-in prompt files carry an HTML-comment license header**, checked by `license:check` and stripped by the loader. Built-in assets are read through `src/platform/assets.ts` so a single-binary build can embed them.
+
 Alternatives: reviewer-after-coder (blind verifier) was considered; red/green was chosen for a clearer coder target and independence from the coder's own tests.
 
 ### D6. Approver is deterministic policy

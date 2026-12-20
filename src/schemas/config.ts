@@ -58,7 +58,17 @@ export const RiskConfigSchema = z.object({
 });
 export type RiskConfig = z.infer<typeof RiskConfigSchema>;
 
+export const PromptsConfigSchema = z.object({
+  /**
+   * Whether a prompt file may replace a built-in role layer instead of appending to it. Off by default; a
+   * replaced role layer is flagged at the plan gate and recorded in the trace. The core layer is never replaceable.
+   */
+  allowReplace: z.boolean().default(false),
+});
+export type PromptsConfig = z.infer<typeof PromptsConfigSchema>;
+
 export const ConfigSchema = z.object({
+  prompts: PromptsConfigSchema.default(() => PromptsConfigSchema.parse({})),
   risk: RiskConfigSchema.default(() => RiskConfigSchema.parse({})),
   /** Branch that runs start from and pull requests target. Detected from the repository when omitted. */
   baseBranch: z.string().min(1).optional(),

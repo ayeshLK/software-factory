@@ -33,5 +33,11 @@
   },
   "dependencies": {
     "zod": "^4.6.7"
-  }
+  },
+  "files": [
+    "dist",
+    "assets",
+    "LICENSE",
+    "README.md"
+  ]
 }

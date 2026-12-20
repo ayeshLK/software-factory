@@ -42,6 +42,21 @@ export function commentPrefix(file: string): string | null {
   return SLASH.has(ext) ? "//" : HASH.has(ext) ? "#" : null;
 }
 
+/** Built-in prompt files are markdown under assets/: their header is an HTML comment, which the prompt loader strips. */
+export function isAssetMarkdown(file: string, root = process.cwd()): boolean {
+  const rel = relative(root, file).split("\\").join("/");
+  return extname(file) === ".md" && rel.startsWith("assets/");
+}
+
+export function buildHtmlHeader(year: number): string {
+  return `<!--\n${[`Copyright ${year} ${HOLDER}`, "", ...BOILERPLATE].join("\n")}\n-->\n`;
+}
+
+export function hasHtmlHeader(content: string): boolean {
+  const m = /^<!--\nCopyright (\d{4}) /.exec(content);
+  return !!m && content.startsWith(buildHtmlHeader(Number(m[1])));
+}
+
 export function buildHeader(prefix: string, year: number): string {
   const lines = [`Copyright ${year} ${HOLDER}`, "", ...BOILERPLATE];
   return lines.map((l) => (l === "" ? prefix : `${prefix} ${l}`)).join("\n") + "\n";
@@ -72,7 +87,7 @@ export function listFiles(root: string): string[] {
       if (EXCLUDED_DIRS.has(name)) continue;
       const p = join(dir, name);
       if (statSync(p).isDirectory()) walk(p);
-      else if (commentPrefix(p)) out.push(p);
+      else if (commentPrefix(p) || isAssetMarkdown(p, root)) out.push(p);
     }
   };
   walk(root);
@@ -80,12 +95,18 @@ export function listFiles(root: string): string[] {
 }
 
 export function missingHeaders(root: string): string[] {
-  return listFiles(root).filter((f) => !hasHeader(readFileSync(f, "utf8"), commentPrefix(f)!));
+  return listFiles(root).filter((f) => {
+    const text = readFileSync(f, "utf8");
+    return commentPrefix(f) ? !hasHeader(text, commentPrefix(f)!) : !hasHtmlHeader(text);
+  });
 }
 
 export function fixHeaders(root: string, year = new Date().getFullYear()): string[] {
   const fixed = missingHeaders(root);
-  for (const f of fixed) writeFileSync(f, addHeader(readFileSync(f, "utf8"), commentPrefix(f)!, year));
+  for (const f of fixed) {
+    const text = readFileSync(f, "utf8");
+    writeFileSync(f, commentPrefix(f) ? addHeader(text, commentPrefix(f)!, year) : `${buildHtmlHeader(year)}\n${text}`);
+  }
   return fixed;
 }
 

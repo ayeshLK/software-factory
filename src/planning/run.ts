@@ -18,6 +18,7 @@ import { defaultRegistry } from "../roles/registry.js";
 import type { Plan } from "../schemas/plan.js";
 import type { EventLog } from "../trace/log.js";
 import { listChanges, PLAN_DIR, type Planner, type PlanningMode } from "./planner.js";
+import { assemble } from "../prompts/assemble.js";
 import { plannerPrompt } from "./prompts.js";
 
 export interface PlanningInput {
@@ -60,12 +61,13 @@ export async function runPlanning(input: PlanningInput): Promise<PlanningResult>
   for (let attempt = 1; attempt <= max; attempt++) {
     const beforeChanges = new Set(listChanges(workspace));
     const before = await snapshot(workspace);
-    log?.append({ type: "plan.attempt", attempt, role: "planner", harness: adapter.name, model: input.model, data: { planner: planner.name, mode: input.mode } });
+    const prompt = assemble(planner.prompts, planner.promptKey, { harness: adapter.name, model: input.model, mode: input.mode, runInput: plannerPrompt(input.idea, feedback) });
+    log?.append({ type: "plan.attempt", attempt, role: "planner", harness: adapter.name, model: input.model, versions: { promptHashes: prompt.promptHashes }, data: { planner: planner.name, mode: input.mode, customizations: prompt.customizations.join(" | ") } });
 
     const request = {
       role: "planner" as const,
-      system: planner.system(input.mode),
-      prompt: plannerPrompt(input.idea, feedback),
+      system: prompt.system,
+      prompt: prompt.prompt,
       cwd: workspace,
       model: input.model,
       privilege: "plan-write" as const,

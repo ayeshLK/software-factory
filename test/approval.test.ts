@@ -25,13 +25,13 @@ import { countReviewerConcerns, shipGate } from "../src/approval/ship-gate.js";
 import { parseConfig } from "../src/config/load.js";
 import { parsePlanDir } from "../src/planning/format.js";
 import { changeDir } from "../src/planning/planner.js";
-import { completeTask, startAttempt } from "../src/run/tasks.js";
 import { RiskConfigSchema } from "../src/schemas/config.js";
 import { EventLog } from "../src/trace/log.js";
-import { approvePlan } from "../src/verify/approval.js";
-import type { PullRequestClient, PullRequestRequest } from "../src/workspace/ship.js";
-import { addBareRemote, put, sh } from "./support/git.js";
+import { sh } from "./support/git.js";
 import { planFixture } from "./support/workspace.js";
+import { finishedRun, TEST } from "./support/finished.js";
+
+const finished = finishedRun;
 
 const risk = RiskConfigSchema.parse({});
 const quiet: RiskFacts = { changedPaths: ["src/a.ts"], diffLines: 10, retries: 0, reviewerConcerns: 0 };
@@ -212,32 +212,6 @@ describe("the plan gate", () => {
   });
 });
 
-const TEST = `// scenario: slugify-text/punctuation-and-case, slugify-text/surrounding-separators, truncate-by-words/text-longer-than-the-limit, truncate-by-words/invalid-limit
-const test = require("node:test");
-test("ok", () => {});
-`;
-
-/** A building run with every task done, tests on the branch, and optionally a remote. */
-async function finished(opts: { remote?: boolean; files?: Record<string, string>; failing?: boolean; attempts?: number } = {}) {
-  const f = await planFixture();
-  await approvePlan(f.store, f.runId, f.ws, f.change, { approvedBy: "ayesh", commands: [{ name: "test", command: "node --test" }] });
-  const bare = opts.remote ? await addBareRemote(f.ws.repo) : undefined;
-  put(f.ws.path, "test/all.test.js", opts.failing ? TEST.replace("() => {}", "() => { throw new Error('red'); }") : TEST);
-  for (const [p, c] of Object.entries(opts.files ?? {})) put(f.ws.path, p, c);
-  await sh(f.ws.path, ["add", "-A"]);
-  await sh(f.ws.path, ["commit", "-qm", "work"]);
-  let run = f.run();
-  for (const t of run.tasks) {
-    for (let i = 0; i < (opts.attempts ?? 1); i++) run = startAttempt(run, t.id);
-    run = completeTask(run, t.id);
-  }
-  f.store.save(run);
-  const plan = parsePlanDir(changeDir(f.ws.path, f.change)).plan!;
-  const mainBefore = bare ? await sh(bare, ["rev-parse", "main"]).catch(() => "") : "";
-  const calls: PullRequestRequest[] = [];
-  const client: PullRequestClient = { create: async (r) => (calls.push(r), "https://example.test/pr/1") };
-  return { ...f, plan, bare, calls, client, mainBefore, log: newLog() };
-}
 const POLICY = { low: "auto", medium: "human", high: "human_plus_reviewer" } as const;
 const ship = (x: Awaited<ReturnType<typeof finished>>, channel: ApprovalChannel, extra: Record<string, unknown> = {}) =>
   shipGate({ store: x.store, runId: x.runId, workspace: x.ws, plan: x.plan, policy: POLICY, riskConfig: risk, channel, log: x.log, client: x.client, ...extra });

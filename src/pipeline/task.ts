@@ -32,7 +32,10 @@ import { runCommands } from "../verify/commands.js";
 import { evaluateVerification, failureFeedback } from "../verify/evaluate.js";
 import { checkTraceability, readClaims } from "../verify/traceability.js";
 import { commitTask, diffForReview, revertPaths } from "../workspace/git.js";
-import { CODE_SYSTEM, REVIEW_SYSTEM, VERIFY_SYSTEM, codePrompt, reviewPrompt, verifyPrompt } from "./prompts.js";
+import { assemble } from "../prompts/assemble.js";
+import type { PromptKey } from "../prompts/core.js";
+import { builtInPromptSet, type PromptSet } from "../prompts/load.js";
+import { codePrompt, reviewPrompt, verifyPrompt } from "./prompts.js";
 import { parseVerdict } from "./verdict.js";
 
 export interface RoleAgent {
@@ -51,6 +54,8 @@ export interface TaskInput {
   budgets: Budgets;
   log: EventLog;
   rules?: PathRules;
+  /** Prompt layers. Defaults to the built-in prompts only. */
+  prompts?: PromptSet;
   verifyTimeoutMs?: number;
   stepTimeoutMs?: number;
   clock?: () => Date;
@@ -79,6 +84,8 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
   const { store, runId, workspace: ws, plan, task, log, budgets } = input;
   const rules = input.rules ?? { planDir: "openspec" };
   const clock = input.clock ?? (() => new Date());
+  const prompts = input.prompts ?? builtInPromptSet();
+  const pinnedForPrompt = store.load(runId).pinnedCommands?.map((c) => c.command).join("; ");
   const registry = defaultRegistry();
   const reviewerRole = registry.get("reviewer");
   const coderRole = registry.get("coder");
@@ -104,7 +111,7 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
     return ok;
   };
 
-  async function step(role: "coder" | "reviewer", phase: string, agent: RoleAgent, system: string, prompt: string, privilege: Privilege, attempt: number): Promise<StepResult> {
+  async function step(role: "coder" | "reviewer", phase: string, agent: RoleAgent, key: PromptKey, runInput: string, privilege: Privilege, attempt: number): Promise<StepResult> {
     const run = recordCall(store.load(runId));
     store.save(run);
     const breach = evaluateBudgets(run, budgets, clock());
@@ -113,11 +120,16 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
       log.append({ type: "stopped", ok: false, taskId: task.id, data: { reason: breach.message } });
       throw new StopRun(breach.message);
     }
-    const res = await agent.adapter.run({ role, prompt, system, cwd: ws.path, model: agent.model, privilege, timeoutMs: input.stepTimeoutMs });
+    const built = assemble(prompts, key, {
+      harness: agent.adapter.name, model: agent.model, runInput,
+      values: { base_branch: ws.baseBranch, verification_commands: pinnedForPrompt },
+    });
+    const res = await agent.adapter.run({ role, prompt: built.prompt, system: built.system, cwd: ws.path, model: agent.model, privilege, timeoutMs: input.stepTimeoutMs });
     log.append({
       type: "step", taskId: task.id, attempt, role, harness: agent.adapter.name, model: agent.model, ok: res.ok,
       parent: lastFailureSeq, sessionRef: res.sessionRef, costUsd: res.costUsd, tokens: res.tokens, durationMs: res.durationMs,
-      versions: { harnessCli: res.harnessVersion }, data: { phase },
+      versions: { harnessCli: res.harnessVersion, promptHashes: built.promptHashes },
+      data: built.customizations.length ? { phase, customizations: built.customizations.join(" | ") } : { phase },
     });
     return res;
   }
@@ -138,7 +150,7 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
       // ── VERIFY: the reviewer writes acceptance tests that must fail before any implementation exists ──
       if (!acceptance) {
         const before = await snapshot(ws.path);
-        const res = await step("reviewer", "verify", input.reviewer, VERIFY_SYSTEM, verifyPrompt(plan, task, testFeedback), registry.privilegeFor("reviewer", "verify"), attempt);
+        const res = await step("reviewer", "verify", input.reviewer, "reviewer.verify", verifyPrompt(plan, task, testFeedback), registry.privilegeFor("reviewer", "verify"), attempt);
         if (!res.ok) { testFeedback = `The previous attempt failed: ${res.error}`; gate("reviewer-verify-step", false, attempt, res.error ?? "step failed"); continue; }
         const stepChanges = changedBetween(before, await snapshot(ws.path));
         const violations = findViolations(reviewerRole, stepChanges, rules);
@@ -172,7 +184,7 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
 
       // ── CODE ──
       const beforeCode = await snapshot(ws.path);
-      const coded = await step("coder", "code", input.coder, CODE_SYSTEM, codePrompt(plan, task, [...acceptance.keys()], pinned, codeFeedback), "workspace-write", attempt);
+      const coded = await step("coder", "code", input.coder, "coder", codePrompt(plan, task, [...acceptance.keys()], pinned, codeFeedback), "workspace-write", attempt);
       if (!coded.ok) { codeFeedback = `The previous attempt failed: ${coded.error}`; gate("coder-step", false, attempt, coded.error ?? "step failed"); continue; }
 
       const imm = checkPlanImmutable(store.load(runId), ws.path);
@@ -211,7 +223,7 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
       // ── REVIEW: read-only judgment of the diff ──
       const diff = await diffForReview(ws);
       const beforeReview = await snapshot(ws.path);
-      const rev = await step("reviewer", "review", input.reviewer, REVIEW_SYSTEM, reviewPrompt(plan, task, diff), registry.privilegeFor("reviewer", "review"), attempt);
+      const rev = await step("reviewer", "review", input.reviewer, "reviewer.review", reviewPrompt(plan, task, diff), registry.privilegeFor("reviewer", "review"), attempt);
       const reviewWrites = findViolations(noWrites, changedBetween(beforeReview, await snapshot(ws.path)), rules);
       if (reviewWrites.length > 0) await revertPaths(ws, reviewWrites.map((v) => v.path), "index"); // back to the state that was reviewed
       const verdict = rev.ok && reviewWrites.length === 0 ? parseVerdict(rev.output) : undefined;
