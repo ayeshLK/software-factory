@@ -9,7 +9,7 @@ Findings from the group 2 spikes, verified on 2026-12-20 against Claude Code 2.1
 | Non-interactive run | `-p "<prompt>"`; prompt may also come on stdin |
 | Choose the session id up front | `--session-id <uuid>`; the JSON result echoes the same `session_id` |
 | Machine-readable result | `--output-format json`: `result`, `session_id`, `total_cost_usd`, `usage`, `num_turns`, `is_error`, `permission_denials`, `duration_ms` |
-| Model | `--model <alias or id>` |
+| Model | `--model <alias or id>`; aliases such as `opus`, `sonnet`, `haiku` work, or a full ID such as `claude-opus-5-5` |
 | Role privilege | `--allowedTools "Read,Glob,Grep"`; tools outside the list are denied in `-p` mode (a write attempt with only `Read` allowed produced `permission_denials: [Write, Bash]` and no file). `--disallowedTools` and `--permission-mode` also exist |
 | System prompt | `--append-system-prompt` (keeps Claude Code's own prompt); `--system-prompt` replaces it |
 | Budget | `--max-budget-usd` |
@@ -27,7 +27,7 @@ Implications: cost and token usage come straight from the result; the session id
 | Event stream | `--json` prints JSONL events; the first event `thread.started` carries `thread_id` |
 | Session id | Only known after the call starts (from `thread.started`); it cannot be chosen up front |
 | Final message | `-o <file>` writes the last agent message |
-| Model | `-m <model>`; passing a model the account does not support fails the turn (`turn.failed`), so validate the configured model with a cheap call at startup |
+| Model | `-m <model>` with the full ID from the official docs, e.g. `gpt-6.2-sol` (verified working; bare `sol` is rejected). A model the account does not support fails the turn (`turn.failed`), so validate the configured model with a cheap call at startup |
 | Role privilege | `--sandbox read-only` (a write attempt failed, no file) or `--sandbox workspace-write` (write succeeded) |
 | Plain folders | `--skip-git-repo-check` |
 | System prompt | No flag; prepend role text to the prompt (or use project instructions files) |
