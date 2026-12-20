@@ -137,10 +137,14 @@ Greenfield; no migration. The Python prototypes are not ported. Their proven ide
 
 ## Open Questions
 
-- Default for fresh vs resumed session on retry (to be decided from trace data).
-- Whether custom roles (security reviewer, docs agent) are added after the first release, and the registry shape.
-- Whether replace-mode prompts are allowed by default in user-level config or only per project.
-- Living-spec merge for the built-in planner's `finalize`, beyond keeping plans as records.
-- Single-binary toolchain choice (Bun compile vs Node SEA) when it is needed.
-- Concrete schema of the approval policy table and the computed-risk inputs/weights.
-- UI/control-plane mode design and its approval channels (PR review, chat).
+Resolved during implementation:
+- **Concrete schema of the approval policy table and computed-risk inputs.** Built: the table has no default and every level must be mapped; risk inputs are sensitive paths, the prompt directory, dependency files, diff size, retries and reviewer concerns, each with a configurable threshold. The first real run showed reviewer concerns are noisy (six nitpicks on two clean tasks), so they count only at a threshold (default 4 across the run). One run is thin evidence; the weights should be revisited with more traces.
+- **Whether replace-mode prompts are allowed in user-level config or only per project.** There is one switch, `prompts.allowReplace`, in the project's `.factory/config.json`, read from the user's checkout. It governs user and project prompt files alike. There is no user-level configuration file yet.
+
+Still open:
+- **Fresh vs resumed session on retry.** Fresh is the default and `retrySession` switches it per role, but no retry has happened in a real run, so there is no data to choose a better default. Needs traces of real retries.
+- **Custom roles** (security reviewer, docs agent) after the first release, and the registry shape. The role registry and prompt keys are the extension point; nothing has pushed on them yet.
+- **Living-spec merge for the built-in planner's `finalize`.** It keeps plans as records. The OpenSpec planner archives on the branch; the built-in one does not merge into any living spec.
+- **Single-binary toolchain (Bun compile vs Node SEA).** Not needed yet. The groundwork is in place: no native addons, process spawning and asset reads behind `src/platform`, assets read through one module that a binary build can swap for embedded copies.
+- **UI/control-plane mode and its approval channels** (pull request review, chat). The approval channel interface and the persisted `awaiting_human` state are the seams; only the command-line channel exists.
+- **How agents are kept off `.git/` on harnesses other than Claude Code.** Claude Code refuses writes under `.git/` (found in the first real run); Codex's sandbox behavior there was not examined. Worktrees are outside `.git`, so neither is affected today.
