@@ -15,10 +15,10 @@
 
 ## 3. Release workflows
 
-- [ ] 3.1 Look up and verify the commit SHAs of the release-please action and any other new action, and read their inputs at the pinned SHAs
-- [ ] 3.2 Add `release-prepare.yml`: manual, release-please with `skip-github-release`, token from the `release-prepare` environment, fail-closed guard for a missing token, least-privilege permissions
-- [ ] 3.3 Add `release-publish.yml`: manual, `master` only, confirmation input, reviewed-release-pull-request check, CI checks rerun, then a job in the `release` environment that builds, publishes to npm with provenance (only that job has `id-token: write`), creates the GitHub release and flips the release label; rerun skips completed steps
-- [ ] 3.4 Pin every action by SHA with a version comment and run zizmor over the new workflows until it reports no findings
+- [x] 3.1 Look up and verify the commit SHAs of the release-please action and any other new action, and read their inputs at the pinned SHAs
+- [x] 3.2 Add `release-prepare.yml`: manual, release-please with `skip-github-release`, token from the `release-prepare` environment, fail-closed guard for a missing token, least-privilege permissions
+- [x] 3.3 Add `release-publish.yml`: manual, `master` only, confirmation input, reviewed-release-pull-request check, CI checks rerun, then a job in the `release` environment that builds, publishes to npm with provenance (only that job has `id-token: write`), creates the GitHub release and flips the release label; rerun skips completed steps
+- [x] 3.4 Pin every action by SHA with a version comment and run zizmor over the new workflows until it reports no findings
 
 ## 4. Documentation
 
