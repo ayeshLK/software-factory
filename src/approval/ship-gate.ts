@@ -83,13 +83,13 @@ export async function shipGate(input: {
   const clock = input.clock ?? (() => new Date());
   const rules = input.rules ?? { planDir: "openspec" };
   let run = store.load(runId);
-  if (run.state !== "building") throw new Error(`run ${runId} is ${run.state}; only a building run can ship`);
+  if (run.state !== "building" && run.state !== "shipping") throw new Error(`run ${runId} is ${run.state}; only a building or shipping run can ship`);
   const open = run.tasks.filter((t) => t.status !== "done").map((t) => t.id);
   if (open.length > 0) throw new Error(`tasks are not done: ${open.join(", ")}`);
   const pinned = run.pinnedCommands;
   if (!pinned?.length) throw new Error(`run ${runId} has no pinned verification commands`);
 
-  run = store.move(runId, "shipping");
+  if (run.state === "building") run = store.move(runId, "shipping");
 
   // Final proof on the branch that will be shipped, run by the factory.
   const results = await runCommands(ws.path, pinned, { timeoutMs: input.verifyTimeoutMs });

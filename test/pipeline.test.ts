@@ -102,6 +102,22 @@ describe("task pipeline: red, green, review", () => {
     expect(a.counts.review).toBe(0);
   });
 
+  it("starts every retry fresh by default, and resumes the previous session only where configured", async () => {
+    const script = (): Parameters<typeof agents>[0] => ({
+      verify: (_n, ws) => write(ws, "test/slugify.test.js", GOOD_TEST),
+      code: (n, ws) => write(ws, "slug.js", n === 1 ? BAD_IMPL : GOOD_IMPL), review: () => APPROVE,
+    });
+    const fresh = agents(script());
+    expect(await (await setup()).go(fresh)).toMatchObject({ status: "done", attempts: 2 });
+    expect(fresh.resumes.code).toEqual([undefined, undefined]);
+
+    const resumed = agents(script());
+    expect(await (await setup({}, { coder: "resume" })).go(resumed)).toMatchObject({ status: "done", attempts: 2 });
+    expect(resumed.resumes.code).toEqual([undefined, "code1"]); // the retry continues the coder's own session
+    expect(resumed.resumes.review).toEqual([undefined]); // the reviewer was not configured to resume
+    expect(resumed.resumes.verify).toEqual([undefined]);
+  });
+
   it("feeds a reviewer rejection back to the coder", async () => {
     const t = await setup();
     const a = agents({

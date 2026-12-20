@@ -73,6 +73,12 @@ export const RunSchema = z.object({
   /** Set once, when a human approves the plan. Agents have no access to run state. */
   approval: PlanApprovalSchema.optional(),
   pinnedCommands: z.array(PinnedCommandSchema).optional(),
+  /** What the user asked for, kept so a run can be resumed or re-planned. */
+  idea: z.string().optional(),
+  /** Which planner wrote the plan, and the name of the change it created. */
+  plannerKind: z.enum(["openspec", "builtin"]).optional(),
+  planningMode: z.enum(["interactive", "headless"]).optional(),
+  change: z.string().optional(),
   /** Set when the run ends by opening a pull request. The factory never merges it. */
   pullRequestUrl: z.string().optional(),
   tasks: z.array(TaskRecordSchema),

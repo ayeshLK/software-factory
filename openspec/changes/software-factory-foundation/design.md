@@ -78,6 +78,13 @@ Decisions made while building the trace:
 - **Reports use factory events only**, so they work when sessions are gone. "First pass" means the role's work was accepted by its gate on the first attempt; Codex steps report tokens but no cost, and the report counts them separately.
 - **Lint forbids network modules and `fetch`**, and a test checks the source and the set of programs the factory starts.
 
+Decisions made while building the CLI and orchestrator:
+- **One driver, resumable from disk.** `drive` looks at the persisted state and does the next thing; a crash, a closed terminal or a rejected plan leaves a state the same driver continues from. Plan and ship approvals are asked inline by the command-line channel; a stop that needs a person's judgement (retries exhausted, failed final checks, a rejected ship) is `awaiting_human` and is resolved with `approve` (continue, retries renewed) or `reject` (give up). `resume` refuses those, so continuing past a stop is always an explicit decision.
+- **Unfinished tasks restart from the last commit after `approve`.** Uncommitted leftovers of the failed attempt are stashed, not deleted; fixes a person committed on the run's branch are kept. This keeps the protected acceptance tests and the worktree consistent.
+- **The planner finishes its plan before shipping** (OpenSpec archives the change on the branch) so the pull request carries it; this is skipped on resume when already done.
+- **State lives under `.git/factory/`** (runs, worktrees, archives): out of `git status`, and removed with the clone. Configuration and project prompts are read from the user's checkout, not the run's branch.
+- **`retrySession` is honoured per role and step.** Found unwired while documenting it.
+
 Alternatives: reviewer-after-coder (blind verifier) was considered; red/green was chosen for a clearer coder target and independence from the coder's own tests.
 
 ### D6. Approver is deterministic policy

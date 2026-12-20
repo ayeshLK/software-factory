@@ -41,7 +41,7 @@ export const DEFAULT_SENSITIVE_PATHS = [
   "**/auth/**", "**/auth.*", "**/authn/**", "**/authz/**", "**/security/**",
   "**/*secret*", "**/*credential*", "**/*password*", "**/.env*",
   "**/migrations/**", "**/migration/**",
-  ".github/workflows/**", ".gitlab-ci.yml", "**/Dockerfile*", "**/*.tf",
+  ".factory/config*", ".github/workflows/**", ".gitlab-ci.yml", "**/Dockerfile*", "**/*.tf",
 ];
 
 export const RiskConfigSchema = z.object({

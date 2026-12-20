@@ -48,6 +48,7 @@ export function write(ws: string, rel: string, text: string): void {
 }
 
 export function agents(s: Scripts) {
+  const resumes: Record<string, (string | undefined)[]> = { verify: [], code: [], review: [] };
   const counts = { verify: 0, code: 0, review: 0 };
   const prompts: Record<string, string[]> = { verify: [], code: [], review: [] };
   const mk = (name: "claude" | "codex"): HarnessAdapter => ({
@@ -56,6 +57,7 @@ export function agents(s: Scripts) {
     run: async (req): Promise<StepResult> => {
       const phase = req.prompt.startsWith("PHASE: VERIFY") ? "verify" : req.prompt.startsWith("PHASE: CODE") ? "code" : "review";
       counts[phase]++;
+      resumes[phase]!.push(req.resumeSessionId);
       prompts[phase]!.push(req.prompt);
       const fn = s[phase];
       const out = fn?.(counts[phase], req.cwd, req) ?? "";
@@ -63,16 +65,16 @@ export function agents(s: Scripts) {
       return { ok: !failed, output: out, exitCode: failed ? 1 : 0, timedOut: false, error: failed ? "agent crashed" : undefined, sessionRef: { harness: name, sessionId: `${phase}${counts[phase]}` }, costUsd: 0.01, durationMs: 1, harnessVersion: "stub" };
     },
   });
-  return { coder: { adapter: mk("codex"), model: "gpt-6.2-sol" }, reviewer: { adapter: mk("claude"), model: "sonnet" }, counts, prompts };
+  return { coder: { adapter: mk("codex"), model: "gpt-6.2-sol" }, reviewer: { adapter: mk("claude"), model: "sonnet" }, counts, prompts, resumes };
 }
 
-export async function setup(budgets: Record<string, number> = {}) {
+export async function setup(budgets: Record<string, number> = {}, retrySession?: Partial<Record<"coder" | "reviewer", "fresh" | "resume">>) {
   const f = await planFixture();
   await approvePlan(f.store, f.runId, f.ws, f.change, { approvedBy: "ayesh", commands: [{ name: "test", command: "node --test" }] });
   const plan = parsePlanDir(changeDir(f.ws.path, f.change)).plan!;
   const log = new EventLog(runFiles(f.store, f.runId).events, f.runId, { factory: "0.0.0" });
   const go = (a: ReturnType<typeof agents>): Promise<TaskOutcome> =>
-    runTask({ store: f.store, runId: f.runId, workspace: f.ws, plan, task: plan.tasks[0]!, coder: a.coder, reviewer: a.reviewer, budgets: BudgetsSchema.parse({ maxRetriesPerTask: 2, ...budgets }), log, evidenceDir: runFiles(f.store, f.runId).evidence });
+    runTask({ store: f.store, runId: f.runId, workspace: f.ws, plan, task: plan.tasks[0]!, coder: a.coder, reviewer: a.reviewer, budgets: BudgetsSchema.parse({ maxRetriesPerTask: 2, ...budgets }), log, retrySession, evidenceDir: runFiles(f.store, f.runId).evidence });
   return { ...f, plan, log, go, events: () => log.read(), gates: (name: string) => log.read().filter((e) => e.gate === name).map((e) => e.ok) };
 }
 

@@ -54,6 +54,8 @@ export interface TaskInput {
   budgets: Budgets;
   log: EventLog;
   rules?: PathRules;
+  /** Per role: continue the previous session of the same step when it is retried, or start fresh (the default). */
+  retrySession?: Partial<Record<"coder" | "reviewer", "fresh" | "resume">>;
   /** Where failing evidence (command output, feedback) is kept, referenced from gate events. Under the run directory. */
   evidenceDir?: string;
   /** Prompt layers. Defaults to the built-in prompts only. */
@@ -120,6 +122,8 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
     return ok;
   };
 
+  const lastSession = new Map<string, string>();
+
   async function step(role: "coder" | "reviewer", phase: string, agent: RoleAgent, key: PromptKey, runInput: string, privilege: Privilege, attempt: number): Promise<StepResult> {
     const run = recordCall(store.load(runId));
     store.save(run);
@@ -133,7 +137,10 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
       harness: agent.adapter.name, model: agent.model, runInput,
       values: { base_branch: ws.baseBranch, verification_commands: pinnedForPrompt },
     });
-    const res = await agent.adapter.run({ role, prompt: built.prompt, system: built.system, cwd: ws.path, model: agent.model, privilege, timeoutMs: input.stepTimeoutMs });
+    const sessionKey = `${role}:${phase}`;
+    const resumeSessionId = input.retrySession?.[role] === "resume" ? lastSession.get(sessionKey) : undefined;
+    const res = await agent.adapter.run({ role, prompt: built.prompt, system: built.system, cwd: ws.path, model: agent.model, privilege, timeoutMs: input.stepTimeoutMs, resumeSessionId });
+    if (res.sessionRef?.sessionId) lastSession.set(sessionKey, res.sessionRef.sessionId);
     log.append({
       type: "step", taskId: task.id, attempt, role, harness: agent.adapter.name, model: agent.model, ok: res.ok,
       parent: lastFailureSeq, sessionRef: res.sessionRef, costUsd: res.costUsd, tokens: res.tokens, durationMs: res.durationMs,

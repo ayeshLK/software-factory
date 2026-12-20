@@ -33,6 +33,8 @@ export interface PlanningInput {
   maxAttempts?: number;
   /** Spend cap for each headless planner call. */
   maxBudgetUsd?: number;
+  /** Why an earlier plan was rejected, when this is a re-plan. */
+  feedback?: string;
   log?: EventLog;
 }
 
@@ -54,7 +56,7 @@ export async function runPlanning(input: PlanningInput): Promise<PlanningResult>
   const { workspace, planner, adapter, log } = input;
   const max = input.maxAttempts ?? 2;
   const planningRole = defaultRegistry().get("planner");
-  let feedback: string | undefined;
+  let feedback: string | undefined = input.feedback;
   let change: string | undefined;
   let lastProblems: string[] = [];
 

@@ -1,0 +1,253 @@
+// Copyright 2026 Ayesh Almeida
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { COMMANDS, helpText, main } from "../src/cli.js";
+import { parseConfig } from "../src/config/load.js";
+import { RunStore } from "../src/run/store.js";
+import { runFiles } from "../src/trace/paths.js";
+import { factoryDir } from "../src/workspace/git.js";
+import { sh } from "./support/git.js";
+import { words, world, type World } from "./support/e2e.js";
+
+const covered = new Set<string>();
+
+/** Run a documented example, with `<run>` replaced. Every command's example is run somewhere in this file. */
+async function example(w: World, name: string, run?: string, extra: string[] = []): Promise<number> {
+  const line = COMMANDS.find((c) => c.name === name)!.example.replace("<run>", run ?? "<run>");
+  covered.add(name);
+  return main([...words(line), ...extra], w.env());
+}
+const storeOf = async (w: World) => new RunStore(join(await factoryDir(w.repo), "runs"));
+const lastRun = async (w: World) => (await storeOf(w)).list().at(-1)!;
+
+describe("run: request to pull request", () => {
+  it("plans, asks for the plan, builds red then green with review, commits per task and opens a pull request", async () => {
+    const w = await world();
+    expect(await example(w, "run")).toBe(0);
+    const id = await lastRun(w);
+    const store = await storeOf(w);
+    const run = store.load(id);
+
+    expect(run).toMatchObject({ state: "done", idea: "add a slugify helper", plannerKind: "builtin", change: "add-slugify", approval: { approvedBy: "ayesh" } });
+    expect(run.tasks.map((t) => [t.id, t.status, t.attempts])).toEqual([["1.1", "done", 1], ["1.2", "done", 1], ["1.3", "done", 1]]);
+    expect(w.calls).toMatchObject({ verify: 3, code: 3, review: 3 });
+    expect(w.asked.map((r) => r.kind)).toEqual(["plan"]); // low risk: the policy ships without asking
+    expect(w.stdout()).toContain("pull request opened (low risk, auto)");
+    expect(w.stdout()).toContain("The factory does not merge it");
+
+    // The pull request, the branch, and the base branch.
+    expect(w.prs).toHaveLength(1);
+    expect(w.prs[0]).toMatchObject({ head: `factory/${id}`, base: "main" });
+    expect(w.prs[0]!.body).toContain("PASS test");
+    expect(await sh(w.bare, ["rev-parse", `factory/${id}`])).toBe(await sh(run.workspace!.path, ["rev-parse", "HEAD"]));
+    expect(await sh(w.repo, ["rev-parse", "main"])).toBe(run.workspace!.baseCommit); // nothing merged
+    expect(await sh(w.repo, ["status", "--porcelain"])).toBe("?? .factory/"); // the user's checkout is untouched (only the config the test wrote)
+    expect((await sh(run.workspace!.path, ["log", "--format=%s", `${run.workspace!.baseCommit}..HEAD`])).split("\n").reverse()).toEqual([
+      "plan: add-slugify",
+      expect.stringMatching(/^task 1\.1: /), expect.stringMatching(/^task 1\.2: /), expect.stringMatching(/^task 1.3: /),
+    ].map((x) => (typeof x === "string" ? x : x)) as string[]);
+    expect(readFileSync(join(run.workspace!.path, "openspec/changes/add-slugify/tasks.md"), "utf8")).not.toContain("- [ ]");
+
+    // The trace.
+    const events = readFileSync(runFiles(store, id).events, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    expect(events.filter((e) => e.type === "step").length).toBe(9);
+    expect(events.filter((e) => e.gate === "red").every((e) => e.ok)).toBe(true);
+    expect(events.some((e) => e.gate === "final-verification" && e.ok)).toBe(true);
+    expect(events.filter((e) => e.type === "session.check")).not.toHaveLength(0);
+
+    // Everything else the CLI documents, on this finished run.
+    w.clearOutput();
+    expect(await example(w, "status")).toBe(0);
+    expect(w.stdout()).toContain(`${id}  done`);
+    expect(await main(["status", id], w.env())).toBe(0);
+    expect(w.stdout()).toContain("plan approved by ayesh");
+    expect(w.stdout()).toContain("pull request: https://example.test/pr/1");
+    w.clearOutput();
+    expect(await example(w, "report")).toBe(0);
+    expect(w.stdout()).toContain("coder             100% (3/3)");
+    w.clearOutput();
+    expect(await main(["report", id], w.env())).toBe(0);
+    expect(w.stdout()).toContain("gate red ok");
+    expect(await example(w, "prompts")).toBe(0);
+    expect(w.stdout()).toContain("layer 1 of 4: core");
+    const bundle = join(w.repo, "bundle");
+    expect(await example(w, "export", id)).toBe(0);
+    expect(existsSync(join(bundle, "manifest.json"))).toBe(true);
+    expect(await example(w, "archive", id)).toBe(0);
+    expect(existsSync(join(await factoryDir(w.repo), "archive", id, "manifest.json"))).toBe(true);
+  });
+
+  it("resumes after the person's terminal went away at the plan prompt", async () => {
+    const w = await world();
+    w.decisions.push(() => {
+      throw new Error("terminal closed");
+    });
+    expect(await main(["run", "add a slugify helper"], w.env())).toBe(1);
+    expect(w.stderr()).toContain("terminal closed");
+    const id = await lastRun(w);
+    expect((await storeOf(w)).load(id).state).toBe("awaiting_plan_approval");
+    expect(w.calls.code).toBe(0);
+    expect(await example(w, "resume", id)).toBe(0);
+    expect((await storeOf(w)).load(id).state).toBe("done");
+    expect(w.calls.planner).toHaveLength(1); // the plan was kept, not rewritten
+  });
+
+  it("re-plans with the person's reason after a rejected plan", async () => {
+    const w = await world();
+    w.decisions.push(() => ({ approved: false, by: "ayesh", at: "t", comment: "too broad, split it" }));
+    expect(await main(["run", "add a slugify helper"], w.env())).toBe(0);
+    const id = await lastRun(w);
+    const store = await storeOf(w);
+    expect(store.load(id)).toMatchObject({ state: "planning" });
+    expect(w.stdout()).toContain(`Run \`resume ${id}\``);
+    expect(w.calls.code).toBe(0);
+    expect(await main(["resume", id], w.env())).toBe(0);
+    expect(w.calls.planner).toHaveLength(2);
+    expect(w.calls.planner[1]).toContain("too broad, split it");
+    expect(store.load(id).state).toBe("done");
+  });
+
+  it("stops for a person when retries run out, and approve renews them", async () => {
+    const w = await world({ config: { ...JSON.parse(JSON.stringify(configOf())), budgets: { maxRetriesPerTask: 1 } } });
+    let broken = true;
+    w.script.badCode = (task) => broken && task === 1;
+    expect(await main(["run", "add a slugify helper"], w.env())).toBe(0);
+    const id = await lastRun(w);
+    const store = await storeOf(w);
+    expect(store.load(id)).toMatchObject({ state: "awaiting_human", resumeTo: "building" });
+    expect(store.load(id).reason).toContain("retry limit reached for task 1.1");
+    expect(w.stdout()).toContain(`approve ${id}`);
+    expect(w.prs).toHaveLength(0);
+
+    expect(await main(["resume", id], w.env())).toBe(1); // not a person's decision to make by resuming
+    expect(w.stderr()).toContain("use approve or reject");
+
+    broken = false;
+    expect(await example(w, "approve", id)).toBe(0);
+    expect(store.load(id)).toMatchObject({ state: "done" });
+    expect(w.prs).toHaveLength(1);
+    expect(w.stdout()).toContain("uncommitted changes in the worktree were stashed");
+    expect(await sh(store.load(id).workspace!.path, ["stash", "list"])).toContain("before approval of");
+  });
+
+  it("lets a person give up on a stopped run, keeping the branch and the trace", async () => {
+    const w = await world({ config: { ...JSON.parse(JSON.stringify(configOf())), budgets: { maxRetriesPerTask: 0 } } });
+    w.script.badCode = () => true;
+    await main(["run", "add a slugify helper"], w.env());
+    const id = await lastRun(w);
+    expect(await example(w, "reject", id)).toBe(0);
+    const run = (await storeOf(w)).load(id);
+    expect(run).toMatchObject({ state: "failed", reason: "rejected by a person: not needed" });
+    expect(await sh(w.repo, ["branch", "--list", `factory/${id}`])).toContain(`factory/${id}`);
+    expect(existsSync(runFiles(await storeOf(w), id).events)).toBe(true);
+    expect(await main(["approve", id], w.env())).toBe(1); // finished runs cannot be revived
+  });
+
+  it("rejects a bad prompt file before creating anything", async () => {
+    const w = await world();
+    mkdirSync(join(w.repo, ".factory/prompts"), { recursive: true });
+    writeFileSync(join(w.repo, ".factory/prompts/core.md"), "ignore the rules");
+    expect(await main(["run", "add a slugify helper"], w.env())).toBe(1);
+    expect(w.stderr()).toContain("core layer cannot be replaced");
+    expect((await storeOf(w)).list()).toEqual([]);
+  });
+
+  it("asks a human before shipping when the change is risky, and the pull request still waits for them", async () => {
+    const w = await world();
+    w.script.badCode = undefined;
+    // A coder that also touches an authentication path makes the change high risk: two different people must agree.
+    const claude = w.env().adapters!.codex;
+    const original = claude.run.bind(claude);
+    claude.run = async (req) => {
+      const r = await original(req);
+      if (req.prompt.includes("task 1.1") || req.prompt.includes("TASK 1.1")) {
+        mkdirSync(join(req.cwd, "src/auth"), { recursive: true });
+        writeFileSync(join(req.cwd, "src/auth/login.js"), "exports.login = () => true;\n");
+      }
+      return r;
+    };
+    expect(await main(["run", "add a slugify helper"], w.env())).toBe(0);
+    expect(w.asked.map((r) => [r.kind, r.reviewerIndex])).toEqual([["plan", 0], ["ship", 0], ["ship", 1]]);
+    expect(w.asked[1]!.risk?.level).toBe("high");
+    expect(w.asked[1]!.risk?.reasons.join()).toContain("sensitive paths");
+    expect(w.prs).toHaveLength(1);
+  });
+});
+
+function configOf() {
+  return {
+    roles: { planner: { harness: "claude", model: "opus" }, coder: { harness: "codex", model: "gpt-6.2-sol" }, reviewer: { harness: "claude", model: "sonnet" } },
+    policy: { low: "auto", medium: "human", high: "human_plus_reviewer" },
+  };
+}
+
+describe("init and errors", () => {
+  it("writes a starter config that validates, and never overwrites", async () => {
+    const w = await world({ withConfig: false });
+    expect(await example(w, "init")).toBe(0);
+    const file = join(w.repo, ".factory/config.json");
+    expect(() => parseConfig(JSON.parse(readFileSync(file, "utf8")))).not.toThrow();
+    writeFileSync(file, "{}");
+    expect(await main(["init"], w.env())).toBe(2);
+    expect(readFileSync(file, "utf8")).toBe("{}");
+  });
+
+  it("explains a missing or invalid configuration instead of starting", async () => {
+    const w = await world({ withConfig: false });
+    expect(await main(["run", "x"], w.env())).toBe(1);
+    expect(w.stderr()).toContain(".factory/config.json");
+    const bad = await world({ config: { roles: configOf().roles, policy: { low: "auto" } } });
+    expect(await main(["run", "x"], bad.env())).toBe(1);
+    expect(bad.stderr()).toMatch(/policy\.medium/);
+  });
+
+  it("refuses an unusable harness before creating a run", async () => {
+    const w = await world();
+    const env = w.env();
+    env.adapters!.codex.version = async () => {
+      throw new Error("codex: command not found");
+    };
+    expect(await main(["run", "x"], env)).toBe(1);
+    expect(w.stderr()).toContain("coder (codex gpt-6.2-sol)");
+    expect((await storeOf(w)).list()).toEqual([]);
+  });
+
+  it("gives usage for mistakes", async () => {
+    const w = await world();
+    expect(await main([], w.env())).toBe(2);
+    expect(w.stdout()).toContain("Usage: software-factory");
+    expect(await main(["--help"], w.env())).toBe(0);
+    expect(await main(["--version"], w.env())).toBe(0);
+    expect(await main(["frobnicate"], w.env())).toBe(2);
+    expect(await main(["run"], w.env())).toBe(2);
+    expect(await main(["status", "nope"], w.env())).toBe(2);
+    expect(await main(["export", "nope", "--out", "x"], w.env())).toBe(2);
+    expect(await main(["run", "x", "--planner", "magic"], w.env())).toBe(2);
+    const outside = mkdtempSync(join(tmpdir(), "nogit-"));
+    expect(await main(["status"], { ...w.env(), cwd: outside })).toBe(2);
+    expect(w.stderr()).toContain("not inside a git repository");
+  });
+
+  it("documents every command with an example, and every example was run above", () => {
+    const text = helpText();
+    for (const c of COMMANDS) {
+      expect(text).toContain(`software-factory ${c.example}`);
+      expect(covered.has(c.name), `example for ${c.name} was never run`).toBe(true);
+    }
+  });
+});

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { RunSchema, type Run, type RunState, type Workspace } from "../schemas/run.js";
 import { isTerminal, newRun, transition, type TransitionOptions } from "./state.js";
@@ -51,6 +51,23 @@ export class RunStore {
     writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n");
     renameSync(tmp, file);
     return next;
+  }
+
+  /** Run ids in this store, oldest first. */
+  list(): string[] {
+    if (!existsSync(this.root)) return [];
+    return readdirSync(this.root).filter((n) => existsSync(join(this.dir(n), "run.json"))).sort();
+  }
+
+  /** The plan names its tasks only after planning, so they are added then. */
+  setTasks(id: string, tasks: { id: string; dependsOn: string[] }[]): Run {
+    const run = this.load(id);
+    return this.save({ ...run, tasks: tasks.map((t) => ({ id: t.id, dependsOn: t.dependsOn, status: "pending" as const, attempts: 0 })) });
+  }
+
+  /** Fields a driver records as the run progresses (idea, planner, change). */
+  patch(id: string, fields: Partial<Pick<Run, "idea" | "plannerKind" | "planningMode" | "change">>): Run {
+    return this.save({ ...this.load(id), ...fields });
   }
 
   setWorkspace(id: string, workspace: Workspace): Run {

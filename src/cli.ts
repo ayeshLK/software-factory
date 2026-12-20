@@ -13,62 +13,253 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { loadConfig } from "./config/load.js";
+import { pathToFileURL } from "node:url";
+import { CliChannel, type ApprovalChannel } from "./approval/channel.js";
+import { ConfigError, loadConfig } from "./config/load.js";
+import { defaultAdapters, type AdapterSet } from "./harness/preflight.js";
+import { approveAndContinue, rejectRun, resumeRun, startRun, StartError, type DriveDeps } from "./orchestrator/drive.js";
 import { HARNESS_VARIANTS } from "./prompts/core.js";
 import { loadPromptSet, PromptError, type Harness } from "./prompts/load.js";
 import { showPrompt } from "./prompts/show.js";
+import { RunStore } from "./run/store.js";
+import type { Config } from "./schemas/config.js";
+import { archiveRun, exportRun, sessionStatus } from "./trace/export.js";
+import { runFiles } from "./trace/paths.js";
+import { aggregate, renderAggregate, runTimeline, type RunData } from "./trace/report.js";
+import { EventSchema } from "./schemas/events.js";
+import { FACTORY_VERSION } from "./version.js";
+import { factoryDir, git } from "./workspace/git.js";
+import { GhPullRequestClient, type PullRequestClient } from "./workspace/ship.js";
 
-const HELP = `software-factory: a spec-driven control plane for Claude Code and Codex
+interface Command {
+  name: string;
+  usage: string;
+  summary: string;
+  /** A runnable example. `<run>` stands for a run id. */
+  example: string;
+}
 
-Usage:
-  software-factory --help
-  software-factory --version
-  software-factory prompts show <role> [--harness claude|codex] [--config <file>] [--project <dir>] [--user <dir>]
-      Print the fully assembled prompt for a role (planner, coder, reviewer or one phase, e.g. reviewer.verify),
-      with each layer and where it came from.
+export const COMMANDS: Command[] = [
+  { name: "init", usage: "init", summary: "Write a starter .factory/config.json (never overwrites).", example: "init" },
+  { name: "run", usage: "run \"<request>\" [--interactive] [--planner openspec|builtin] [--base <branch>] [--probe]", summary: "Plan, build, verify, review and open a pull request for a request.", example: "run \"add a slugify helper\"" },
+  { name: "resume", usage: "resume <run>", summary: "Continue a run that was interrupted.", example: "resume <run>" },
+  { name: "status", usage: "status [<run>]", summary: "Show one run, or list all runs.", example: "status" },
+  { name: "approve", usage: "approve <run>", summary: "Let a run that stopped for a person continue (retries are renewed).", example: "approve <run>" },
+  { name: "reject", usage: "reject <run> [--reason <text>]", summary: "Give up on a run that stopped for a person. The branch and trace stay.", example: "reject <run> --reason \"not needed\"" },
+  { name: "prompts", usage: "prompts show <role> [--harness claude|codex]", summary: "Print the assembled prompt for a role, layer by layer.", example: "prompts show coder" },
+  { name: "export", usage: "export <run> --out <dir> [--include-sessions]", summary: "Write a redacted copy of a run to a directory.", example: "export <run> --out ./bundle" },
+  { name: "archive", usage: "archive <run> [--include-sessions]", summary: "Keep a redacted copy of a finished run under the factory directory.", example: "archive <run>" },
+  { name: "report", usage: "report [<run>] [--all]", summary: "A run's timeline, or first-pass rate, failures per gate and cost across runs.", example: "report --all" },
+];
 
-Commands are added as the implementation progresses.
-`;
+export function helpText(): string {
+  const width = Math.max(...COMMANDS.map((c) => c.usage.length));
+  return [
+    "software-factory: a spec-driven control plane for Claude Code and Codex",
+    "",
+    "Usage: software-factory <command> [options]",
+    "",
+    ...COMMANDS.flatMap((c) => [`  ${c.usage.padEnd(width)}  ${c.summary}`, `  ${" ".repeat(width)}  e.g. software-factory ${c.example}`]),
+    "",
+    "Options for every command: --repo <dir> (default: the current repository), --config <file> (default: .factory/config.json)",
+    "",
+    "Runs never merge anything: the last step is an opened pull request.",
+    "",
+  ].join("\n");
+}
 
-function promptsShow(argv: string[]): number {
-  const { values, positionals } = parseArgs({
-    args: argv,
-    allowPositionals: true,
-    options: { harness: { type: "string" }, config: { type: "string" }, project: { type: "string" }, user: { type: "string" } },
-  });
-  const role = positionals[0];
-  if (!role) {
-    process.stderr.write("usage: software-factory prompts show <role>\n");
-    return 2;
-  }
-  if (values.harness && !(HARNESS_VARIANTS as readonly string[]).includes(values.harness)) {
-    process.stderr.write(`unknown harness "${values.harness}"; use ${HARNESS_VARIANTS.join(" or ")}\n`);
-    return 2;
-  }
+const STARTER_CONFIG = {
+  roles: {
+    planner: { harness: "claude", model: "opus" },
+    coder: { harness: "codex", model: "gpt-6.2-sol" },
+    reviewer: { harness: "claude", model: "sonnet" },
+  },
+  policy: { low: "auto", medium: "human", high: "human_plus_reviewer" },
+  budgets: { maxCalls: 60, maxRetriesPerTask: 3 },
+};
+
+/** What the CLI needs from outside. Tests replace these; the real entry point uses the defaults. */
+export interface CliEnv {
+  cwd: string;
+  stdout: { write(s: string): unknown };
+  stderr: { write(s: string): unknown };
+  stdin: NodeJS.ReadableStream;
+  adapters?: AdapterSet;
+  channel?: ApprovalChannel;
+  prClient?: PullRequestClient;
+  userPromptDir?: string;
+  parentEnv?: NodeJS.ProcessEnv;
+  verifyTimeoutMs?: number;
+}
+
+class UsageError extends Error {}
+
+export async function main(argv: string[], env: CliEnv): Promise<number> {
+  const out = (s: string) => env.stdout.write(`${s}\n`);
+  const [command, ...rest] = argv;
   try {
-    const config = values.config ? loadConfig(values.config) : undefined;
-    const set = loadPromptSet({
-      userDir: values.user,
-      projectDir: values.project ?? config?.risk.promptDir ?? ".factory/prompts",
-      allowReplace: config?.prompts.allowReplace,
+    if (!command || command === "--help" || command === "-h" || command === "help") {
+      env.stdout.write(helpText());
+      return command ? 0 : 2;
+    }
+    if (command === "--version") {
+      out(FACTORY_VERSION);
+      return 0;
+    }
+    const known = COMMANDS.find((c) => c.name === command);
+    if (!known) throw new UsageError(`unknown command "${command}". Run with --help to see the commands.`);
+    const { values, positionals } = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: {
+        repo: { type: "string" }, config: { type: "string" }, interactive: { type: "boolean" }, planner: { type: "string" }, base: { type: "string" },
+        probe: { type: "boolean" }, reason: { type: "string" }, out: { type: "string" }, "include-sessions": { type: "boolean" }, all: { type: "boolean" },
+        harness: { type: "string" }, project: { type: "string" }, user: { type: "string" },
+      },
     });
-    process.stdout.write(`${showPrompt(set, role, { harness: values.harness as Harness | undefined })}\n`);
+    const repo = await repoRoot(resolve(env.cwd, values.repo ?? "."));
+    const configFile = resolve(repo, values.config ?? join(".factory", "config.json"));
+    const store = new RunStore(join(await factoryDir(repo), "runs"));
+    const needRun = (): string => {
+      const id = positionals[0];
+      if (!id) throw new UsageError(`usage: software-factory ${known.usage}`);
+      if (!store.list().includes(id)) throw new UsageError(`no run "${id}". \`status\` lists the runs.`);
+      return id;
+    };
+    const deps = (): DriveDeps => ({
+      repo, store, config: loadConfig(configFile), adapters: env.adapters ?? defaultAdapters(),
+      channel: env.channel ?? new CliChannel({ input: env.stdin as NodeJS.ReadableStream & import("node:stream").Readable, output: env.stdout as unknown as import("node:stream").Writable }),
+      prClient: env.prClient ?? new GhPullRequestClient(), out, userPromptDir: env.userPromptDir, verifyTimeoutMs: env.verifyTimeoutMs,
+    });
+
+    switch (command) {
+      case "init": {
+        if (existsSync(configFile)) throw new UsageError(`${configFile} already exists; it is not overwritten`);
+        mkdirSync(dirname(configFile), { recursive: true });
+        writeFileSync(configFile, JSON.stringify(STARTER_CONFIG, null, 2) + "\n");
+        out(`wrote ${configFile}. Check the role bindings and the approval policy, then try: software-factory run "<request>"`);
+        return 0;
+      }
+      case "run": {
+        const idea = positionals.join(" ").trim();
+        if (!idea) throw new UsageError(`usage: software-factory ${known.usage}`);
+        if (values.planner && values.planner !== "openspec" && values.planner !== "builtin") throw new UsageError(`--planner must be openspec or builtin`);
+        const run = await startRun(deps(), idea, {
+          mode: values.interactive ? "interactive" : "headless", planner: values.planner as "openspec" | "builtin" | undefined, baseBranch: values.base, probe: values.probe,
+        });
+        return summarize(run, out);
+      }
+      case "resume":
+        return summarize(await resumeRun(deps(), needRun()), out);
+      case "approve":
+        return summarize(await approveAndContinue(deps(), needRun()), out);
+      case "reject": {
+        const run = rejectRun(store, needRun(), values.reason ?? "no reason given");
+        out(`run ${run.id} rejected: ${run.reason}`);
+        return 0;
+      }
+      case "status": {
+        if (positionals[0]) return describe(store, needRun(), out), 0;
+        const ids = store.list();
+        if (ids.length === 0) out("no runs yet");
+        for (const id of ids) {
+          const r = store.load(id);
+          out(`${id}  ${r.state.padEnd(22)} ${r.tasks.filter((t) => t.status === "done").length}/${r.tasks.length} tasks  ${(r.idea ?? "").slice(0, 60)}`);
+        }
+        return 0;
+      }
+      case "prompts": {
+        if (positionals[0] !== "show" || !positionals[1]) throw new UsageError(`usage: software-factory ${known.usage}`);
+        if (values.harness && !(HARNESS_VARIANTS as readonly string[]).includes(values.harness)) throw new UsageError(`unknown harness "${values.harness}"; use ${HARNESS_VARIANTS.join(" or ")}`);
+        const config = existsSync(configFile) ? loadConfig(configFile) : undefined;
+        const set = loadPromptSet({
+          userDir: values.user ?? env.userPromptDir,
+          projectDir: values.project ?? join(repo, config?.risk.promptDir ?? ".factory/prompts"),
+          allowReplace: config?.prompts.allowReplace,
+        });
+        out(showPrompt(set, positionals[1], { harness: values.harness as Harness | undefined }));
+        return 0;
+      }
+      case "export": {
+        const id = needRun();
+        if (!values.out) throw new UsageError(`usage: software-factory ${known.usage}`);
+        const m = exportRun(store, id, resolve(env.cwd, values.out), { redaction: redaction(configFile, env), includeSessions: values["include-sessions"] });
+        out(`exported ${m.files.length} files to ${resolve(env.cwd, values.out)}; redactions: ${JSON.stringify(m.redactions)}; sessions ${m.sessionsIncluded ? "included" : "not included"}`);
+        return 0;
+      }
+      case "archive": {
+        const id = needRun();
+        const a = archiveRun(store, id, join(await factoryDir(repo), "archive"), { redaction: redaction(configFile, env), includeSessions: values["include-sessions"] });
+        out(`archived to ${a.dir}; sessions ${a.manifest.sessionsIncluded ? "included" : "not included"}`);
+        return 0;
+      }
+      case "report": {
+        const load = (id: string): RunData => ({ id, events: readEvents(runFiles(store, id).events) });
+        if (values.all || !positionals[0]) {
+          const runs = store.list().map(load);
+          out(renderAggregate(aggregate(runs)));
+          return 0;
+        }
+        const id = needRun();
+        const data = load(id);
+        out(runTimeline(data));
+        const sessions = sessionStatus(data.events);
+        if (sessions.length) out(`\nSessions: ${sessions.map((s) => `${s.ref.harness}/${s.ref.sessionId.slice(0, 8)} ${s.status}`).join(", ")}`);
+        return 0;
+      }
+    }
     return 0;
   } catch (e) {
-    process.stderr.write(`${e instanceof PromptError || e instanceof Error ? e.message : String(e)}\n`);
+    if (e instanceof UsageError || e instanceof ConfigError || e instanceof PromptError || e instanceof StartError) {
+      env.stderr.write(`${e.message}\n`);
+      return e instanceof UsageError ? 2 : 1;
+    }
+    env.stderr.write(`error: ${e instanceof Error ? e.message : String(e)}\n`);
     return 1;
   }
 }
 
-function main(argv: string[]): number {
-  if (argv[0] === "prompts" && argv[1] === "show") return promptsShow(argv.slice(2));
-  if (argv.includes("--version")) {
-    process.stdout.write("0.0.0\n");
-    return 0;
+async function repoRoot(dir: string): Promise<string> {
+  try {
+    return await git(dir, ["rev-parse", "--show-toplevel"]);
+  } catch {
+    throw new UsageError(`${dir} is not inside a git repository; the factory needs one to isolate each run`);
   }
-  process.stdout.write(HELP);
-  return argv.includes("--help") || argv.length === 0 ? 0 : 2;
 }
 
-process.exitCode = main(process.argv.slice(2));
+function redaction(configFile: string, env: CliEnv) {
+  const config: Config | undefined = existsSync(configFile) ? loadConfig(configFile) : undefined;
+  return { patterns: config?.trace.redactPatterns, envNames: config?.trace.redactEnv, env: env.parentEnv };
+}
+
+function readEvents(file: string) {
+  return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => EventSchema.parse(JSON.parse(l))) : [];
+}
+
+function describe(store: RunStore, id: string, out: (s: string) => void): void {
+  const r = store.load(id);
+  out(`run ${r.id}: ${r.state}${r.reason ? ` (${r.reason})` : ""}`);
+  if (r.idea) out(`request: ${r.idea}`);
+  if (r.workspace) out(`branch: ${r.workspace.branch} (from ${r.workspace.baseBranch}), worktree ${r.workspace.path}`);
+  if (r.approval) out(`plan approved by ${r.approval.approvedBy}`);
+  for (const t of r.tasks) out(`  ${t.id}  ${t.status.padEnd(11)} attempts ${t.attempts}`);
+  if (r.pullRequestUrl) out(`pull request: ${r.pullRequestUrl}`);
+  out(`calls used: ${r.calls}`);
+}
+
+function summarize(run: import("./schemas/run.js").Run, out: (s: string) => void): number {
+  out(`run ${run.id} is ${run.state}${run.reason ? `: ${run.reason}` : ""}`);
+  if (run.state === "awaiting_human") out(`It is waiting for a person. \`approve ${run.id}\` lets it continue; \`reject ${run.id}\` gives up. \`status ${run.id}\` shows where it stands.`);
+  return run.state === "failed" ? 1 : 0;
+}
+
+// Run as the entry point. `bin` links are symlinks, so compare real paths.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  main(process.argv.slice(2), { cwd: process.cwd(), stdout: process.stdout, stderr: process.stderr, stdin: process.stdin }).then((code) => {
+    process.exitCode = code;
+  });
+}
+

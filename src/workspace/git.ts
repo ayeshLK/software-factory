@@ -27,10 +27,15 @@ export async function git(cwd: string, args: string[]): Promise<string> {
   return r.stdout.trim();
 }
 
+/** The factory's own directory inside the repository's git directory: worktrees, run state and archives live here, out of `git status`. */
+export async function factoryDir(repo: string): Promise<string> {
+  const common = await git(repo, ["rev-parse", "--git-common-dir"]);
+  return join(resolve(repo, common), "factory");
+}
+
 /** Worktrees live inside the repository's git directory, so they never show up in the user's `git status`. */
 async function worktreeRoot(repo: string): Promise<string> {
-  const common = await git(repo, ["rev-parse", "--git-common-dir"]);
-  return join(resolve(repo, common), "factory", "worktrees");
+  return join(await factoryDir(repo), "worktrees");
 }
 
 async function refExists(repo: string, ref: string): Promise<boolean> {
@@ -79,6 +84,14 @@ export async function createWorkspace(repoPath: string, runId: string, options: 
   const path = join(await worktreeRoot(repo), runId);
   await git(repo, ["worktree", "add", "-b", branch, path, baseCommit]);
   return { repo, path: realpathSync(path), branch, baseBranch, baseCommit };
+}
+
+/** Commit whatever changed, if anything did. Returns whether a commit was made. */
+export async function commitIfDirty(ws: Workspace, message: string): Promise<boolean> {
+  if (!(await git(ws.path, ["status", "--porcelain"]))) return false;
+  await git(ws.path, ["add", "-A"]);
+  await git(ws.path, ["commit", "-q", "-m", message]);
+  return true;
 }
 
 /** One commit per completed task, referencing the task. Empty commits are kept so every task is on record. */

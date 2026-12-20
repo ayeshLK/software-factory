@@ -1,0 +1,37 @@
+// Copyright 2026 Ayesh Almeida
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { parseConfig } from "../src/config/load.js";
+
+describe("docs/configuration.md", () => {
+  const doc = readFileSync("docs/configuration.md", "utf8");
+  const blocks = [...doc.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1]!);
+
+  it("has examples, and every one validates against the configuration schema", () => {
+    expect(blocks.length).toBeGreaterThanOrEqual(6);
+    for (const [i, b] of blocks.entries()) expect(() => parseConfig(JSON.parse(b)), `example ${i + 1}`).not.toThrow();
+  });
+
+  it("documents each setting the schema has", () => {
+    for (const key of ["roles", "policy", "budgets", "retrySession", "baseBranch", "risk", "prompts", "trace", "sensitivePaths", "promptDir", "allowReplace", "redactPatterns", "redactEnv", "maxCalls", "maxRetriesPerTask", "maxElapsedMs"]) {
+      expect(doc, key).toContain(key);
+    }
+  });
+
+  it("documents each prompt the factory can assemble", () => {
+    for (const p of ["planner.openspec.md", "planner.builtin.md", "coder.md", "reviewer.verify.md", "reviewer.review.md"]) expect(doc).toContain(p);
+  });
+});
