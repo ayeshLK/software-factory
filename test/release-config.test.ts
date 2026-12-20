@@ -79,6 +79,21 @@ describe("release workflows", () => {
     expect(off).toBe(setups);
   });
 
+  it("hands npm an absolute archive path, which it would otherwise read as a GitHub user/repo shorthand", () => {
+    const workflow = readFileSync(".github/workflows/release-publish.yml", "utf8");
+    expect(workflow).toMatch(/echo "ARCHIVE=\$PWD\/\$\{archives\[0\]\}"/);
+    expect(workflow).not.toMatch(/echo "ARCHIVE=\$\{archives/);
+    expect(workflow).toContain('npm publish "$ARCHIVE"');
+  });
+
+  it("marks the release pull request through the labels API, which creates a missing label", () => {
+    // `gh pr edit --add-label` refuses a label that does not exist, and release-please only creates "tagged" when it tags.
+    const code = readFileSync(".github/workflows/release-publish.yml", "utf8").split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
+    expect(code).not.toContain("gh pr edit");
+    expect(code).toContain('-f "labels[]=autorelease: tagged"');
+    expect(code).toContain("autorelease:%20pending");
+  });
+
   it("never checks out a ref taken from another job's output", () => {
     const workflow = readFileSync(".github/workflows/release-publish.yml", "utf8");
     expect(workflow).not.toMatch(/^\s*ref:\s*\$\{\{\s*needs\./m);

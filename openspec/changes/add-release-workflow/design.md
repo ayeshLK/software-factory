@@ -45,6 +45,8 @@
 
 ## Risks / Trade-offs
 
+- **The first real publish attempt found two latent bugs** (resolve and verify passed, the publish job failed before it reached npm): npm read the relative archive path `release/x.tgz` as a GitHub `user/repo` shorthand and tried to clone it, and the last step would have failed because `gh pr edit --add-label` refuses the not-yet-existing `autorelease: tagged` label. Both are fixed (absolute archive path; the labels REST API, which creates a missing label) and pinned by tests, and each step's script was run locally against a stubbed GitHub CLI and a real tarball. The first publish still failed before anything reached npm or GitHub, so it was safe to rerun.
+
 - [Token leak lets a bad commit land past the gate] → Minimal scope, no Workflows permission, branch-limited environment, 90-day expiry, and publishing behind a separate approval.
 - [npm or Node version too old for trusted publishing] → The publish job pins a Node and npm that meet the documented minimums and checks the versions at start.
 - [Release-please's pending label is not flipped because we skip its release step] → The publish workflow flips it, and the verification mode of a rerun checks the state.

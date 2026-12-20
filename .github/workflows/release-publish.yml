@@ -252,7 +252,8 @@ jobs:
             echo "Archive is $name@$version, expected $PACKAGE@$VERSION" >&2
             exit 1
           fi
-          echo "ARCHIVE=${archives[0]}" >> "$GITHUB_ENV"
+          # An absolute path: npm reads a bare "dir/file.tgz" as a GitHub "user/repo" shorthand and tries to clone it.
+          echo "ARCHIVE=$PWD/${archives[0]}" >> "$GITHUB_ENV"
       - name: Publish to npm with provenance
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
@@ -285,5 +286,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ needs.resolve.outputs.pr }}
+        # The REST API creates the "tagged" label if it is missing (release-please only creates it when it tags, and
+        # tagging is skipped here); `gh pr edit --add-label` would refuse a label that does not exist yet.
         run: |
-          gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --remove-label "autorelease: pending" --add-label "autorelease: tagged"
+          set -euo pipefail
+          labels="repos/$GITHUB_REPOSITORY/issues/$PR/labels"
+          gh api -X POST "$labels" -f "labels[]=autorelease: tagged" >/dev/null
+          if gh api "$labels" --jq '.[].name' | grep -qx "autorelease: pending"; then
+            gh api -X DELETE "$labels/autorelease:%20pending" >/dev/null
+          fi
