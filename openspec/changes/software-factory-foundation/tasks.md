@@ -61,11 +61,11 @@
 
 ## 8. Approval policy
 
-- [ ] 8.1 Implement the mandatory plan gate with plan-edit recording and verify that auto-approve configuration still requires a human and that the edit diff is stored
-- [ ] 8.2 Implement computed risk (sensitive paths, prompt directory, diff size, retries, dependency changes, reviewer flags) and verify a test per input
-- [ ] 8.3 Implement effective risk as the maximum and the configurable policy table with validation of unmapped levels and verify tests for each scenario in the approval-policy spec
-- [ ] 8.4 Implement the approval channel interface with a command-line prompt, decision recording (who, what, when) and an advisory summary that cannot decide, and verify tests including advisory-disagrees-with-policy
-- [ ] 8.5 Wire the first-release behavior of stopping at an opened pull request and verify the auto-policy outcome leaves the PR unmerged
+- [x] 8.1 Implement the mandatory plan gate with plan-edit recording and verify that auto-approve configuration still requires a human and that the edit diff is stored
+- [x] 8.2 Implement computed risk (sensitive paths, prompt directory, diff size, retries, dependency changes, reviewer flags) and verify a test per input
+- [x] 8.3 Implement effective risk as the maximum and the configurable policy table with validation of unmapped levels and verify tests for each scenario in the approval-policy spec
+- [x] 8.4 Implement the approval channel interface with a command-line prompt, decision recording (who, what, when) and an advisory summary that cannot decide, and verify tests including advisory-disagrees-with-policy
+- [x] 8.5 Wire the first-release behavior of stopping at an opened pull request and verify the auto-policy outcome leaves the PR unmerged
 
 ## 9. Prompt layering
 

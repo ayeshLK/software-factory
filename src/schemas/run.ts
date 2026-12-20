@@ -73,6 +73,8 @@ export const RunSchema = z.object({
   /** Set once, when a human approves the plan. Agents have no access to run state. */
   approval: PlanApprovalSchema.optional(),
   pinnedCommands: z.array(PinnedCommandSchema).optional(),
+  /** Set when the run ends by opening a pull request. The factory never merges it. */
+  pullRequestUrl: z.string().optional(),
   tasks: z.array(TaskRecordSchema),
   calls: z.number().int().nonnegative(),
 });

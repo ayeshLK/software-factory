@@ -37,7 +37,29 @@ export const BudgetsSchema = z.object({
 });
 export type Budgets = z.infer<typeof BudgetsSchema>;
 
+export const DEFAULT_SENSITIVE_PATHS = [
+  "**/auth/**", "**/auth.*", "**/authn/**", "**/authz/**", "**/security/**",
+  "**/*secret*", "**/*credential*", "**/*password*", "**/.env*",
+  "**/migrations/**", "**/migration/**",
+  ".github/workflows/**", ".gitlab-ci.yml", "**/Dockerfile*", "**/*.tf",
+];
+
+export const RiskConfigSchema = z.object({
+  /** Glob patterns for paths where any change is high risk. */
+  sensitivePaths: z.array(z.string().min(1)).default(DEFAULT_SENSITIVE_PATHS),
+  /** Project prompt directory: changing it changes what agents are told, so it is high risk. */
+  promptDir: z.string().min(1).default(".factory/prompts"),
+  /** Changed lines (added plus removed) at which risk rises to medium, and to high. */
+  mediumDiffLines: z.number().int().positive().default(400),
+  highDiffLines: z.number().int().positive().default(1500),
+  /** Total retries across tasks at which risk rises to medium, and to high. */
+  mediumRetries: z.number().int().positive().default(3),
+  highRetries: z.number().int().positive().default(8),
+});
+export type RiskConfig = z.infer<typeof RiskConfigSchema>;
+
 export const ConfigSchema = z.object({
+  risk: RiskConfigSchema.default(() => RiskConfigSchema.parse({})),
   /** Branch that runs start from and pull requests target. Detected from the repository when omitted. */
   baseBranch: z.string().min(1).optional(),
   roles: z.object({

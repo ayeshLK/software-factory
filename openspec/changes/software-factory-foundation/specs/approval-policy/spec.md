@@ -74,3 +74,25 @@ In the first release the factory SHALL open a pull request and SHALL NOT merge i
 #### Scenario: Auto policy outcome
 - **WHEN** the policy action is auto
 - **THEN** the pull request is opened and left for the human to merge
+
+### Requirement: Distinct human reviewers
+When the policy requires an additional reviewer, the factory SHALL require approvals from different named people.
+
+#### Scenario: Same person approves twice
+- **WHEN** the same person gives both approvals
+- **THEN** the second does not count and another reviewer is asked
+
+### Requirement: No answer is not approval
+The factory SHALL treat a missing, empty or unrecognised answer, including a closed input, as a rejection.
+
+#### Scenario: Input closes during a prompt
+- **WHEN** the approval prompt receives end of input before an answer
+- **THEN** the request is rejected
+
+### Requirement: Final checks before asking
+Before asking anyone to approve shipping, the factory SHALL re-run the pinned commands and the final traceability check on the branch to be shipped, and SHALL NOT ask or ship if either fails.
+
+#### Scenario: Final branch is red
+- **WHEN** the pinned commands fail on the final branch
+- **THEN** no approval is requested, no pull request is opened and the run awaits a human
+

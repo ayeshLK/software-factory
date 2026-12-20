@@ -58,6 +58,12 @@ Decisions made while building this:
 - **Acceptance tests are protected:** the coder cannot change them, and the factory restores them if it tries.
 - **The reviewer in the verify phase cannot be stopped from reading implementation files** by the harness restriction alone (it needs read access to see project conventions). That is enforced by instruction and by the red gate, not by a mechanism.
 - Verification commands run in an allow-listed environment and in their own process group, so a timeout kills everything they spawned.
+Decisions made while building the approval policy:
+- **Computed risk** has defaults: sensitive paths (auth, security, secrets, credentials, `.env`, migrations, CI workflows, Dockerfiles, Terraform) and the project prompt directory are high; dependency files in common ecosystems and reviewer concerns are medium; diff size (400 / 1500 lines) and total retries (3 / 8) raise it. All thresholds and patterns are configurable under `risk`. Every rule can only raise risk, and each reason is shown to the human.
+- **The policy table has no default.** A missing level is a configuration error naming the level, rather than a quiet choice of how much to trust the factory.
+- **While waiting for a human the run is `awaiting_human`**, so a crash or a closed terminal leaves a resumable state. A rejection keeps the run there, resuming to building, with the reason.
+- **An agent's advisory summary is shown, labelled as an opinion, and recorded.** It is never an input to the decision.
+
 Alternatives: reviewer-after-coder (blind verifier) was considered; red/green was chosen for a clearer coder target and independence from the coder's own tests.
 
 ### D6. Approver is deterministic policy

@@ -1,0 +1,157 @@
+// Copyright 2026 Ayesh Almeida
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import type { PathRules } from "../roles/privilege.js";
+import type { RunStore } from "../run/store.js";
+import type { Config, RiskConfig } from "../schemas/config.js";
+import type { Plan } from "../schemas/plan.js";
+import type { Run, Workspace } from "../schemas/run.js";
+import type { EventLog } from "../trace/log.js";
+import { runCommands } from "../verify/commands.js";
+import { checkFinalTraceability } from "../verify/traceability.js";
+import { ship, type PullRequestClient } from "../workspace/ship.js";
+import { git } from "../workspace/git.js";
+import { recordDecision, type AdvisorySummary, type ApprovalChannel, type ApprovalDecision } from "./channel.js";
+import { actionFor, humansRequired } from "./policy.js";
+import { computeRisk, effectiveRisk, type RiskFacts } from "./risk.js";
+
+/** Read the facts about the finished change straight from git and the run record. No agent is consulted. */
+export async function collectRiskFacts(ws: Workspace, run: Run, reviewerConcerns: number): Promise<RiskFacts> {
+  const names = await git(ws.path, ["diff", "--name-only", `${ws.baseCommit}..HEAD`]);
+  const numstat = await git(ws.path, ["diff", "--numstat", `${ws.baseCommit}..HEAD`]);
+  const diffLines = numstat.split("\n").filter(Boolean).reduce((n, l) => {
+    const [add, del] = l.split("\t");
+    return n + (Number(add) || 0) + (Number(del) || 0); // binary files show "-"
+  }, 0);
+  const retries = run.tasks.reduce((n, t) => n + Math.max(0, t.attempts - 1), 0);
+  return { changedPaths: names.split("\n").filter(Boolean), diffLines, retries, reviewerConcerns };
+}
+
+/** Concerns the reviewer attached to approvals during the run, counted from the trace. */
+export function countReviewerConcerns(log: EventLog): number {
+  return log.read().reduce((n, e) => {
+    const c = e.type === "task.done" ? e.data?.concerns : undefined;
+    return n + (typeof c === "string" && c.trim() ? c.split(" | ").length : 0);
+  }, 0);
+}
+
+export type ShipGateResult =
+  /** Verification or traceability failed again at the end; nothing was asked of a human, nothing was shipped. */
+  | { status: "blocked"; problems: string[] }
+  | { status: "rejected"; by: string; comment?: string }
+  | { status: "pr_opened"; url: string; risk: string; action: string }
+  | { status: "no_remote"; message: string; risk: string; action: string };
+
+/**
+ * The ship gate. The factory re-runs the pinned commands and the traceability check on the final branch, works out
+ * the effective risk from facts, and looks up what the policy requires. Then, and only then, it asks a human
+ * if the policy says so and opens a pull request. It never merges: the pull request client cannot.
+ */
+export async function shipGate(input: {
+  store: RunStore;
+  runId: string;
+  workspace: Workspace;
+  plan: Plan;
+  policy: Config["policy"];
+  riskConfig: RiskConfig;
+  channel: ApprovalChannel;
+  log: EventLog;
+  client: PullRequestClient;
+  rules?: PathRules;
+  /** Written by an agent. Shown to the humans, recorded, and ignored by the decision. */
+  advisory?: AdvisorySummary;
+  verifyTimeoutMs?: number;
+  clock?: () => Date;
+}): Promise<ShipGateResult> {
+  const { store, runId, workspace: ws, plan, log, channel } = input;
+  const clock = input.clock ?? (() => new Date());
+  const rules = input.rules ?? { planDir: "openspec" };
+  let run = store.load(runId);
+  if (run.state !== "building") throw new Error(`run ${runId} is ${run.state}; only a building run can ship`);
+  const open = run.tasks.filter((t) => t.status !== "done").map((t) => t.id);
+  if (open.length > 0) throw new Error(`tasks are not done: ${open.join(", ")}`);
+  const pinned = run.pinnedCommands;
+  if (!pinned?.length) throw new Error(`run ${runId} has no pinned verification commands`);
+
+  run = store.move(runId, "shipping");
+
+  // Final proof on the branch that will be shipped, run by the factory.
+  const results = await runCommands(ws.path, pinned, { timeoutMs: input.verifyTimeoutMs });
+  const green = { ok: results.every((r) => r.ok), output: results.map((r) => r.output).join("\n") };
+  const trace = await checkFinalTraceability(plan, ws.path, rules, green);
+  log.append({ type: "gate", gate: "final-verification", ok: green.ok, data: { failing: results.filter((r) => !r.ok).map((r) => r.name).join(", ") } });
+  log.append({ type: "gate", gate: "final-traceability", ok: trace.ok });
+  if (!green.ok || !trace.ok) {
+    const problems = [...results.filter((r) => !r.ok).map((r) => `${r.name} failed (exit ${r.exitCode})`), ...trace.problems];
+    store.move(runId, "awaiting_human", { reason: `final checks failed: ${problems.join("; ")}`, resumeTo: "building" });
+    return { status: "blocked", problems };
+  }
+
+  const computed = computeRisk(await collectRiskFacts(ws, run, countReviewerConcerns(log)), input.riskConfig);
+  const effective = effectiveRisk(plan.risk, computed);
+  const action = actionFor(input.policy, effective.level);
+  const needed = humansRequired(action);
+  log.append({ type: "risk", data: { declared: plan.risk, computed: computed.level, effective: effective.level, action, reasons: effective.reasons.map((r) => r.why).join(" | ") } });
+
+  const summaryText = [
+    `Plan: ${plan.name}`, plan.purpose, "",
+    `Branch ${ws.branch} into ${ws.baseBranch}; ${run.tasks.length} task(s) done.`,
+    ...results.map((r) => `  PASS ${r.name}`),
+  ].join("\n");
+
+  const approvers: string[] = [];
+  if (needed === 0) {
+    const decision: ApprovalDecision = { approved: true, by: "policy", at: clock().toISOString(), automated: true };
+    recordDecision(log, { kind: "ship", reviewerIndex: 0 }, decision);
+  } else {
+    store.move(runId, "awaiting_human", { reason: `waiting for ${needed} human approval(s) to open the pull request (${effective.level} risk)`, resumeTo: "shipping" });
+    for (let i = 0, misses = 0; i < needed; ) {
+      const request = { kind: "ship" as const, reviewerIndex: i };
+      const decision = await channel.request({
+        ...request, runId, title: `Open a pull request for run ${runId}?`, summary: summaryText,
+        risk: { level: effective.level, reasons: effective.reasons.map((r) => r.why) }, advisory: input.advisory, alreadyApprovedBy: [...approvers],
+      });
+      const by = decision.by.trim();
+      if (decision.automated || !by) throw new Error("shipping needs a decision from a named person; an automated decision does not count");
+      recordDecision(log, request, decision);
+      if (!decision.approved) {
+        store.save({ ...store.load(runId), reason: `rejected by ${by}${decision.comment ? `: ${decision.comment}` : ""}`, resumeTo: "building" });
+        return { status: "rejected", by, comment: decision.comment };
+      }
+      if (approvers.some((a) => a.toLowerCase() === by.toLowerCase())) {
+        if (++misses >= 3) throw new Error(`a second, different reviewer is required; ${by} already approved`);
+        continue; // the same person cannot count twice
+      }
+      approvers.push(by);
+      i++;
+    }
+    store.resolveHuman(runId);
+  }
+
+  const result = await ship(
+    ws,
+    { plan, tasks: run.tasks.map((t) => ({ id: t.id, description: plan.tasks.find((p) => p.id === t.id)?.description ?? t.id, status: t.status })), verification: results.map((r) => ({ name: r.name, ok: r.ok })), effectiveRisk: effective.level },
+    input.client,
+  );
+  if (result.status === "pr_opened") {
+    store.save({ ...store.load(runId), pullRequestUrl: result.url });
+    store.move(runId, "done");
+    log.append({ type: "shipped", ok: true, data: { url: result.url } });
+    return { status: "pr_opened", url: result.url, risk: effective.level, action };
+  }
+  store.move(runId, "done");
+  log.append({ type: "shipped", ok: true, data: { note: "no remote; branch left in place" } });
+  return { status: "no_remote", message: result.message, risk: effective.level, action };
+}
+
