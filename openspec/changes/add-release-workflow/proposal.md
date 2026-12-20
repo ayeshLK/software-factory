@@ -10,7 +10,7 @@ The project has no way to cut a release. The package is private at version `0.0.
 - Publish to npm as `@software-factory/software-factory` (command `software-factory`) through npm trusted publishing with provenance, so no npm token is stored. The first version on npm is a one-time manual placeholder, because trusted publishing can only be configured for a package that already exists.
 - Keep the release credential, a fine-grained personal access token that can open pull requests but not change workflows, in a branch-limited environment; publishing runs in a second environment that requires the maintainer's approval.
 - Make the package publishable: remove `private`, add `repository` and public access, release configuration and manifest, `CHANGELOG.md` and a `RELEASING.md`.
-- Require conventional commits on `master`: squash-only merges, a pull-request-title check that is part of the required `gate`, and `chore(deps)` prefixes on Dependabot pull requests.
+- Require conventional commits on `master`: squash-only merges, a pull-request-title check that is part of the required `gate`, and conventional prefixes on Dependabot pull requests (no release for development tools and actions, a fix for the runtime dependency).
 - Versions stay below 1.0.0 (first release 0.1.0; features and breaking changes raise the minor number) until the maintainer declares 1.0.0.
 - Repository settings (environments, merge methods, ruleset update) and the npm and token setup are applied or done only with the maintainer's explicit approval, as in the earlier CI change.
 

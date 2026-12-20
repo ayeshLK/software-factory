@@ -8,10 +8,10 @@
 
 ## 2. Conventional commits enforced
 
-- [ ] 2.1 Add the pull-request-title check script with tests (accepts conventional titles, rejects others, passes the title through an environment variable, never through shell interpolation)
-- [ ] 2.2 Add the title-check job to `ci.yml`, run `ci` on edited pull request titles, and add the job to `gate` (skip accepted off pull requests, like dependency review)
-- [ ] 2.3 Set Dependabot title prefixes: `chore(deps-dev)` for development dependencies, `fix(deps)` for the runtime dependency and `chore(ci)` for actions
-- [ ] 2.4 Update `.github/rulesets/master.json` to allow squash merges only
+- [x] 2.1 Add the pull-request-title check script with tests (accepts conventional titles, rejects others, passes the title through an environment variable, never through shell interpolation)
+- [x] 2.2 Add the title-check job to `ci.yml`, run `ci` on edited pull request titles, and add the job to `gate` (skip accepted off pull requests, like dependency review)
+- [x] 2.3 Set Dependabot title prefixes: `chore(deps-dev)` for development dependencies, `fix(deps)` for the runtime dependency and `ci(deps)` for actions
+- [x] 2.4 Update `.github/rulesets/master.json` to allow squash merges only
 
 ## 3. Release workflows
 

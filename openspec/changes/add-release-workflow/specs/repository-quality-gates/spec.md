@@ -43,7 +43,7 @@ Workflows SHALL request read-only repository access by default and grant additio
 ## ADDED Requirements
 
 ### Requirement: Merges use squash with conventional titles
-Merges to the default branch SHALL be squash merges only, and the squashed commit title SHALL be the pull request title. Pull request titles SHALL follow the conventional commit format. Dependency-update pull requests SHALL use a maintenance prefix so they do not trigger releases.
+Merges to the default branch SHALL be squash merges only, and the squashed commit title SHALL be the pull request title. Pull request titles SHALL follow the conventional commit format. Dependency-update pull requests SHALL use conventional prefixes: updates to development tools and actions SHALL NOT trigger a release, and updates to the runtime dependency SHALL be fixes.
 
 #### Scenario: Merge method
 - **WHEN** a pull request is merged
@@ -53,6 +53,10 @@ Merges to the default branch SHALL be squash merges only, and the squashed commi
 - **WHEN** a pull request title lacks a conventional type prefix
 - **THEN** the title check fails until the title is edited
 
-#### Scenario: Dependency update
-- **WHEN** the dependency-update bot opens a pull request
-- **THEN** its title carries a maintenance prefix and no release is triggered by it
+#### Scenario: Development tool or action update
+- **WHEN** the dependency-update bot opens a pull request for a development tool or an action
+- **THEN** its title carries a prefix that triggers no release
+
+#### Scenario: Runtime dependency update
+- **WHEN** the dependency-update bot opens a pull request for the runtime dependency
+- **THEN** its title carries a fix prefix, so merging it produces a patch release

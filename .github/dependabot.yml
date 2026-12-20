@@ -22,6 +22,12 @@ updates:
     # Wait after a release before proposing it. Security updates ignore this.
     cooldown:
       default-days: 7
+    # Conventional titles: a runtime dependency update is a fix (so a security
+    # update releases a patch); development tools and actions never release.
+    commit-message:
+      prefix: fix
+      prefix-development: chore
+      include: scope
     groups:
       # Development tools: minor and patch updates arrive together.
       # Major versions and the runtime dependency (zod) get their own proposals.
@@ -36,6 +42,9 @@ updates:
     open-pull-requests-limit: 5
     cooldown:
       default-days: 7
+    commit-message:
+      prefix: ci
+      include: scope
     groups:
       actions:
         patterns: ["*"]
