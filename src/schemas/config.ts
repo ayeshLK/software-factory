@@ -72,6 +72,10 @@ export const PromptsConfigSchema = z.object({
 });
 export type PromptsConfig = z.infer<typeof PromptsConfigSchema>;
 
+const PlanningConfigSchema = z.object({
+  mode: z.enum(["interactive", "headless"]).default("interactive"),
+});
+
 export const TraceConfigSchema = z.object({
   /** Extra regular expressions to redact from exported and archived runs, on top of the built-in secret patterns. */
   redactPatterns: z
@@ -94,6 +98,7 @@ export type TraceConfig = z.infer<typeof TraceConfigSchema>;
 export const ConfigSchema = z.object({
   trace: TraceConfigSchema.default(() => TraceConfigSchema.parse({})),
   prompts: PromptsConfigSchema.default(() => PromptsConfigSchema.parse({})),
+  planning: PlanningConfigSchema.default(() => PlanningConfigSchema.parse({})),
   risk: RiskConfigSchema.default(() => RiskConfigSchema.parse({})),
   /** Branch that runs start from and pull requests target. Detected from the repository when omitted. */
   baseBranch: z.string().min(1).optional(),

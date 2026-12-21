@@ -82,6 +82,22 @@ Use model IDs from the harnesses' own documentation, and check a binding works w
 
 The approver is not a role you bind: approval is made by policy and people (below), never by a model.
 
+## Planning mode
+
+`planning.mode` sets the preferred planning mode. It accepts `"interactive"` for a requirements conversation or `"headless"` for planning without a conversation. It defaults to `"interactive"`. The `planning` section merges field by field across the user and project files.
+
+```json
+{
+  "roles": {
+    "planner": { "harness": "claude", "model": "opus" },
+    "coder": { "harness": "codex", "model": "gpt-6.2-sol" },
+    "reviewer": { "harness": "claude", "model": "sonnet" }
+  },
+  "policy": { "low": "auto", "medium": "human", "high": "human_plus_reviewer" },
+  "planning": { "mode": "headless" }
+}
+```
+
 ## Approval policy
 
 `policy` maps the *effective risk* of a change to what the factory does before it opens the pull request:
