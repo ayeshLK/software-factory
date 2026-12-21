@@ -210,3 +210,96 @@ describe("recurring gate failure", () => {
     expect(out).not.toContain(".software-factory/prompts/");
   });
 });
+
+type Hashes = Record<string, string>;
+const baseHashes: Hashes = { role: "role-1", additions: "add-1", core: "core-1", input: "input-1" };
+
+/** A coder task started on the given day, tagged with prompt layer hashes. */
+function hashedCoderTask(taskId: string, day: number, firstPass: boolean, hashes: Hashes): Ev[] {
+  const ts = new Date(Date.UTC(2026, 2, day, 12)).toISOString();
+  const events: Ev[] = [
+    { type: "step", taskId, attempt: 1, ...claude, ts, data: { phase: "code" }, versions: { factory: "test", promptHashes: hashes } },
+  ];
+  if (!firstPass) {
+    events.push({ type: "step", taskId, attempt: 2, ...claude, ts, data: { phase: "code" }, versions: { factory: "test", promptHashes: hashes } });
+  }
+  events.push({ type: "task.done", taskId, attempt: firstPass ? 1 : 2, ts });
+  return events;
+}
+
+/** Build one run per task so each unit has its own start day; `passes` lists first-pass results. */
+function history(segments: { hashes: Hashes; passes: boolean[] }[]): RunData[] {
+  const runs: RunData[] = [];
+  let day = 1;
+  for (const segment of segments) {
+    for (const pass of segment.passes) {
+      runs.push(build(`run-d${day}`, hashedCoderTask("1.1", day, pass, segment.hashes)));
+      day += 1;
+    }
+  }
+  return runs;
+}
+
+describe("prompt change effect", () => {
+  // scenario: prompt-change-effect/prompt-edit-followed-by-a-drop
+  it("reports a drop from 100% to 25% after the additions layer changed", () => {
+    const runs = history([
+      { hashes: baseHashes, passes: [true, true, true] },
+      { hashes: { ...baseHashes, additions: "add-2" }, passes: [true, false, false, false] },
+    ]);
+    const report = suggest(runs);
+    expect(report.status).toBe("some");
+    const out = renderSuggestions(report);
+    expect(out).toContain("coder");
+    expect(out).toContain("100%");
+    expect(out).toContain("25%");
+    expect(out).toMatch(/drop/i);
+    expect(out).toContain("2026-03-04");
+  });
+
+  // scenario: prompt-change-effect/prompt-edit-followed-by-a-drop
+  it("reports a rise when the role layer changed and the rate went up", () => {
+    const runs = history([
+      { hashes: baseHashes, passes: [true, false, false, false] },
+      { hashes: { ...baseHashes, role: "role-2" }, passes: [true, true, true] },
+    ]);
+    const out = text(runs);
+    expect(out).toContain("25%");
+    expect(out).toContain("100%");
+    expect(out).toMatch(/rose|rise|rising|increase/i);
+    expect(out).toContain("2026-03-05");
+  });
+
+  // scenario: prompt-change-effect/small-change-in-rate
+  it("makes no suggestion when the rate moved from 67% to 75%", () => {
+    const runs = history([
+      { hashes: baseHashes, passes: [true, true, false] },
+      { hashes: { ...baseHashes, additions: "add-2" }, passes: [true, true, true, false] },
+    ]);
+    const report = suggest(runs);
+    expect(report.status).toBe("none");
+    expect(renderSuggestions(report)).not.toMatch(/drop|rose|rise/i);
+  });
+
+  // scenario: prompt-change-effect/core-or-input-layer-change-ignored
+  it("ignores a change of only the core or input layer", () => {
+    const runs = history([
+      { hashes: baseHashes, passes: [true, true, true] },
+      { hashes: { ...baseHashes, core: "core-2", input: "input-2" }, passes: [true, false, false, false] },
+    ]);
+    const report = suggest(runs);
+    expect(report.status).not.toBe("some");
+    expect(renderSuggestions(report)).not.toMatch(/drop|rose|rise/i);
+  });
+
+  // scenario: prompt-change-effect/too-few-units-after-the-change
+  it("makes no suggestion when only 2 units follow the change", () => {
+    const runs = history([
+      { hashes: baseHashes, passes: [true, true, true] },
+      { hashes: { ...baseHashes, additions: "add-2" }, passes: [false, false] },
+    ]);
+    const report = suggest(runs);
+    expect(report.status).not.toBe("some");
+    expect(renderSuggestions(report)).not.toMatch(/drop|rose|rise/i);
+  });
+});

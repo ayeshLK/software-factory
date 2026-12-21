@@ -169,6 +169,51 @@ function recurringGateFailures(runs: RunData[]): Suggestion[] {
   return suggestions;
 }
 
+function promptChanges(step: RoleStep, units: RoleUnit[], promptFiles: string[]): Suggestion[] {
+  if (units.length < 6) return [];
+
+  const segments: RoleUnit[][] = [];
+  for (const unit of [...units].sort((a, b) => a.ts.localeCompare(b.ts))) {
+    const segment = segments.at(-1);
+    if (segment && segment[0]!.promptHash === unit.promptHash) segment.push(unit);
+    else segments.push([unit]);
+  }
+
+  const suggestions: Suggestion[] = [];
+  for (let i = 1; i < segments.length; i++) {
+    const before = segments[i - 1]!;
+    const after = segments[i]!;
+    if (before.length < 3 || after.length < 3) continue;
+    if (before[0]!.promptHash === undefined || after[0]!.promptHash === undefined) continue;
+
+    const beforePasses = before.filter((unit) => unit.firstPass).length;
+    const afterPasses = after.filter((unit) => unit.firstPass).length;
+    // Compare the rate difference as a fraction to include exactly 20 percentage points.
+    const difference = afterPasses * before.length - beforePasses * after.length;
+    const denominator = before.length * after.length;
+    if (Math.abs(difference) * 5 < denominator) continue;
+
+    const date = after[0]!.ts.slice(0, 10);
+    const direction = difference > 0 ? "rose" : "dropped";
+    suggestions.push({
+      rule: "prompt-change",
+      step,
+      confidence: "normal",
+      message: `${step} first-pass rate ${direction} from ${formatRate(beforePasses, before.length)} to ${formatRate(afterPasses, after.length)} after the prompt change on ${date}.`,
+      evidence: {
+        beforePasses,
+        beforeUnits: before.length,
+        afterPasses,
+        afterUnits: after.length,
+        changePercentagePoints: (difference * 100) / denominator,
+      },
+      runIds: [...new Set([...before, ...after].map((unit) => unit.runId))],
+      target: { promptFiles },
+    });
+  }
+  return suggestions;
+}
+
 export function suggest(runs: RunData[]): SuggestionReport {
   const units: Record<RoleStep, RoleUnit[]> = {
     planner: [],
@@ -205,6 +250,7 @@ export function suggest(runs: RunData[]): SuggestionReport {
     const promptFiles = [...promptNames[step]].map(promptPath);
     const suggestion = lowFirstPass(step, units[step], promptFiles);
     if (suggestion) suggestions.push(suggestion);
+    suggestions.push(...promptChanges(step, units[step], promptFiles));
   }
   return suggestions.length ? { status: "some", suggestions } : { status: "none" };
 }
