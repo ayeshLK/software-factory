@@ -35,16 +35,18 @@ export function runTimeline(run: RunData): string {
 }
 
 export interface RoleStats {
-  /** Units of work the role did (tasks for coder and reviewer-verify, plans for planner). */
+  /** Units of work the role did (plans for planner, tasks for the other steps). */
   units: number;
   firstPass: number;
   rate: number | null;
 }
 
+export type RoleStep = "planner" | "reviewer-verify" | "coder" | "reviewer-review";
+
 export interface AggregateReport {
   runs: number;
   /** First-attempt acceptance, by role. The coder's unit is a task, the planner's a run. */
-  firstPass: Record<"planner" | "reviewer-verify" | "coder" | "reviewer-review", RoleStats>;
+  firstPass: Record<RoleStep, RoleStats>;
   /** Failed gate events per gate name, and how many runs they appeared in. */
   retriesPerGate: Record<string, { failures: number; runs: number }>;
   cost: {
@@ -57,31 +59,83 @@ export interface AggregateReport {
   };
 }
 
-const stats = (units: number, firstPass: number): RoleStats => ({ units, firstPass, rate: units === 0 ? null : firstPass / units });
+export interface RoleUnit {
+  runId: string;
+  taskId?: string;
+  firstPass: boolean;
+  ts: string;
+  harness?: FactoryEvent["harness"];
+  model?: string;
+  promptHash?: string;
+}
+
+/** Extract the work counted by the report and attach metadata from the first attempt. */
+export function roleUnits(run: RunData): Record<RoleStep, RoleUnit[]> & Partial<Record<string, RoleUnit[]>> {
+  const units: Record<RoleStep, RoleUnit[]> = {
+    planner: [],
+    "reviewer-verify": [],
+    coder: [],
+    "reviewer-review": [],
+  };
+
+  function add(step: RoleStep, outcome: FactoryEvent, firstPass: boolean, call?: FactoryEvent, taskId?: string) {
+    const unit: RoleUnit = { runId: run.id, firstPass, ts: call?.ts ?? outcome.ts };
+    if (taskId !== undefined) unit.taskId = taskId;
+    if (call?.harness !== undefined) unit.harness = call.harness;
+    if (call?.model !== undefined) unit.model = call.model;
+    const hashes = call?.versions.promptHashes;
+    if (hashes?.role !== undefined || hashes?.additions !== undefined) {
+      unit.promptHash = JSON.stringify([hashes.role, hashes.additions]);
+    }
+    units[step].push(unit);
+  }
+
+  const plan = run.events.find((e) => e.gate === "plan-valid");
+  if (plan) add("planner", plan, plan.ok === true, run.events.find((e) => e.type === "plan.attempt"));
+
+  const tasks = new Map<string, FactoryEvent[]>();
+  for (const e of run.events) {
+    if (!e.taskId) continue;
+    const events = tasks.get(e.taskId);
+    if (events) events.push(e);
+    else tasks.set(e.taskId, [e]);
+  }
+  for (const [taskId, events] of tasks) {
+    const firstCall = (phase: string) => events.find((e) => e.type === "step" && e.attempt === 1 && e.data?.phase === phase);
+    const red = events.find((e) => e.gate === "red");
+    if (red) add("reviewer-verify", red, red.ok === true && red.attempt === 1, firstCall("verify"), taskId);
+    const done = events.find((e) => e.type === "task.done");
+    if (done) add("coder", done, done.attempt === 1, firstCall("code"), taskId);
+    const review = events.find((e) => e.gate === "review");
+    if (review) add("reviewer-review", review, review.ok === true && review.attempt === 1, firstCall("review"), taskId);
+  }
+  return units;
+}
 
 /**
  * Aggregate several runs. Everything is derived from factory events alone, so it works with no session logs.
  * "First pass" means the role's work was accepted by its gate on the first attempt.
  */
 export function aggregate(runs: RunData[]): AggregateReport {
-  const planner = { units: 0, pass: 0 };
-  const verify = { units: 0, pass: 0 };
-  const coder = { units: 0, pass: 0 };
-  const review = { units: 0, pass: 0 };
+  const firstPass: AggregateReport["firstPass"] = {
+    planner: { units: 0, firstPass: 0, rate: null },
+    "reviewer-verify": { units: 0, firstPass: 0, rate: null },
+    coder: { units: 0, firstPass: 0, rate: null },
+    "reviewer-review": { units: 0, firstPass: 0, rate: null },
+  };
+  const steps = Object.keys(firstPass) as RoleStep[];
   const gates: AggregateReport["retriesPerGate"] = {};
   const cost = { total: 0, none: 0, input: 0, output: 0 };
   const taskIds = new Set<string>();
 
   for (const run of runs) {
     const failedHere = new Set<string>();
-    const firstPlan = run.events.find((e) => e.gate === "plan-valid");
-    if (firstPlan) {
-      planner.units++;
-      if (firstPlan.ok) planner.pass++;
+    const units = roleUnits(run);
+    for (const step of steps) {
+      firstPass[step].units += units[step].length;
+      firstPass[step].firstPass += units[step].filter((unit) => unit.firstPass).length;
     }
-    const tasks = new Map<string, FactoryEvent[]>();
     for (const e of run.events) {
-      if (e.taskId) tasks.set(e.taskId, [...(tasks.get(e.taskId) ?? []), e]);
       if (e.type === "gate" && e.ok === false && e.gate) {
         gates[e.gate] ??= { failures: 0, runs: 0 };
         gates[e.gate]!.failures++;
@@ -96,32 +150,13 @@ export function aggregate(runs: RunData[]): AggregateReport {
       }
     }
     for (const g of failedHere) gates[g]!.runs++;
-    for (const evs of tasks.values()) {
-      const red = evs.find((e) => e.gate === "red");
-      if (red) {
-        verify.units++;
-        if (red.ok && red.attempt === 1) verify.pass++;
-      }
-      const done = evs.find((e) => e.type === "task.done");
-      if (done) {
-        coder.units++;
-        if (done.attempt === 1) coder.pass++;
-      }
-      const review1 = evs.find((e) => e.gate === "review");
-      if (review1) {
-        review.units++;
-        if (review1.ok && review1.attempt === 1) review.pass++;
-      }
-    }
+  }
+  for (const stat of Object.values(firstPass)) {
+    if (stat.units > 0) stat.rate = stat.firstPass / stat.units;
   }
   return {
     runs: runs.length,
-    firstPass: {
-      planner: stats(planner.units, planner.pass),
-      "reviewer-verify": stats(verify.units, verify.pass),
-      coder: stats(coder.units, coder.pass),
-      "reviewer-review": stats(review.units, review.pass),
-    },
+    firstPass,
     retriesPerGate: gates,
     cost: {
       tasks: taskIds.size,

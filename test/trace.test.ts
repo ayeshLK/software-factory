@@ -25,7 +25,7 @@ import { archiveRun, exportRun } from "../src/trace/export.js";
 import { EventLog, MAX_DATA_CHARS } from "../src/trace/log.js";
 import { runFiles } from "../src/trace/paths.js";
 import { createRedactor } from "../src/trace/redact.js";
-import { aggregate, renderAggregate, runTimeline, type RunData } from "../src/trace/report.js";
+import { aggregate, renderAggregate, roleUnits, runTimeline, type RunData } from "../src/trace/report.js";
 import { readSession } from "../src/trace/sessions.js";
 import { agents, APPROVE, BAD_IMPL, GOOD_IMPL, GOOD_TEST, setup, write } from "./support/pipeline.js";
 import { planFixture } from "./support/workspace.js";
@@ -345,7 +345,7 @@ describe("reports", () => {
 });
 
 describe("local by default", () => {
-  // scenario: no-network-use-of-its-own/source-inspection, no-network-use-of-its-own/no-network-dependencies, no-network-use-of-its-own/normal-run-opens-no-listener
+  // existing check: no network code outside the loopback listener module
   it("has no network code except the loopback listener module, no fetch, no HTTP dependencies", () => {
     const sources = readdirSync("src", { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts")).map((f) => [f, readFileSync(join("src", f), "utf8")] as const);
     const network = /from "node:(?:https|http2|net|tls|dgram|dns)"|from "(?:https?|http2|net|tls|dgram|dns)"|\bfetch\(|XMLHttpRequest|new WebSocket|require\("https?"\)/;
@@ -370,5 +370,81 @@ describe("local by default", () => {
     const bins = ["harness/claude.ts", "harness/codex.ts", "planning/openspec.ts", "planning/select.ts"]
       .flatMap((f) => [...readFileSync(join("src", f), "utf8").matchAll(/(?:bin(?: \?\?|\s*=)\s*|options\.openspecBin \?\? )"([a-z]+)"/g)].map((m) => m[1]!));
     expect([...new Set(bins)].sort()).toEqual(["claude", "codex", "openspec"]);
+  });
+});
+
+describe("roleUnits", () => {
+  const hashes = (role: string, additions: string, core = "c", input = "i") => ({ factory: "0", promptHashes: { core, role, additions, input } });
+  const key = (u: unknown) => {
+    const x = u as { promptKey?: unknown; promptHash?: unknown };
+    return x.promptKey ?? x.promptHash;
+  };
+  const at = (ts: string, e: Partial<FactoryEvent>): Partial<FactoryEvent> => ({ ts, ...e });
+  const r = run("ru", [
+    at("2026-02-01T00:00:00Z", { type: "plan.attempt", harness: "claude", model: "opus", versions: hashes("pr", "pa") }),
+    at("2026-02-01T00:01:00Z", gateEv("plan-valid", false)),
+    at("2026-02-01T00:02:00Z", gateEv("plan-valid", true)),
+    // task 1.1: all first time
+    at("2026-02-01T01:00:00Z", gateEv("red", true, "1.1", 1)),
+    at("2026-02-01T01:01:00Z", { type: "step", taskId: "1.1", attempt: 1, role: "reviewer", harness: "claude", model: "sonnet", costUsd: 0.1, data: { phase: "verify" }, versions: hashes("vr", "va") }),
+    at("2026-02-01T01:02:00Z", { type: "step", taskId: "1.1", attempt: 1, role: "coder", harness: "codex", model: "gpt-6.2-sol", costUsd: null, data: { phase: "code" }, versions: hashes("cr", "ca", "core1", "in1") }),
+    at("2026-02-01T01:03:00Z", gateEv("review", true, "1.1", 1)),
+    at("2026-02-01T01:04:00Z", { type: "step", taskId: "1.1", attempt: 1, role: "reviewer", harness: "claude", model: "opus", costUsd: 0.2, data: { phase: "review" }, versions: hashes("rr", "ra") }),
+    at("2026-02-01T01:05:00Z", { type: "task.done", taskId: "1.1", attempt: 1 }),
+    // task 1.2: red fails first, coder needs attempt 2, review fails first
+    at("2026-02-02T01:00:00Z", gateEv("red", false, "1.2", 1)),
+    at("2026-02-02T01:01:00Z", gateEv("red", true, "1.2", 2)),
+    at("2026-02-02T01:02:00Z", { type: "step", taskId: "1.2", attempt: 1, role: "coder", harness: "claude", model: "opus", data: { phase: "code" }, versions: hashes("cr", "ca2", "core2", "in2") }),
+    at("2026-02-02T01:03:00Z", { type: "step", taskId: "1.2", attempt: 2, role: "coder", harness: "claude", model: "sonnet", data: { phase: "code" }, versions: hashes("cr", "ca3") }),
+    at("2026-02-02T01:04:00Z", gateEv("review", false, "1.2", 1)),
+    at("2026-02-02T01:05:00Z", gateEv("review", true, "1.2", 2)),
+    at("2026-02-02T01:06:00Z", { type: "task.done", taskId: "1.2", attempt: 2 }),
+  ]);
+
+  // scenario: low-first-pass-rate-per-role/rate-shown-per-binding
+  it("returns units per role step with run id, task id, timestamp and the step's binding", () => {
+    const u = roleUnits(r);
+    expect(Object.keys(u).sort()).toEqual(["coder", "planner", "reviewer-review", "reviewer-verify"]);
+    expect(u.planner).toHaveLength(1);
+    expect(u.planner![0]).toMatchObject({ runId: "ru", firstPass: false, harness: "claude", model: "opus", ts: "2026-02-01T00:00:00Z" });
+    expect(u["reviewer-verify"]!.map((x) => [x.taskId, x.firstPass])).toEqual([["1.1", true], ["1.2", false]]);
+    expect(u["reviewer-verify"]![0]).toMatchObject({ runId: "ru", harness: "claude", model: "sonnet" });
+    expect(u.coder!.map((x) => [x.taskId, x.firstPass])).toEqual([["1.1", true], ["1.2", false]]);
+    expect(u.coder![0]).toMatchObject({ harness: "codex", model: "gpt-6.2-sol", ts: "2026-02-01T01:02:00Z" });
+    // binding comes from the first attempt's step, not the retry
+    expect(u.coder![1]).toMatchObject({ harness: "claude", model: "opus" });
+    expect(u["reviewer-review"]!.map((x) => [x.taskId, x.firstPass])).toEqual([["1.1", true], ["1.2", false]]);
+    expect(u["reviewer-review"]![0]).toMatchObject({ harness: "claude", model: "opus" });
+  });
+
+  // scenario: prompt-change-effect/prompt-edit-followed-by-a-drop, prompt-change-effect/core-or-input-layer-change-ignored
+  it("keys units by role and additions layers only, ignoring core and input", () => {
+    const u = roleUnits(r);
+    expect(key(u.coder![0])).toBeTruthy();
+    expect(key(u.coder![0])).not.toEqual(key(u.coder![1])); // additions ca vs ca2, role same
+    const same = roleUnits(run("rv", [
+      gateEv("red", true, "1.1", 1),
+      { type: "step", taskId: "1.1", attempt: 1, role: "coder", harness: "codex", model: "m", data: { phase: "code" }, versions: hashes("cr", "ca", "otherCore", "otherInput") },
+      { type: "task.done", taskId: "1.1", attempt: 1 },
+    ]));
+    expect(key(same.coder![0])).toEqual(key(u.coder![0])); // same role+additions, different core/input
+    const roleChanged = roleUnits(run("rw", [
+      { type: "step", taskId: "1.1", attempt: 1, role: "coder", harness: "codex", model: "m", data: { phase: "code" }, versions: hashes("cr-new", "ca") },
+      { type: "task.done", taskId: "1.1", attempt: 1 },
+    ]));
+    expect(key(roleChanged.coder![0])).not.toEqual(key(u.coder![0]));
+  });
+
+  it("agrees with aggregate() on units and first pass", () => {
+    const u = roleUnits(r);
+    const a = aggregate([r]);
+    for (const role of ["planner", "reviewer-verify", "coder", "reviewer-review"] as const) {
+      expect(a.firstPass[role]).toMatchObject({ units: u[role]!.length, firstPass: u[role]!.filter((x) => x.firstPass).length });
+    }
+  });
+
+  it("gives empty lists for a run with no events", () => {
+    const u = roleUnits(run("empty", []));
+    for (const role of ["planner", "reviewer-verify", "coder", "reviewer-review"]) expect(u[role]).toEqual([]);
   });
 });
