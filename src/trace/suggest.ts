@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import type { AgentRole, RoleBinding } from "../schemas/config.js";
+import type { FactoryEvent } from "../schemas/events.js";
 import { roleUnits, type RoleStep, type RoleUnit, type RunData } from "./report.js";
 
 const rules = ["low-first-pass", "recurring-gate", "prompt-change", "cheaper-model"] as const;
@@ -88,6 +89,10 @@ function formatRate(firstPass: number, units: number): string {
   return `${Math.round((firstPass / units) * 100)}% (${firstPass}/${units})`;
 }
 
+function bindingSnippet(role: AgentRole, binding: RoleBinding): string {
+  return JSON.stringify({ roles: { [role]: binding } }, null, 2);
+}
+
 function lowFirstPass(step: RoleStep, units: RoleUnit[], promptFiles: string[]): Suggestion | undefined {
   if (units.length < 5) return;
   const firstPass = units.filter((unit) => unit.firstPass).length;
@@ -109,8 +114,7 @@ function lowFirstPass(step: RoleStep, units: RoleUnit[], promptFiles: string[]):
     const passes = group.filter((unit) => unit.firstPass).length;
     breakdown.push(`${harness ?? "unknown harness"}/${model ?? "unknown model"} ${formatRate(passes, group.length)}`);
     if (harness !== undefined && model !== undefined) {
-      const binding: RoleBinding = { harness, model };
-      configSnippets.push(JSON.stringify({ roles: { [role]: binding } }, null, 2));
+      configSnippets.push(bindingSnippet(role, { harness, model }));
     }
   }
 
@@ -214,6 +218,73 @@ function promptChanges(step: RoleStep, units: RoleUnit[], promptFiles: string[])
   return suggestions;
 }
 
+function callStep(event: FactoryEvent): RoleStep | undefined {
+  if (event.type === "plan.step") return "planner";
+  if (event.type !== "step") return;
+  switch (event.data?.phase) {
+    case "verify": return "reviewer-verify";
+    case "code": return "coder";
+    case "review": return "reviewer-review";
+  }
+}
+
+function cheaperModelHints(runs: RunData[], units: Record<RoleStep, RoleUnit[]>, steps: RoleStep[]): Suggestion[] {
+  const costByStep: Record<RoleStep, number> = {
+    planner: 0,
+    "reviewer-verify": 0,
+    coder: 0,
+    "reviewer-review": 0,
+  };
+  const callRunIds = new Set<string>();
+  let totalUsd = 0;
+  let callsWithoutCost = 0;
+  for (const run of runs) {
+    for (const event of run.events) {
+      const step = callStep(event);
+      if (step === undefined) continue;
+      callRunIds.add(run.id);
+      if (typeof event.costUsd === "number") {
+        costByStep[step] += event.costUsd;
+        totalUsd += event.costUsd;
+      } else {
+        callsWithoutCost++;
+      }
+    }
+  }
+  if (totalUsd === 0) return [];
+
+  const suggestions: Suggestion[] = [];
+  for (const step of steps) {
+    const work = units[step];
+    if (work.length < 5) continue;
+    const firstPass = work.filter((unit) => unit.firstPass).length;
+    const rate = firstPass / work.length;
+    const costUsd = costByStep[step];
+    const costShare = costUsd / totalUsd;
+    if (rate < 0.8 || costShare < 0.5) continue;
+
+    const role = roles[step];
+    const configSnippets = new Set<string>();
+    for (const { harness, model } of work) {
+      if (harness !== undefined && model !== undefined) {
+        configSnippets.add(bindingSnippet(role, { harness, model }));
+      }
+    }
+    const binding = configSnippets.size ? ` in the ${role} role binding` : "";
+    const calls = callsWithoutCost === 1 ? "call" : "calls";
+    suggestions.push({
+      rule: "cheaper-model",
+      step,
+      confidence: "low",
+      message: `${step} passed first time in ${formatRate(firstPass, work.length)} and accounts for ${Math.round(costShare * 100)}% of reported cost. Try a cheaper model${binding}. ${callsWithoutCost} ${calls} without cost were left out.`,
+      evidence: { firstPass, units: work.length, rate, costUsd, totalUsd, costShare, callsWithoutCost },
+      runIds: [...new Set([...work.map((unit) => unit.runId), ...callRunIds])],
+      target: { configSnippets: [...configSnippets] },
+    });
+  }
+  return suggestions;
+}
+
 export function suggest(runs: RunData[]): SuggestionReport {
   const units: Record<RoleStep, RoleUnit[]> = {
     planner: [],
@@ -252,6 +323,7 @@ export function suggest(runs: RunData[]): SuggestionReport {
     if (suggestion) suggestions.push(suggestion);
     suggestions.push(...promptChanges(step, units[step], promptFiles));
   }
+  suggestions.push(...cheaperModelHints(runs, units, steps));
   return suggestions.length ? { status: "some", suggestions } : { status: "none" };
 }
 

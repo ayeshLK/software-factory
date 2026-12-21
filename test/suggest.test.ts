@@ -303,3 +303,91 @@ describe("prompt change effect", () => {
     expect(renderSuggestions(report)).not.toMatch(/drop|rose|rise/i);
   });
 });
+
+/** One task where every role step passes first time; each phase reports the given cost (null = no cost). */
+function costedTask(taskId: string, costs: { verify: number | null; code: number | null; review: number | null }): Ev[] {
+  return [
+    { type: "step", taskId, attempt: 1, ...claude, role: "reviewer", costUsd: costs.verify, data: { phase: "verify" } },
+    { type: "gate", gate: "red", ok: true, taskId, attempt: 1 },
+    { type: "step", taskId, attempt: 1, ...claude, role: "coder", costUsd: costs.code, data: { phase: "code" } },
+    { type: "task.done", taskId, attempt: 1 },
+    { type: "step", taskId, attempt: 1, ...claude, role: "reviewer", costUsd: costs.review, data: { phase: "review" } },
+    { type: "gate", gate: "review", ok: true, taskId, attempt: 1 },
+  ];
+}
+
+function costedRun(id: string, costs: { verify: number | null; code: number | null; review: number | null }): RunData {
+  return build(id, costedTask(`${id}.1`, costs));
+}
+
+const five = ["a", "b", "c", "d", "e"];
+
+describe("cheaper model hint", () => {
+  // scenario: cheaper-model-hint/expensive-role-that-rarely-fails
+  it("suggests a cheaper model for a reviewer taking 60% of cost", () => {
+    const runs = five.map((n) => costedRun(`run-${n}`, { verify: 2, code: 2, review: 6 }));
+    const report = suggest(runs);
+    expect(report.status).toBe("some");
+    const out = renderSuggestions(report);
+    expect(out).toMatch(/cheaper model/i);
+    expect(out).toMatch(/low confidence/i);
+    expect(out).toMatch(/reviewer/i);
+    expect(out).toContain("100% (5/5)");
+    expect(out).toContain("60%");
+  });
+
+  // scenario: cheaper-model-hint/expensive-role-that-rarely-fails
+  it("counts planner cost from plan.step events", () => {
+    const runs = five.map((n) =>
+      build(`run-${n}`, [
+        { type: "plan.attempt", attempt: 1, ...claude },
+        { type: "plan.step", attempt: 1, role: "planner", ok: true, costUsd: 10 },
+        { type: "gate", gate: "plan-valid", ok: true, attempt: 1 },
+        ...costedTask(`${n}.1`, { verify: 1, code: 1, review: 1 }),
+      ]),
+    );
+    const out = text(runs);
+    expect(out).toMatch(/cheaper model/i);
+    expect(out).toMatch(/planner/i);
+  });
+
+  // scenario: cheaper-model-hint/steps-without-cost-are-counted
+  it("states how many calls without cost were left out", () => {
+    const runs = five.map((n, i) =>
+      costedRun(`run-${n}`, { verify: i < 4 ? null : 2, code: 2, review: 6 }),
+    );
+    const out = text(runs);
+    expect(out).toMatch(/cheaper model/i);
+    expect(out).toMatch(/4 calls without cost/);
+  });
+
+  // scenario: cheaper-model-hint/cheap-role-is-not-flagged
+  it("makes no hint when every role is under 50% of the cost", () => {
+    const runs = five.map((n) => costedRun(`run-${n}`, { verify: 3.5, code: 3.5, review: 3 }));
+    const report = suggest(runs);
+    expect(report.status).toBe("none");
+    expect(renderSuggestions(report)).not.toMatch(/cheaper model/i);
+  });
+});
+
+describe("advisory output", () => {
+  // scenario: suggestions-are-advisory-and-use-metadata-only/no-policy-or-budget-suggestions
+  it("never mentions policy or budgets in any rendered suggestion", () => {
+    const fixtures: RunData[][] = [
+      [],
+      five.map((n) => costedRun(`run-${n}`, { verify: 2, code: 2, review: 6 })),
+      [failingRun("run-a", "red"), failingRun("run-b", "red"), failingRun("run-c", "red")],
+      [failingRun("run-a", "review"), failingRun("run-b", "review"), failingRun("run-c", "review")],
+      [build("run-a", [...coderTask("1.1", false), ...coderTask("1.2", false), ...coderTask("1.3", false),
+        ...coderTask("1.4", true), ...coderTask("1.5", false), ...coderTask("1.6", false)])],
+      history([
+        { hashes: baseHashes, passes: [true, true, true] },
+        { hashes: { ...baseHashes, additions: "add-2" }, passes: [true, false, false, false] },
+      ]),
+    ];
+    for (const runs of fixtures) {
+      expect(text(runs)).not.toMatch(/policy|budgets/i);
+    }
+    expect(text(fixtures[1]!)).toMatch(/cheaper model/i);
+  });
+});
