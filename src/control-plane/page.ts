@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { boardLogic } from "./board.js";
+
 export const dashboardCsp = [
   "default-src 'self'",
   "script-src 'self'",
@@ -29,6 +31,18 @@ export const dashboardCsp = [
   "frame-ancestors 'none'",
 ].join("; ");
 
+function column(state: string, name: string, subtitle: string, icon: string): string {
+  return `<section class="column" data-state="${state}" aria-labelledby="heading-${state}">
+    <header class="column-heading">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"/></svg>
+      <h2 id="heading-${state}">${name}</h2>
+      <span class="count" aria-label="0 runs">0</span>
+      <p>${subtitle}</p>
+    </header>
+    <ul class="cards"></ul>
+  </section>`;
+}
+
 export const dashboardPage = `<!doctype html>
 <html lang="en">
 <head>
@@ -36,56 +50,214 @@ export const dashboardPage = `<!doctype html>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Software Factory Runs</title>
   <style>
-    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
-    body { margin: 0 auto; padding: 2rem 1rem; max-width: 56rem; line-height: 1.5; }
-    #runs { list-style: none; padding: 0; }
-    #runs > li { border-block-start: 1px solid GrayText; padding-block: 1rem; }
-    p { margin-block: .5rem; }
-    pre { white-space: pre-wrap; }
-    main { overflow-wrap: anywhere; }
-    select { font: inherit; max-width: 100%; }
+    :root {
+      color-scheme: dark;
+      font-family: system-ui, sans-serif;
+      --background: #0d1117;
+      --surface: #161b22;
+      --card: #21262d;
+      --border: #3d4652;
+      --text: #f0f6fc;
+      --muted: #a4aebc;
+      --accent: #79c0ff;
+      --attention: #eac16a;
+      --warning-bg: #231d13;
+      --success: #7ee787;
+      --failure: #ffa198;
+      --backdrop: #0009;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        color-scheme: light;
+        --background: #fff;
+        --surface: #f6f8fa;
+        --card: #fff;
+        --border: #c3cbd4;
+        --text: #1f2328;
+        --muted: #505b68;
+        --accent: #075cb0;
+        --attention: #785300;
+        --warning-bg: #fff7df;
+        --success: #17672f;
+        --failure: #a92a20;
+        --backdrop: #1f232866;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--background); color: var(--text); line-height: 1.5; }
+    h1, h2, h3, p, dl, dd { margin: 0; }
+    h1 { font-size: clamp(1.4rem, 4vw, 2rem); }
+    h2 { font-size: 1rem; }
+    h3 { font-size: .95rem; }
+    a { color: var(--accent); }
+    button, input { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    svg { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.7; flex: none; }
+    [hidden] { display: none !important; }
+    .page-header { display: grid; gap: 1rem; padding: 1.5rem clamp(1rem, 4vw, 2.5rem); border-bottom: 1px solid var(--border); }
+    .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .75rem; max-width: 50rem; }
+    .summary > div { padding: .65rem .85rem; background: var(--surface); border: 1px solid var(--border); border-radius: .6rem; }
+    .summary dt, .metadata dt, .muted { color: var(--muted); font-size: .85rem; }
+    .summary dd { font-size: 1.25rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+    .filter { display: grid; gap: .3rem; width: min(100%, 24rem); font-size: .875rem; }
+    .filter input, .action { padding: .35rem .65rem; background: var(--card); border: 1px solid var(--border); border-radius: .4rem; }
+    .status { padding: 0 clamp(1rem, 4vw, 2.5rem); }
+    .status:not(:empty) { padding-top: .75rem; }
+    .board {
+      display: grid; grid-template-columns: repeat(7, minmax(18rem, 1fr)); gap: 1rem;
+      overflow: auto; height: 65vh; min-height: 18rem; padding: 1rem clamp(1rem, 4vw, 2.5rem);
+    }
+    .column { min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: .7rem; }
+    .column-heading {
+      position: sticky; top: -1rem; z-index: 1; display: flex; flex-wrap: wrap;
+      align-items: center; gap: .35rem .5rem; padding: .85rem;
+      border-radius: .7rem .7rem 0 0; background: var(--surface); border-bottom: 1px solid var(--border);
+    }
+    .column-heading svg { color: var(--accent); }
+    .column-heading p { flex-basis: 100%; color: var(--muted); font-size: .8rem; }
+    .column[data-state="awaiting_human"], .column[data-state="awaiting_human"] .column-heading {
+      background: var(--warning-bg); border-color: var(--attention);
+    }
+    .column[data-state="awaiting_human"] svg, .column[data-state="awaiting_human"] h2 { color: var(--attention); }
+    .column[data-state="done"] svg, .passed { color: var(--success); }
+    .column[data-state="failed"] svg, .failed { color: var(--failure); }
+    .count, .chip {
+      border: 1px solid var(--border); border-radius: 1rem; padding: 0 .5rem;
+      font-size: .78rem; font-variant-numeric: tabular-nums;
+    }
+    .count { margin-inline-start: auto; }
+    .cards, .detail-list { list-style: none; margin: 0; padding: 0; }
+    .cards { padding: .6rem; display: grid; gap: .65rem; }
+    .card {
+      display: grid; gap: .5rem; overflow-wrap: anywhere; cursor: pointer;
+      background: var(--card); border: 1px solid var(--border); border-radius: .55rem; padding: .8rem;
+    }
+    .card:hover, .card:focus-within { border-color: var(--accent); }
+    .card-title {
+      padding: 0; border: 0; background: transparent; text-align: start;
+      overflow-wrap: anywhere; font-weight: 650; width: 100%;
+    }
+    .card-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; }
+    .progress { display: grid; gap: .2rem; color: var(--muted); font-size: .85rem; }
+    progress { display: block; width: 100%; height: .45rem; accent-color: var(--accent); }
+    .commands { display: grid; gap: .35rem; }
+    .command { display: flex; align-items: start; justify-content: space-between; gap: .5rem; }
+    code { font-family: ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .action { font-size: .8rem; flex: none; }
+    .backdrop { position: fixed; inset: 0; z-index: 2; background: var(--backdrop); }
+    .panel {
+      position: fixed; inset: 0 0 0 auto; z-index: 3; width: min(100%, 55rem);
+      display: grid; grid-template-rows: auto minmax(0, 1fr); overflow-wrap: anywhere;
+      background: var(--surface); border-inline-start: 1px solid var(--border);
+      box-shadow: 0 0 2rem #0004; animation: enter .18s ease-out;
+    }
+    @keyframes enter { from { transform: translateX(1.5rem); opacity: .75; } }
+    @media (prefers-reduced-motion: reduce) { .panel { animation: none; } }
+    body:has(.panel:not([hidden])) { overflow: hidden; }
+    .panel-header {
+      display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+      background: var(--card); padding: 1rem; border-bottom: 1px solid var(--border);
+    }
+    .panel-scroll { overflow: auto; }
+    .panel-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 15rem); }
+    .panel-main, .metadata { display: grid; align-content: start; gap: 1rem; padding: 1rem; }
+    .panel-main section { display: grid; gap: .5rem; }
+    .metadata { background: var(--card); border-inline-start: 1px solid var(--border); }
+    .full-text { white-space: pre-wrap; }
+    .detail-list li {
+      display: flex; align-items: baseline; gap: .5rem;
+      border-top: 1px solid var(--border); padding: .55rem 0;
+    }
+    .detail-list svg { align-self: center; }
+    @media (max-width: 40rem) {
+      .panel-grid { grid-template-columns: minmax(0, 1fr); }
+      .metadata { border-inline-start: 0; border-top: 1px solid var(--border); }
+    }
   </style>
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <main>
-    <h1>Software Factory Runs</h1>
-    <p id="status" role="status">Loading runs…</p>
-    <ul id="runs" aria-label="Runs"></ul>
-    <section id="details" hidden>
-      <h2>Run details</h2>
-      <label for="run-selection">Run</label>
-      <select id="run-selection"></select>
-      <p id="detail-status" role="status"></p>
-      <h3>Tasks</h3>
-      <ul id="tasks"></ul>
-      <h3>Events</h3>
-      <ol id="events"></ol>
-    </section>
-    <template id="decision-commands"><pre><code>software-factory approve </code>
-<code>software-factory reject </code></pre></template>
+  <main id="dashboard">
+    <header class="page-header">
+      <h1>Software Factory Runs</h1>
+      <dl class="summary" aria-label="Run summary">
+        <div><dt>Runs</dt><dd id="summary-runs">n/a</dd></div>
+        <div><dt>Waiting for a person</dt><dd id="summary-waiting">n/a</dd></div>
+        <div><dt>First-pass rate</dt><dd id="summary-firstPassRate">n/a</dd></div>
+        <div><dt>Total reported cost</dt><dd id="summary-cost">n/a</dd></div>
+      </dl>
+      <label class="filter" for="filter">Filter by keyword
+        <input id="filter" type="search" placeholder="Search runs">
+      </label>
+    </header>
+    <p id="status" class="status muted" role="status">Loading runs…</p>
+    <div id="board" class="board" role="region" aria-label="Run board" tabindex="0">
+      ${column("planning", "Planning", "Preparing a plan", "M4 3h16v18H4z M8 8h8m-8 4h8m-8 4h5")}
+      ${column("awaiting_plan_approval", "Plan approval", "Waiting for plan approval", "M4 3h16v18H4z M8 12l3 3 5-6")}
+      ${column("building", "Building", "Implementing and verifying tasks", "M8 6l-6 6 6 6m8-12 6 6-6 6m-2-15-4 18")}
+      ${column("awaiting_human", "Needs you", "Waiting for a decision", "M12 3l10 18H2z M12 9v5m0 2v2")}
+      ${column("shipping", "Shipping", "Preparing the pull request", "M4 12h15m-6-6 6 6-6 6")}
+      ${column("done", "Done", "Completed runs", "M5 12l4 4L19 6")}
+      ${column("failed", "Failed", "Runs that ended in failure", "M6 6l12 12M18 6L6 18")}
+    </div>
   </main>
+  <div id="backdrop" class="backdrop" hidden></div>
+  <aside id="details" class="panel" role="dialog" aria-modal="true" aria-labelledby="detail-title" hidden>
+    <header class="panel-header">
+      <h2 id="detail-title">Run details</h2>
+      <input id="detail-close" class="action" type="button" value="Close">
+    </header>
+    <div id="detail-scroll" class="panel-scroll">
+      <p id="detail-status" class="status" role="status"></p>
+      <div id="detail-content" class="panel-grid" hidden>
+        <div id="detail-main" class="panel-main"></div>
+        <aside class="metadata" aria-label="Run metadata"><dl id="detail-metadata"></dl></aside>
+      </div>
+    </div>
+  </aside>
+  <template id="decision-commands">
+    <div class="commands">
+      <div class="command"><code>software-factory approve </code></div>
+      <div class="command"><code>software-factory reject </code></div>
+    </div>
+  </template>
 </body>
 </html>`;
 
-export const dashboardScript = String.raw`
-"use strict";
+// This expression is emitted into the browser module. The server only serves it as text.
+const browserFetch = "window.fetch";
 
+export const dashboardScript = boardLogic + String.raw`
+const dashboard = document.querySelector("#dashboard");
 const status = document.querySelector("#status");
-const runList = document.querySelector("#runs");
-const details = document.querySelector("#details");
-const selection = document.querySelector("#run-selection");
+const filter = document.querySelector("#filter");
+const board = document.querySelector("#board");
+const panel = document.querySelector("#details");
+const backdrop = document.querySelector("#backdrop");
+const closeButton = document.querySelector("#detail-close");
+const scrollArea = document.querySelector("#detail-scroll");
+const detailTitle = document.querySelector("#detail-title");
 const detailStatus = document.querySelector("#detail-status");
-const tasks = document.querySelector("#tasks");
-const events = document.querySelector("#events");
-const commands = document.querySelector("#decision-commands");
-const token = new URLSearchParams(window.location.hash.slice(1)).get("token");
+const detailContent = document.querySelector("#detail-content");
+const detailMain = document.querySelector("#detail-main");
+const metadata = document.querySelector("#detail-metadata");
+const commandTemplate = document.querySelector("#decision-commands");
+const eventMarkers = new Map(Object.entries({
+  gate: "M12 3l8 3v5c0 5-3 8-8 10-5-2-8-5-8-10V6z",
+  step: "M13 2L5 14h6l-1 8 9-12h-6z",
+  task: "M4 3h16v18H4z M8 12l3 3 5-6",
+  run: "M4 12h15m-6-6 6 6-6 6",
+}));
 
-// This client runs in the browser. Its requests stay on the dashboard origin.
-const send = window.fetch.bind(window);
+let { token, run: openId } = parseFragment(location.hash);
+let runs = [];
+let cards = new Map();
+let detailRequest = 0;
+let refreshing = false;
 
 async function read(path) {
-  const response = await send(path, {
+  const response = await ${browserFetch}(path, {
     headers: { Authorization: "Bearer " + token },
     mode: "same-origin",
     redirect: "error",
@@ -98,97 +270,315 @@ async function read(path) {
   return response.json();
 }
 
-function element(tag, text) {
+function element(tag, text = "", className = "") {
   const node = document.createElement(tag);
   node.textContent = text;
+  node.className = className;
   return node;
 }
 
-function renderRun(run) {
-  const item = element("li", "");
-  item.append(
-    element("strong", run.id),
-    element("p", run.state + " · " + run.tasksDone + "/" + run.tasksTotal + " tasks · " + run.calls + " calls"),
-  );
-  if (run.request) item.append(element("p", run.request));
+function announce(node, message) {
+  if (node.textContent !== message) node.textContent = message;
+}
+
+function icon(pathData, className = "") {
+  const ns = "http:" + "//www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", className);
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", pathData);
+  svg.append(path);
+  return svg;
+}
+
+function progressBar(done, total) {
+  const { ratio, text } = progress(done, total);
+  const wrapper = element("div", "", "progress");
+  const bar = element("progress");
+  bar.value = ratio;
+  bar.setAttribute("aria-label", "Tasks completed");
+  wrapper.append(bar, element("span", text));
+  return wrapper;
+}
+
+function pullRequest(url) {
+  const href = safeLink(url);
+  if (!href) return null;
+  const link = element("a", "Pull request");
+  link.href = href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return link;
+}
+
+function commands(id) {
+  const fragment = commandTemplate.content.cloneNode(true);
+  const lines = fragment.querySelectorAll(".command");
+  const { approve, reject } = decisionCommands(id);
+  [approve, reject].forEach((command, index) => {
+    const line = lines[index];
+    const code = line.querySelector("code");
+    code.textContent = command;
+    const copy = element("button", "Copy", "action");
+    copy.type = "button";
+    copy.setAttribute("aria-label", "Copy " + (index === 0 ? "approve" : "reject") + " command");
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(command);
+        copy.textContent = "Copied";
+        announce(panel.hidden ? status : detailStatus, "Command copied.");
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(code);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        announce(panel.hidden ? status : detailStatus, "Command selected. Copy it using your keyboard or device.");
+      }
+    });
+    line.append(copy);
+  });
+  return fragment;
+}
+
+function card(run) {
+  const item = element("li", "", "card");
+  const title = element("button", runTitle(run), "card-title");
+  title.type = "button";
+  title.setAttribute("aria-haspopup", "dialog");
+  item.append(element("p", run.id, "muted"), title, progressBar(run.tasksDone, run.tasksTotal));
   if (run.reason) item.append(element("p", run.reason));
-  if (run.pullRequestUrl) {
-    const url = URL.parse(run.pullRequestUrl);
-    if (url && (url.protocol === "https:" || url.protocol === "http:")) {
-      const link = element("a", "Pull request");
-      link.href = url.href;
-      item.append(link);
-    }
-  }
-  if (run.waiting) {
-    const decision = commands.content.cloneNode(true);
-    const argument = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(run.id)
-      ? run.id
-      : "-- '" + run.id.replaceAll("'", "'\\''") + "'";
-    for (const command of decision.querySelectorAll("code")) {
-      command.textContent += argument;
-    }
-    item.append(decision);
-  }
+
+  const footer = element("div", "", "card-footer");
+  const updated = element("time", relativeTime(run.updatedAt), "muted");
+  updated.dateTime = run.updatedAt;
+  updated.title = run.updatedAt;
+  footer.append(element("span", run.calls + " calls", "chip"), updated);
+  const link = pullRequest(run.pullRequestUrl);
+  if (link) footer.append(link);
+  item.append(footer);
+  if (run.state === "awaiting_human") item.append(commands(run.id));
+
+  title.addEventListener("click", () => showRun(run.id));
+  item.addEventListener("click", (event) => {
+    if (!event.target.closest("button, a, .commands")) showRun(run.id);
+  });
   return item;
 }
 
-let detailRequest = 0;
+function renderBoard() {
+  const groups = groupRuns(runs.filter((run) => matchesFilter(run, filter.value)));
+  let visible = 0;
+  const nextCards = new Map();
+  for (const { key } of COLUMNS) {
+    const section = board.querySelector('[data-state="' + key + '"]');
+    const list = section.querySelector(".cards");
+    const count = section.querySelector(".count");
+    const columnRuns = groups[key];
+    visible += columnRuns.length;
+    count.textContent = columnRuns.length;
+    count.setAttribute("aria-label", columnRuns.length + " runs");
+
+    const items = columnRuns.map((run) => {
+      const previous = cards.get(run.id);
+      const data = JSON.stringify(run);
+      const item = previous?.data === data ? previous.item : card(run);
+      item.querySelector("time").textContent = relativeTime(run.updatedAt);
+      nextCards.set(run.id, { item, data });
+      return item;
+    });
+    if (items.length !== list.children.length || items.some((item, index) => item !== list.children[index])) {
+      const activeCard = document.activeElement.closest(".card");
+      const focusedId = columnRuns.find((run) => cards.get(run.id)?.item === activeCard)?.id;
+      list.replaceChildren(...items);
+      if (focusedId) nextCards.get(focusedId).item.querySelector(".card-title").focus({ preventScroll: true });
+    }
+  }
+  cards = nextCards;
+  announce(status, visible === 0
+    ? (runs.length === 0 ? "No runs yet." : "No runs match the filter.")
+    : visible + (visible === 1 ? " run shown." : " runs shown."));
+}
+
+function section(title, ...content) {
+  const block = element("section");
+  block.append(element("h3", title), ...content);
+  return block;
+}
+
+function eventRow(event) {
+  const row = element("li");
+  const time = element("time", relativeTime(event.ts) + " · " + event.ts);
+  time.dateTime = event.ts;
+  const verdict = event.ok === false ? "failed" : event.ok === true ? "passed" : "";
+  const marker = eventMarkers.get(event.type.split(".")[0]) ?? "M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6";
+  const line = element("div");
+  line.append(element("strong", [event.type, event.taskId, event.gate].filter(Boolean).join(" · ")));
+  if (verdict) line.append(element("span", " · " + verdict, verdict));
+  const timestamp = element("div", "", "muted");
+  timestamp.append(time);
+  line.append(timestamp);
+  row.append(icon(marker, verdict), line);
+  return row;
+}
+
+function fillDetails(run, trace) {
+  const top = scrollArea.scrollTop;
+  const focusable = "button, a[href], input";
+  const focusIndex = [...panel.querySelectorAll(focusable)].indexOf(document.activeElement);
+  const state = columnFor(run.state)?.name ?? run.state;
+  detailTitle.textContent = runTitle({ id: run.id, request: run.idea });
+
+  const tasks = element("ul", "", "detail-list");
+  for (const task of run.tasks) {
+    const row = element("li");
+    const marker = task.status === "done" ? "M5 12l4 4L19 6" : "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18";
+    row.append(icon(marker, task.status === "done" ? "passed" : ""), element("span",
+      task.id + " · " + task.status + " · " + task.attempts + (task.attempts === 1 ? " attempt" : " attempts")));
+    tasks.append(row);
+  }
+  const timeline = element("ol", "", "detail-list");
+  timeline.append(...trace.map(eventRow));
+  detailMain.replaceChildren(
+    element("p", run.id + " · " + state, "muted"),
+    section("Request", element("p", run.idea || "—", "full-text")),
+    section("Reason", element("p", run.reason || "—", "full-text")),
+  );
+  if (run.state === "awaiting_human") detailMain.append(section("Decision commands", commands(run.id)));
+  const done = run.tasks.filter((task) => task.status === "done").length;
+  detailMain.append(
+    section("Tasks", progressBar(done, run.tasks.length), tasks),
+    section("Events", trace.length ? timeline : element("p", "No events yet.", "muted")),
+  );
+
+  const fields = [
+    ["State", state],
+    ["Change", run.change],
+    ["Branch", run.workspace?.branch],
+    ["Base branch", run.workspace?.baseBranch],
+    ["Planner", run.plannerKind],
+    ["Created", run.createdAt],
+    ["Updated", run.updatedAt],
+    ["Calls used", run.calls],
+    ["Reported cost", "$" + reportedCost(trace).toFixed(4)],
+    ["Pull request", pullRequest(run.pullRequestUrl)],
+  ];
+  metadata.replaceChildren(...fields.map(([label, value]) => {
+    const pair = element("div");
+    const dd = element("dd");
+    dd.append(value ?? "—");
+    pair.append(element("dt", label), dd);
+    return pair;
+  }));
+  detailContent.hidden = false;
+  if (focusIndex > 0) (panel.querySelectorAll(focusable)[focusIndex] ?? closeButton).focus({ preventScroll: true });
+  scrollArea.scrollTop = top;
+}
 
 async function loadDetails() {
-  const id = selection.value;
+  if (!openId || !token) return;
   const request = ++detailRequest;
-  tasks.replaceChildren();
-  events.replaceChildren();
-  detailStatus.textContent = id ? "Loading run details…" : "";
-  if (!id) return;
-
-  const path = "/api/runs/" + encodeURIComponent(id);
+  const path = "/api/runs/" + encodeURIComponent(openId);
   try {
     const [run, trace] = await Promise.all([read(path), read(path + "/events")]);
     if (request !== detailRequest) return;
+    fillDetails(run, trace);
+    announce(detailStatus, "");
+  } catch {
+    if (request !== detailRequest) return;
+    if (detailContent.contains(document.activeElement)) closeButton.focus();
+    detailContent.hidden = true;
+    announce(detailStatus, "This run could not be loaded.");
+  }
+}
 
-    const cost = trace.reduce((total, event) => total + (event.costUsd ?? 0), 0);
-    detailStatus.textContent = "Reported cost $" + cost.toFixed(4);
-    tasks.replaceChildren(...run.tasks.map((task) =>
-      element("li", task.id + " · " + task.status + " · " + task.attempts + " attempts")
-    ));
-    events.replaceChildren(...trace.map((event) => element("li",
-      [event.ts, event.type, event.taskId, event.gate, event.ok === false ? "failed" : ""]
-        .filter(Boolean).join(" · ")
-    )));
-  } catch (error) {
-    if (request === detailRequest) detailStatus.textContent = error.message;
+function showRun(id, updateFragment = true) {
+  const previousId = openId;
+  openId = id;
+  if (updateFragment) {
+    const fragment = buildFragment({ token, run: id });
+    history.replaceState(null, "", location.pathname + location.search + (fragment ? "#" + fragment : ""));
+  }
+
+  ++detailRequest;
+  panel.hidden = backdrop.hidden = !id;
+  dashboard.inert = Boolean(id);
+  if (id) {
+    detailTitle.textContent = id;
+    detailContent.hidden = true;
+    announce(detailStatus, token ? "Loading run details…" : "This run could not be loaded.");
+    scrollArea.scrollTop = 0;
+    closeButton.focus();
+    loadDetails();
+  } else if (previousId) {
+    (cards.get(previousId)?.item.querySelector(".card-title") ?? filter).focus();
   }
 }
 
 async function refresh() {
+  if (refreshing) return;
+  if (!token) {
+    announce(status, "Open the dashboard address printed by the running serve command (#token=…).");
+    return;
+  }
+  refreshing = true;
+  const currentToken = token;
+  const detail = loadDetails();
   try {
-    const runs = await read("/api/runs");
-    runList.replaceChildren(...runs.map(renderRun));
-    status.textContent = runs.length ? "" : "No runs yet.";
-
-    const selected = selection.value;
-    selection.replaceChildren(element("option", "Choose a run"), ...runs.map((run) => {
-      const option = element("option", run.id);
-      option.value = run.id;
-      return option;
-    }));
-    selection.options[0].value = "";
-    selection.value = runs.some((run) => run.id === selected) ? selected : "";
-    if (selection.value !== selected) loadDetails();
-    details.hidden = runs.length === 0;
+    const [list, report] = await Promise.all([read("/api/runs"), read("/api/report").catch(() => null)]);
+    if (token !== currentToken) return;
+    runs = list;
+    renderBoard();
+    const figures = summary(runs, report);
+    for (const [key, value] of Object.entries(figures)) {
+      document.querySelector("#summary-" + key).textContent = value;
+    }
   } catch (error) {
-    status.textContent = error.message;
+    if (token === currentToken) announce(status, error.message);
   } finally {
-    setTimeout(refresh, 3000);
+    await detail;
+    refreshing = false;
+    if (token !== currentToken) refresh();
   }
 }
 
-selection.addEventListener("change", loadDetails);
-if (token) {
-  refresh();
-} else {
-  status.textContent = "Open the dashboard address printed by the running serve command (#token=…).";
-}
+filter.addEventListener("input", renderBoard);
+closeButton.addEventListener("click", () => showRun(null));
+backdrop.addEventListener("click", () => showRun(null));
+document.addEventListener("keydown", (event) => {
+  if (panel.hidden) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    showRun(null);
+  }
+  if (event.key === "Tab") {
+    const controls = [...panel.querySelectorAll("button, a[href], input")].filter((node) => !node.closest("[hidden]"));
+    const first = controls[0];
+    const last = controls.at(-1);
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+});
+window.addEventListener("hashchange", () => {
+  const fragment = parseFragment(location.hash);
+  const tokenChanged = token !== fragment.token;
+  token = fragment.token;
+  if (tokenChanged || fragment.run !== openId) showRun(fragment.run, false);
+  if (tokenChanged) {
+    runs = [];
+    renderBoard();
+    for (const value of document.querySelectorAll(".summary dd")) value.textContent = "n/a";
+    refresh();
+  }
+});
+if (openId) showRun(openId, false);
+refresh();
+setInterval(refresh, 3000);
 `;

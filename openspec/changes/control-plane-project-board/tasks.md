@@ -17,7 +17,7 @@
 
 ## 2. Page and visual design
 
-- [ ] 2.1 Rewrite `dashboardPage` in `src/control-plane/page.ts`:
+- [x] 2.1 Rewrite `dashboardPage` in `src/control-plane/page.ts`:
   - **Header:** a title, the summary strip and the "Filter by keyword" input.
   - **Board:** seven static column sections in lifecycle order, each with an inline SVG status icon, the name, a count and a subtitle, and the Needs you column visually set apart.
   - **Detail panel:** a hidden `<aside role="dialog" aria-modal="true">` with a backdrop, a close button, a main area and a sidebar.
