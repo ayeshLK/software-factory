@@ -23,6 +23,7 @@ import { ConfigError, factoryHome, PROJECT_DIR, resolveConfig, type ResolveOptio
 import { startControlPlane } from "./control-plane/server.js";
 import { defaultAdapters, type AdapterSet } from "./harness/preflight.js";
 import { approveAndContinue, rejectRun, resumeRun, startRun, StartError, type DriveDeps } from "./orchestrator/drive.js";
+import { openTerminalChat } from "./planning/terminal-chat.js";
 import { HARNESS_VARIANTS } from "./prompts/core.js";
 import { loadPromptSet, PromptError, type Harness } from "./prompts/load.js";
 import { showPrompt } from "./prompts/show.js";
@@ -49,7 +50,7 @@ interface Command {
 
 export const COMMANDS: Command[] = [
   { name: "init", usage: "init [--user]", summary: "Write a starter .software-factory/config.json, or with --user ~/.software-factory/config.json (never overwrites).", example: "init" },
-  { name: "run", usage: "run \"<request>\" [--interactive|--headless] [--planner openspec|builtin] [--base <branch>] [--probe]", summary: "Plan, build, verify, review and open a pull request for a request.", example: "run \"add a slugify helper\"" },
+  { name: "run", usage: "run \"<request>\" [--interactive|--headless] [--planning-ui chat|native] [--planner openspec|builtin] [--base <branch>] [--probe]", summary: "Plan, build, verify, review and open a pull request for a request.", example: "run \"add a slugify helper\"" },
   { name: "resume", usage: "resume <run>", summary: "Continue a run that was interrupted.", example: "resume <run>" },
   { name: "status", usage: "status [<run>]", summary: "Show one run, or list all runs.", example: "status" },
   { name: "approve", usage: "approve <run>", summary: "Let a run that stopped for a person continue (retries are renewed).", example: "approve <run>" },
@@ -72,6 +73,7 @@ export function helpText(): string {
     ...COMMANDS.flatMap((c) => [`  ${c.usage.padEnd(width)}  ${c.summary}`, `  ${" ".repeat(width)}  e.g. software-factory ${c.example}`]),
     "",
     "Planning defaults to interactive with a terminal and headless without one. Use --interactive or --headless to override planning.mode.",
+    "Interactive planning uses the factory chat by default. Use --planning-ui to override planning.ui.",
     "",
     "Options for every command: --repo <dir> (default: the current repository), --config <file> (default: .software-factory/config.json; your ~/.software-factory/config.json applies underneath)",
     "",
@@ -93,7 +95,7 @@ const STARTER_CONFIG = {
 /** What the CLI needs from outside. Tests replace these; the real entry point uses the defaults. */
 export interface CliEnv {
   cwd: string;
-  stdout: { write(s: string): unknown };
+  stdout: { write(s: string): unknown; isTTY?: boolean };
   stderr: { write(s: string): unknown };
   stdin: NodeJS.ReadableStream;
   terminal?: boolean;
@@ -139,10 +141,16 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       allowPositionals: true,
       options: {
         repo: { type: "string" }, config: { type: "string" }, interactive: { type: "boolean" }, headless: { type: "boolean" }, planner: { type: "string" }, base: { type: "string" },
+        "planning-ui": { type: "string" },
         probe: { type: "boolean" }, reason: { type: "string" }, out: { type: "string" }, "include-sessions": { type: "boolean" }, all: { type: "boolean" },
         harness: { type: "string" }, "project-dir": { type: "string" }, "user-dir": { type: "string" }, user: { type: "boolean" },
       },
     });
+    const uiFlag = values["planning-ui"];
+    const planningUi = uiFlag === "chat" || uiFlag === "native" ? uiFlag : undefined;
+    if (command === "run" && uiFlag !== undefined && planningUi === undefined) {
+      throw new UsageError("--planning-ui must be chat or native");
+    }
     const repo = await repoRoot(resolve(env.cwd, values.repo ?? "."));
     const penv = env.parentEnv ?? process.env;
     const explicitConfig = values.config ? resolve(repo, values.config) : undefined;
@@ -155,12 +163,12 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       if (!store.list().includes(id)) throw new UsageError(`no run "${id}". \`status\` lists the runs.`);
       return id;
     };
-    const deps = (): DriveDeps => {
-      const resolved = resolveConfig(resolveOpts);
+    const deps = (resolved = resolveConfig(resolveOpts)): DriveDeps => {
       return {
         repo, store, config: resolved.config, loosened: resolved.loosened, adapters: env.adapters ?? defaultAdapters(),
         channel: env.channel ?? new CliChannel({ input: env.stdin as NodeJS.ReadableStream & import("node:stream").Readable, output: env.stdout as unknown as import("node:stream").Writable }),
         prClient: env.prClient ?? new GhPullRequestClient(), out, terminal: env.terminal, userPromptDir, verifyTimeoutMs: env.verifyTimeoutMs,
+        openPlanningChat: () => openTerminalChat(env.stdin, env.stdout),
       };
     };
 
@@ -179,8 +187,15 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         if (values.interactive && values.headless) throw new UsageError("choose either --interactive or --headless");
         if (values.interactive && !env.terminal) throw new UsageError("--interactive requires a terminal; use --headless without one");
         if (values.planner && values.planner !== "openspec" && values.planner !== "builtin") throw new UsageError(`--planner must be openspec or builtin`);
-        const run = await startRun(deps(), idea, {
+        const resolved = resolveConfig(resolveOpts);
+        const runDeps = deps(resolved);
+        const plannerAdapter = env.adapters?.[resolved.config.roles.planner.harness];
+        // An injected adapter that only supports native sessions can still use the default interactive mode.
+        const nativeOnly = plannerAdapter?.runInteractive && !plannerAdapter.chatTurn &&
+          !resolved.layers.some(({ raw }) => raw.planning && typeof raw.planning === "object" && "ui" in raw.planning);
+        const run = await startRun(runDeps, idea, {
           mode: values.interactive ? "interactive" : values.headless ? "headless" : undefined,
+          planningUi: planningUi ?? (nativeOnly ? "native" : undefined),
           planner: values.planner as "openspec" | "builtin" | undefined, baseBranch: values.base, probe: values.probe,
         });
         return summarize(run, out);
@@ -253,7 +268,8 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
     }
     return 0;
   } catch (e) {
-    if (command === "serve" && e instanceof TypeError && "code" in e && String(e.code).startsWith("ERR_PARSE_ARGS_")) {
+    if ((command === "serve" || (command === "run" && e instanceof Error && e.message.includes("--planning-ui"))) &&
+        e instanceof TypeError && "code" in e && String(e.code).startsWith("ERR_PARSE_ARGS_")) {
       env.stderr.write(`${e.message}\n`);
       return 2;
     }
