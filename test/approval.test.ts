@@ -312,6 +312,16 @@ describe("the ship gate", () => {
     expect(await unchangedSinceBlocked({ store: x.store }, run)).toBe(false);
   });
 
+  it("records scenarios that only tests the run did not change cover", async () => {
+    const x = await finished({ remote: true });
+    const log = new EventLog(runFiles(x.store, x.runId).events, x.runId, { factory: "0.0.0" });
+    const head = await sh(x.ws.path, ["rev-parse", "HEAD"]);
+    expect((await ship(x, scripted().channel, { log, workspace: { ...x.ws, baseCommit: head } })).status).toBe("pr_opened");
+    const event = log.read().filter((e) => e.gate === "final-traceability").at(-1)!;
+    expect(event.ok).toBe(true);
+    expect(String(event.data?.existingOnly)).toContain("truncate-by-words/invalid-limit");
+  });
+
   it("does not refuse approval when the last final check passed", async () => {
     const x = await finished({ remote: true });
     const log = new EventLog(runFiles(x.store, x.runId).events, x.runId, { factory: "0.0.0" });

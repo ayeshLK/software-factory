@@ -61,6 +61,8 @@ export interface Traceability {
   unknown: string[];
   /** Unknown id -> the test files that claim it. */
   unknownFiles: Record<string, string[]>;
+  /** Required scenarios claimed only by files outside the set judged for unknown claims (existing tests the run relied on). */
+  existingOnly: string[];
   /** Claimed scenarios that cannot be called verified because the test run failed. */
   unverified: string[];
   problems: string[];
@@ -82,11 +84,13 @@ export function planScenarioIds(plan: Plan): string[] {
 export function checkTraceability(
   plan: Plan,
   claims: ReadonlyMap<string, string[]>,
-  options: { required?: readonly string[]; verification?: { ok: boolean; output: string } } = {},
+  options: { required?: readonly string[]; verification?: { ok: boolean; output: string }; judgeUnknown?: ReadonlyMap<string, string[]> } = {},
 ): Traceability {
   const known = new Set(planScenarioIds(plan));
   const claimed = [...claims.keys()];
-  const unknown = claimed.filter((id) => !known.has(id)).sort();
+  // Unknown ids are judged where given (the files a run wrote); coverage always uses every claim.
+  const judged = options.judgeUnknown ?? claims;
+  const unknown = [...judged.keys()].filter((id) => !known.has(id)).sort();
   const valid = claimed.filter((id) => known.has(id));
   const unclaimed = options.required ? options.required.filter((id) => !claims.has(id)).sort() : [];
   let unverified: string[] = [];
@@ -94,13 +98,14 @@ export function checkTraceability(
     const attributed = valid.filter((id) => options.verification!.output.includes(id));
     unverified = (attributed.length > 0 ? attributed : valid).sort();
   }
-  const unknownFiles = Object.fromEntries(unknown.map((id) => [id, claims.get(id) ?? []]));
+  const unknownFiles = Object.fromEntries(unknown.map((id) => [id, judged.get(id) ?? []]));
+  const existingOnly = options.judgeUnknown && options.required ? options.required.filter((id) => claims.has(id) && !options.judgeUnknown!.has(id)).sort() : [];
   const problems: string[] = [];
   if (!options.required && valid.length === 0) problems.push("no test claims any scenario; mark tests with `scenario: <id>` using ids from the plan");
   if (unclaimed.length > 0) problems.push(`scenarios not claimed by any test: ${unclaimed.join(", ")}`);
   if (unknown.length > 0) problems.push(`tests claim scenario ids that are not in the plan: ${unknown.map((id) => `${id} (${unknownFiles[id]!.join(", ")})`).join(", ")}`);
   if (unverified.length > 0) problems.push(`scenarios unverified because the test run failed: ${unverified.join(", ")}`);
-  return { ok: problems.length === 0, unclaimed, unknown, unknownFiles, unverified, problems };
+  return { ok: problems.length === 0, unclaimed, unknown, unknownFiles, existingOnly, unverified, problems };
 }
 
 /**
@@ -120,10 +125,15 @@ export async function listTestFiles(cwd: string, rules: PathRules, baseCommit?: 
   return [...paths].filter((p) => isTestFile(p, rules)).sort();
 }
 
-/** The check before shipping: every scenario in the plan is claimed by some test, and the suite is green. */
+/**
+ * The check before shipping. Every plan scenario must be claimed by some test anywhere in the working tree (a scenario a plan
+ * carries forward may already be tested), and the suite must be green. Claims of ids that are not in the plan are judged only in
+ * test files the run changed or added, so claim-like text in files it never touched cannot block it.
+ */
 export async function checkFinalTraceability(
   plan: Plan, cwd: string, rules: PathRules, verification: { ok: boolean; output: string }, baseCommit?: string,
 ): Promise<Traceability> {
-  const claims = readClaims(cwd, await listTestFiles(cwd, rules, baseCommit));
-  return checkTraceability(plan, claims, { required: planScenarioIds(plan), verification });
+  const claims = readClaims(cwd, await listTestFiles(cwd, rules));
+  const judgeUnknown = baseCommit ? readClaims(cwd, await listTestFiles(cwd, rules, baseCommit)) : undefined;
+  return checkTraceability(plan, claims, { required: planScenarioIds(plan), verification, judgeUnknown });
 }

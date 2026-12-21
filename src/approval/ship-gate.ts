@@ -146,7 +146,7 @@ export async function shipGate(input: {
   log.append({ type: "gate", gate: "final-verification", ok: green.ok, evidenceRef, data: { failing: results.filter((r) => !r.ok).map((r) => r.name).join(", ") } });
   const blocked = !green.ok || !trace.ok;
   // Recorded so that approving a run whose branch has not changed since can be refused: the same checks would fail again.
-  log.append({ type: "gate", gate: "final-traceability", ok: trace.ok, ...(blocked ? { data: { fingerprint: await branchFingerprint(ws.path) } } : {}) });
+  log.append({ type: "gate", gate: "final-traceability", ok: trace.ok, ...(blocked ? { data: { fingerprint: await branchFingerprint(ws.path) } } : trace.existingOnly.length ? { data: { existingOnly: trace.existingOnly.join(", ") } } : {}) });
   if (blocked) {
     const problems = [...results.filter((r) => !r.ok).map((r) => `${r.name} failed (exit ${r.exitCode})`), ...trace.problems];
     store.move(runId, "awaiting_human", { reason: `final checks failed: ${problems.join("; ")}`, resumeTo: "building" });

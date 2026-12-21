@@ -158,6 +158,16 @@ describe("scenario traceability", () => {
     expect(t.problems.join("\n")).toContain("x-y/one (a.test.js, b.test.js), x-y/two (b.test.js)");
   });
 
+  it("judges unknown claims only where told to, and lists scenarios covered only elsewhere", () => {
+    const all = new Map([[ids[0]!, ["old.test.js"]], [ids[1]!, ["new.test.js"]], ["stray/text", ["old.test.js"]]]);
+    const run = new Map([[ids[1]!, ["new.test.js"]]]);
+    const t = checkTraceability(plan, all, { required: [ids[0]!, ids[1]!], judgeUnknown: run });
+    expect(t.unknown).toEqual([]);
+    expect(t.existingOnly).toEqual([ids[0]]);
+    expect(t.ok).toBe(true);
+    expect(checkTraceability(plan, all, { required: [ids[0]!, ids[1]!] }).unknown).toEqual(["stray/text"]);
+  });
+
   it("passes when every required scenario is claimed and the run is green", () => {
     const claims = new Map(ids.map((id) => [id, ["t.test.js"]]));
     expect(checkTraceability(plan, claims, { required: ids, verification: { ok: true, output: "" } })).toMatchObject({ ok: true, problems: [] });
