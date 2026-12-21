@@ -78,6 +78,7 @@ const prClient: PullRequestClient = {
     console.log(`\n[local stand-in for gh] pull request: ${r.head} -> ${r.base}\n${r.title}\n${r.body}`);
     return `local://${r.head}`;
   },
+  state: async () => ({ state: "open" }),
 };
 
 const request =

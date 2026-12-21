@@ -19,7 +19,7 @@ import type { ApprovalChannel, ApprovalDecision, ApprovalRequest } from "../../s
 import type { CliEnv } from "../../src/cli.js";
 import type { AdapterSet } from "../../src/harness/preflight.js";
 import type { HarnessAdapter, StepRequest, StepResult } from "../../src/harness/types.js";
-import type { PullRequestClient, PullRequestRequest } from "../../src/workspace/ship.js";
+import type { PullRequestClient, PullRequestRequest, PullRequestState } from "../../src/workspace/ship.js";
 import { addBareRemote, initRepo, put } from "./git.js";
 import { SLUG_FIXTURE } from "./workspace.js";
 
@@ -50,6 +50,8 @@ export interface World {
   /** What the next approvals say. Defaults to approving as "ayesh". */
   decisions: ((r: ApprovalRequest) => ApprovalDecision | Promise<ApprovalDecision>)[];
   script: Script;
+  /** What the fake host says about a pull request; open until a test changes it. */
+  prState: (url: string) => PullRequestState;
   /** This world's user factory directory (SOFTWARE_FACTORY_HOME): empty, so a developer's real one is never read. */
   home: string;
 }
@@ -64,7 +66,7 @@ export async function world(options: { config?: unknown; withConfig?: boolean } 
   let err = "";
   const calls = { planner: [] as string[], verify: 0, code: 0, review: 0 };
   const w: World = {
-    repo, bare, home, calls, prs: [], asked: [], decisions: [], script: {},
+    repo, bare, home, calls, prs: [], prState: () => ({ state: "open" }), asked: [], decisions: [], script: {},
     stdout: () => out, stderr: () => err, clearOutput: () => ((out = ""), (err = "")),
     env: () => ({ cwd: repo, stdout: { write: (s) => (out += s) }, stderr: { write: (s) => (err += s) }, stdin: process.stdin }),
   };
@@ -114,7 +116,7 @@ export async function world(options: { config?: unknown; withConfig?: boolean } 
       return d ? d(r) : { approved: true, by: r.reviewerIndex === 0 ? "ayesh" : "maria", at: "2026-01-01T00:00:00Z" };
     },
   };
-  const prClient: PullRequestClient = { create: async (r) => (w.prs.push(r), `https://example.test/pr/${w.prs.length}`) };
+  const prClient: PullRequestClient = { create: async (r) => (w.prs.push(r), `https://example.test/pr/${w.prs.length}`), state: async (url) => w.prState(url) };
   w.env = (extra = {}) => ({
     cwd: repo, stdout: { write: (s) => (out += s) }, stderr: { write: (s) => (err += s) }, stdin: process.stdin,
     adapters, channel, prClient, userPromptDir: mkdtempSync(join(tmpdir(), "noprompts-")), parentEnv: { SOFTWARE_FACTORY_HOME: home }, ...extra,

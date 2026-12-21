@@ -233,7 +233,8 @@ describe("the ship gate", () => {
     expect(out).toEqual({ status: "pr_opened", url: "https://example.test/pr/1", risk: "low", action: "auto" });
     expect(s.seen).toHaveLength(0);
     expect(x.calls).toEqual([expect.objectContaining({ head: x.ws.branch, base: "main" })]);
-    expect(Object.keys(x.client)).toEqual(["create"]); // a client has no way to merge
+    expect(Object.keys(x.client).sort()).toEqual(["create", "state"]); // it can open a pull request and read its state
+    expect(Object.keys(x.client).filter((k) => /merge/i.test(k))).toEqual([]); // and has no way to merge
     expect(x.run()).toMatchObject({ state: "done", pullRequestUrl: "https://example.test/pr/1" });
     expect(await sh(x.bare!, ["rev-parse", x.ws.branch])).toBe(await sh(x.ws.path, ["rev-parse", "HEAD"]));
     expect(await sh(x.ws.repo, ["rev-parse", "main"])).toBe(x.ws.baseCommit); // the base branch did not move

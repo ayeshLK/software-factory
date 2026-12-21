@@ -78,7 +78,11 @@ export async function detectBaseBranch(repo: string, explicit?: string): Promise
  * checked out), so the pull request contains only the run's work. The user's working tree, index and checked-out
  * branch are not touched, whatever state they are in.
  */
-export async function createWorkspace(repoPath: string, runId: string, options: { baseBranch?: string } = {}): Promise<Workspace> {
+export async function createWorkspace(
+  repoPath: string,
+  runId: string,
+  options: { baseBranch?: string; /** Fetch the base from `origin` and start from it, not from the local branch, which may not have pulled a merge. */ fromRemote?: boolean } = {},
+): Promise<Workspace> {
   const probe = await runCommand("git", ["rev-parse", "--show-toplevel"], { cwd: repoPath });
   if (probe.code !== 0) {
     throw new NotAGitRepositoryError(`${repoPath} is not inside a git repository; the factory needs one to isolate each run`);
@@ -86,8 +90,9 @@ export async function createWorkspace(repoPath: string, runId: string, options: 
   const repo = realpathSync(probe.stdout.trim());
   if (!(await refExists(repo, "HEAD"))) throw new GitError("the repository has no commits yet; make an initial commit first");
   const baseBranch = await detectBaseBranch(repo, options.baseBranch);
-  // Prefer the local branch; fall back to the remote-tracking one when there is no local copy.
-  const startRef = (await refExists(repo, baseBranch)) ? baseBranch : `origin/${baseBranch}`;
+  if (options.fromRemote) await git(repo, ["fetch", "-q", "origin", baseBranch]);
+  // Prefer the local branch; fall back to the remote-tracking one when there is no local copy. From the remote, only the remote's.
+  const startRef = !options.fromRemote && (await refExists(repo, baseBranch)) ? baseBranch : `origin/${baseBranch}`;
   const baseCommit = await git(repo, ["rev-parse", `${startRef}^{commit}`]);
   const branch = `factory/${runId}`;
   const path = join(await worktreeRoot(repo), runId);

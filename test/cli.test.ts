@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { COMMANDS, helpText, main } from "../src/cli.js";
 import { parseConfig } from "../src/config/load.js";
+import { openspecAvailable } from "../src/planning/select.js";
 import { RunStore } from "../src/run/store.js";
 import { runFiles } from "../src/trace/paths.js";
 import { factoryDir } from "../src/workspace/git.js";
@@ -25,6 +26,7 @@ import { sh } from "./support/git.js";
 import { words, world, type World } from "./support/e2e.js";
 
 const covered = new Set<string>();
+const HAS_OPENSPEC = await openspecAvailable();
 
 /** Run a documented example, with `<run>` replaced. Every command's example is run somewhere in this file. */
 async function example(w: World, name: string, run?: string, extra: string[] = []): Promise<number> {
@@ -94,6 +96,9 @@ describe("run: request to pull request", () => {
     expect(existsSync(join(bundle, "manifest.json"))).toBe(true);
     expect(await example(w, "archive", id)).toBe(0);
     expect(existsSync(join(await factoryDir(w.repo), "archive", id, "manifest.json"))).toBe(true);
+    w.clearOutput();
+    expect(await example(w, "archive-plan", id)).toBe(0); // the built-in planner keeps its plan, so there is nothing to archive
+    expect(w.stdout()).toContain("nothing to archive");
   });
 
   it("resumes after the person's terminal went away at the plan prompt", async () => {
@@ -189,6 +194,49 @@ describe("run: request to pull request", () => {
     expect(w.asked.map((r) => [r.kind, r.reviewerIndex])).toEqual([["plan", 0], ["ship", 0], ["ship", 1]]);
     expect(w.asked[1]!.risk?.level).toBe("high");
     expect(w.asked[1]!.risk?.reasons.join()).toContain("sensitive paths");
+    expect(w.prs).toHaveLength(1);
+  });
+
+  it.skipIf(!HAS_OPENSPEC)("ships with the OpenSpec plan still in place, unarchived, and its delta specs not merged", async () => {
+    const w = await world();
+    expect(await main(["run", "add a slugify helper", "--planner", "openspec"], w.env())).toBe(0);
+    const run = (await storeOf(w)).load(await lastRun(w));
+    const ws = run.workspace!.path;
+    expect(run.state).toBe("done");
+    expect(existsSync(join(ws, "openspec/changes/add-slugify/tasks.md"))).toBe(true);
+    expect(existsSync(join(ws, "openspec/changes/archive"))).toBe(false);
+    expect(existsSync(join(ws, "openspec/specs/text-utils/spec.md"))).toBe(false);
+    expect(await sh(ws, ["status", "--porcelain"])).toBe("");
+    expect(await sh(ws, ["ls-tree", "-r", "--name-only", "HEAD", "openspec/changes/add-slugify"])).toContain("openspec/changes/add-slugify/proposal.md");
+  });
+
+  it.skipIf(!HAS_OPENSPEC)("continues after approve when shipping stopped for a person, because the plan was never moved", async () => {
+    const w = await world();
+    // The first ask is the plan; the ship ask then fails like a closed terminal would, leaving the run waiting at shipping.
+    w.decisions.push(
+      (r) => ({ approved: true, by: "ayesh", at: "2026-01-01T00:00:00Z", comment: r.kind }),
+      () => { throw new Error("terminal went away"); },
+    );
+    const claude = w.env().adapters!.codex;
+    const original = claude.run.bind(claude);
+    claude.run = async (req) => {
+      const r = await original(req);
+      if (req.prompt.includes("task 1.1") || req.prompt.includes("TASK 1.1")) {
+        mkdirSync(join(req.cwd, "src/auth"), { recursive: true });
+        writeFileSync(join(req.cwd, "src/auth/login.js"), "exports.login = () => true;\n");
+      }
+      return r;
+    };
+    await main(["run", "add a slugify helper", "--planner", "openspec"], w.env()).catch(() => 1);
+    const store = await storeOf(w);
+    const id = await lastRun(w);
+    expect(store.load(id)).toMatchObject({ state: "awaiting_human", resumeTo: "shipping" });
+    expect(w.prs).toHaveLength(0);
+
+    w.clearOutput();
+    expect(await main(["approve", id], w.env())).toBe(0);
+    expect(w.stderr()).not.toContain("is not valid");
+    expect(store.load(id).state).toBe("done");
     expect(w.prs).toHaveLength(1);
   });
 });

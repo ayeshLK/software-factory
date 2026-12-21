@@ -96,6 +96,12 @@ All three levels must be mapped; a missing level is a configuration error. This 
 
 Effective risk is the higher of the risk the planner declared in `design.md` and the risk the factory computes from facts. A planner cannot lower the computed value. Nothing is ever merged by the factory: the last step is an opened pull request.
 
+### After the pull request merges: `archive-plan`
+
+With the OpenSpec planner, a run's pull request carries the approved plan still in `openspec/changes/<change>/`; the run does not archive it, because archiving merges the plan's delta specs into `openspec/specs/` and that should happen only once the code has landed. After you merge the pull request, run `software-factory archive-plan <run>`. It reads the pull request's state through `gh` and refuses unless it is merged (it says whether it is still open, was closed, or could not be read), fetches the base branch, archives the plan on a fresh branch `factory/<run>-archive`, and opens a second pull request. That pull request goes through the same risk computation and `policy` table as any other, so a project that lists `openspec/**` under `risk.sensitivePaths` is asked before it opens. The factory never merges it either.
+
+It works only on a run that is `done` and has a pull request. Running it again after the archive has merged says the plan is already archived and changes nothing. With the built-in planner there is nothing to archive and it says so. `status <run>` reminds you while a finished OpenSpec run's plan is not yet archived.
+
 ```json
 {
   "roles": {

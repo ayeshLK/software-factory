@@ -22,7 +22,7 @@ import { recordSessionExistence } from "../harness/session.js";
 import { runTask } from "../pipeline/task.js";
 import { BuiltinPlanner } from "../planning/builtin.js";
 import { OpenSpecPlanner } from "../planning/openspec.js";
-import { changeDir, type Planner, type PlanningMode } from "../planning/planner.js";
+import { type Planner, type PlanningMode } from "../planning/planner.js";
 import { runPlanning } from "../planning/run.js";
 import { selectPlanner, type PlannerChoice } from "../planning/select.js";
 import { loadPromptSet, type PromptSet } from "../prompts/load.js";
@@ -34,7 +34,7 @@ import type { Run } from "../schemas/run.js";
 import { EventLog } from "../trace/log.js";
 import { runFiles } from "../trace/paths.js";
 import { FACTORY_VERSION } from "../version.js";
-import { commitIfDirty, createWorkspace, discardUncommitted, reuseWorkspace, stashInterrupted } from "../workspace/git.js";
+import { createWorkspace, discardUncommitted, reuseWorkspace, stashInterrupted } from "../workspace/git.js";
 import { resumeInWorkspace } from "../workspace/resume.js";
 import type { PullRequestClient } from "../workspace/ship.js";
 
@@ -161,7 +161,7 @@ export async function drive(deps: DriveDeps, runId: string): Promise<Run> {
         const planner = makePlanner(run.plannerKind ?? "builtin", prompts, deps.openspecBin);
         const plan = planner.load(ws.path, run.change!);
         if (allDone(run)) {
-          const stop = await finalizeAndShip(deps, runId, planner, plan, ws, log);
+          const stop = await shipNow(deps, runId, plan, ws, log);
           if (stop) return stop;
           break;
         }
@@ -216,22 +216,6 @@ function finish(deps: DriveDeps, runId: string, log: EventLog): Run {
     recordSessionExistence(log, [...refs.values()]);
   }
   return run;
-}
-
-async function finalizeAndShip(deps: DriveDeps, runId: string, planner: Planner, plan: Plan, ws: NonNullable<Run["workspace"]>, log: EventLog): Promise<Run | undefined> {
-  const run = deps.store.load(runId);
-  // Let the planner finish its plan on the branch (OpenSpec archives the change) so the pull request carries it.
-  if (existsSync(changeDir(ws.path, run.change!))) {
-    const fin = await planner.finalize(ws.path, run.change!);
-    log.append({ type: "plan.finalize", ok: fin.ok, data: { message: fin.message } });
-    if (!fin.ok) {
-      deps.store.move(runId, "awaiting_human", { reason: `could not finish the plan: ${fin.message}`, resumeTo: "building" });
-      deps.out?.(`could not finish the plan: ${fin.message}`);
-      return deps.store.load(runId);
-    }
-    await commitIfDirty(ws, `finalize plan ${run.change}`);
-  }
-  return shipNow(deps, runId, plan, ws, log);
 }
 
 async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullable<Run["workspace"]>, log: EventLog): Promise<Run | undefined> {

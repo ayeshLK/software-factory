@@ -32,6 +32,7 @@ import { aggregate, renderAggregate, runTimeline, type RunData } from "./trace/r
 import { EventSchema } from "./schemas/events.js";
 import { FACTORY_VERSION } from "./version.js";
 import { factoryDir, git } from "./workspace/git.js";
+import { archivePlan } from "./orchestrator/archive-plan.js";
 import { GhPullRequestClient, type PullRequestClient } from "./workspace/ship.js";
 
 interface Command {
@@ -51,6 +52,7 @@ export const COMMANDS: Command[] = [
   { name: "reject", usage: "reject <run> [--reason <text>]", summary: "Give up on a run that stopped for a person. The branch and trace stay.", example: "reject <run> --reason \"not needed\"" },
   { name: "prompts", usage: "prompts show <role> [--harness claude|codex]", summary: "Print the assembled prompt for a role, layer by layer.", example: "prompts show coder" },
   { name: "export", usage: "export <run> --out <dir> [--include-sessions]", summary: "Write a redacted copy of a run to a directory.", example: "export <run> --out ./bundle" },
+  { name: "archive-plan", usage: "archive-plan <run>", summary: "After the run's pull request has merged, archive its OpenSpec plan on a fresh branch and open a pull request for it.", example: "archive-plan <run>" },
   { name: "archive", usage: "archive <run> [--include-sessions]", summary: "Keep a redacted copy of a finished run under the factory directory.", example: "archive <run>" },
   { name: "report", usage: "report [<run>] [--all]", summary: "A run's timeline, or first-pass rate, failures per gate and cost across runs.", example: "report --all" },
 ];
@@ -197,6 +199,13 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         out(`exported ${m.files.length} files to ${resolve(env.cwd, values.out)}; redactions: ${JSON.stringify(m.redactions)}; sessions ${m.sessionsIncluded ? "included" : "not included"}`);
         return 0;
       }
+      case "archive-plan": {
+        const r = await archivePlan(deps(), needRun());
+        if (r.status === "pr_opened") out(`archive pull request opened (${r.risk} risk, ${r.action}): ${r.url}\nThe factory does not merge it; review and merge it yourself.`);
+        else if (r.status === "no_remote") out(r.message);
+        else if (r.status === "rejected") out(`not opened: rejected by ${r.by}${r.comment ? `: ${r.comment}` : ""}`);
+        return r.status === "rejected" ? 1 : 0;
+      }
       case "archive": {
         const id = needRun();
         const a = archiveRun(store, id, join(await factoryDir(repo), "archive"), { redaction: redaction(resolveOpts, env), includeSessions: values["include-sessions"] });
@@ -254,6 +263,9 @@ function describe(store: RunStore, id: string, out: (s: string) => void): void {
   if (r.approval) out(`plan approved by ${r.approval.approvedBy}`);
   for (const t of r.tasks) out(`  ${t.id}  ${t.status.padEnd(11)} attempts ${t.attempts}`);
   if (r.pullRequestUrl) out(`pull request: ${r.pullRequestUrl}`);
+  if (r.state === "done" && r.pullRequestUrl && r.plannerKind === "openspec" && !readEvents(runFiles(store, id).events).some((e) => e.type === "archive.pr")) {
+    out(`plan not archived: once the pull request is merged, run \`software-factory archive-plan ${r.id}\``);
+  }
   out(`calls used: ${r.calls}`);
 }
 
