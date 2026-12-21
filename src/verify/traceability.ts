@@ -59,6 +59,8 @@ export interface Traceability {
   unclaimed: string[];
   /** Claimed ids that are not in the plan (typos, or invented scenarios). */
   unknown: string[];
+  /** Unknown id -> the test files that claim it. */
+  unknownFiles: Record<string, string[]>;
   /** Claimed scenarios that cannot be called verified because the test run failed. */
   unverified: string[];
   problems: string[];
@@ -92,22 +94,36 @@ export function checkTraceability(
     const attributed = valid.filter((id) => options.verification!.output.includes(id));
     unverified = (attributed.length > 0 ? attributed : valid).sort();
   }
+  const unknownFiles = Object.fromEntries(unknown.map((id) => [id, claims.get(id) ?? []]));
   const problems: string[] = [];
   if (!options.required && valid.length === 0) problems.push("no test claims any scenario; mark tests with `scenario: <id>` using ids from the plan");
   if (unclaimed.length > 0) problems.push(`scenarios not claimed by any test: ${unclaimed.join(", ")}`);
-  if (unknown.length > 0) problems.push(`tests claim scenario ids that are not in the plan: ${unknown.join(", ")}`);
+  if (unknown.length > 0) problems.push(`tests claim scenario ids that are not in the plan: ${unknown.map((id) => `${id} (${unknownFiles[id]!.join(", ")})`).join(", ")}`);
   if (unverified.length > 0) problems.push(`scenarios unverified because the test run failed: ${unverified.join(", ")}`);
-  return { ok: problems.length === 0, unclaimed, unknown, unverified, problems };
+  return { ok: problems.length === 0, unclaimed, unknown, unknownFiles, unverified, problems };
 }
 
-/** Every test file in the working tree: tracked files plus new ones that are not ignored. */
-export async function listTestFiles(cwd: string, rules: PathRules): Promise<string[]> {
-  const r = await runCommand("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd });
-  return r.stdout.split("\n").filter((p) => p && isTestFile(p, rules)).sort();
+/**
+ * Test files this run touched. With `baseCommit`: files that differ from it (committed or not) plus new files that are
+ * not ignored. Test files the project already had, with claims from earlier work or `scenario:` text in fixtures, are
+ * not this run's to judge. Without it: every test file in the working tree.
+ */
+export async function listTestFiles(cwd: string, rules: PathRules, baseCommit?: string): Promise<string[]> {
+  const paths = new Set<string>();
+  const lists = baseCommit
+    ? [["diff", "--name-only", baseCommit], ["ls-files", "--others", "--exclude-standard"]]
+    : [["ls-files", "--cached", "--others", "--exclude-standard"]];
+  for (const args of lists) {
+    const r = await runCommand("git", args, { cwd });
+    for (const p of r.stdout.split("\n")) if (p) paths.add(p);
+  }
+  return [...paths].filter((p) => isTestFile(p, rules)).sort();
 }
 
 /** The check before shipping: every scenario in the plan is claimed by some test, and the suite is green. */
-export async function checkFinalTraceability(plan: Plan, cwd: string, rules: PathRules, verification: { ok: boolean; output: string }): Promise<Traceability> {
-  const claims = readClaims(cwd, await listTestFiles(cwd, rules));
+export async function checkFinalTraceability(
+  plan: Plan, cwd: string, rules: PathRules, verification: { ok: boolean; output: string }, baseCommit?: string,
+): Promise<Traceability> {
+  const claims = readClaims(cwd, await listTestFiles(cwd, rules, baseCommit));
   return checkTraceability(plan, claims, { required: planScenarioIds(plan), verification });
 }

@@ -151,6 +151,13 @@ describe("scenario traceability", () => {
     expect(t.unknown).toEqual(["slugify-text/typo"]);
   });
 
+  it("names the files behind each unknown claim", () => {
+    const claims = new Map([["x-y/one", ["a.test.js", "b.test.js"]], ["x-y/two", ["b.test.js"]]]);
+    const t = checkTraceability(plan, claims);
+    expect(t.unknownFiles).toEqual({ "x-y/one": ["a.test.js", "b.test.js"], "x-y/two": ["b.test.js"] });
+    expect(t.problems.join("\n")).toContain("x-y/one (a.test.js, b.test.js), x-y/two (b.test.js)");
+  });
+
   it("passes when every required scenario is claimed and the run is green", () => {
     const claims = new Map(ids.map((id) => [id, ["t.test.js"]]));
     expect(checkTraceability(plan, claims, { required: ids, verification: { ok: true, output: "" } })).toMatchObject({ ok: true, problems: [] });

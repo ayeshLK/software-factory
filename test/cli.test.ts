@@ -154,6 +154,52 @@ describe("run: request to pull request", () => {
     expect(await sh(store.load(id).workspace!.path, ["stash", "list"])).toContain("before approval of");
   });
 
+  it("explains a blocked final check, refuses to approve an unchanged branch, and ships once the branch is fixed", async () => {
+    const w = await world();
+    // The plan ask is answered; the ship ask then fails like a closed terminal would, leaving the run at shipping.
+    w.decisions.push(
+      (r) => ({ approved: true, by: "ayesh", at: "2026-01-01T00:00:00Z", comment: r.kind }),
+      () => { throw new Error("terminal went away"); },
+    );
+    const coder = w.env().adapters!.codex;
+    const original = coder.run.bind(coder);
+    coder.run = async (req) => {
+      const r = await original(req);
+      if (req.prompt.includes("task 1.1") || req.prompt.includes("TASK 1.1")) { // a sensitive path, so the policy asks a person
+        mkdirSync(join(req.cwd, "src/auth"), { recursive: true });
+        writeFileSync(join(req.cwd, "src/auth/login.js"), "exports.login = () => true;\n");
+      }
+      return r;
+    };
+    await main(["run", "add a slugify helper"], w.env()).catch(() => 1);
+    const store = await storeOf(w);
+    const id = await lastRun(w);
+    expect(store.load(id)).toMatchObject({ state: "awaiting_human", resumeTo: "shipping" });
+    const ws = store.load(id).workspace!.path;
+    mkdirSync(join(ws, "test"), { recursive: true });
+    writeFileSync(join(ws, "test/zz-red.test.js"), "require('node:test')('red', () => { throw new Error('red'); });\n");
+    await sh(ws, ["add", "-A"]);
+    await sh(ws, ["commit", "-qm", "break the suite"]);
+
+    w.clearOutput();
+    await main(["approve", id], w.env());
+    expect(w.stdout()).toContain("the final checks failed, so nothing was shipped");
+    expect(w.stdout()).toContain("Fix the problems on the run's branch");
+    expect(w.stdout()).toContain("or reject the run");
+    expect(w.prs).toHaveLength(0);
+
+    w.clearOutput();
+    expect(await main(["approve", id], w.env())).toBe(1); // nothing changed: the same checks would fail again
+    expect(w.stderr()).toContain("has not changed since");
+    expect(w.prs).toHaveLength(0);
+
+    await sh(ws, ["rm", "-q", "test/zz-red.test.js"]);
+    await sh(ws, ["commit", "-qm", "fix the suite"]);
+    expect(await main(["approve", id], w.env())).toBe(0);
+    expect(store.load(id).state).toBe("done");
+    expect(w.prs).toHaveLength(1);
+  });
+
   it("lets a person give up on a stopped run, keeping the branch and the trace", async () => {
     const w = await world({ config: { ...JSON.parse(JSON.stringify(configOf())), budgets: { maxRetriesPerTask: 0 } } });
     w.script.badCode = () => true;

@@ -25,6 +25,8 @@ import { countReviewerConcerns, shipGate } from "../src/approval/ship-gate.js";
 import { parseConfig } from "../src/config/load.js";
 import { parsePlanDir } from "../src/planning/format.js";
 import { changeDir } from "../src/planning/planner.js";
+import { unchangedSinceBlocked } from "../src/orchestrator/drive.js";
+import { runFiles } from "../src/trace/paths.js";
 import { RiskConfigSchema } from "../src/schemas/config.js";
 import { EventLog } from "../src/trace/log.js";
 import { sh } from "./support/git.js";
@@ -293,6 +295,28 @@ describe("the ship gate", () => {
     expect(s.seen).toHaveLength(0);
     expect(x.calls).toHaveLength(0);
     expect(x.run()).toMatchObject({ state: "awaiting_human", resumeTo: "building" });
+  });
+
+  it("records the branch fingerprint when it blocks, and refuses to approve a branch that has not changed", async () => {
+    const x = await finished({ remote: true, failing: true });
+    const log = new EventLog(runFiles(x.store, x.runId).events, x.runId, { factory: "0.0.0" });
+    expect((await ship(x, scripted().channel, { log })).status).toBe("blocked");
+    const event = log.read().filter((e) => e.gate === "final-traceability").at(-1)!;
+    expect(event.data?.fingerprint).toEqual(expect.any(String));
+    const run = x.run();
+    expect(await unchangedSinceBlocked({ store: x.store }, run)).toBe(true);
+    writeFileSync(join(x.ws.path, "fix.txt"), "a fix\n"); // uncommitted change counts
+    expect(await unchangedSinceBlocked({ store: x.store }, run)).toBe(false);
+    await sh(x.ws.path, ["add", "-A"]);
+    await sh(x.ws.path, ["commit", "-qm", "fix"]);
+    expect(await unchangedSinceBlocked({ store: x.store }, run)).toBe(false);
+  });
+
+  it("does not refuse approval when the last final check passed", async () => {
+    const x = await finished({ remote: true });
+    const log = new EventLog(runFiles(x.store, x.runId).events, x.runId, { factory: "0.0.0" });
+    expect((await ship(x, scripted().channel, { log })).status).toBe("pr_opened");
+    expect(await unchangedSinceBlocked({ store: x.store }, x.run())).toBe(false);
   });
 
   it("blocks when a plan scenario has no test", async () => {

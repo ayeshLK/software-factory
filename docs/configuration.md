@@ -113,6 +113,14 @@ It works only on a run that is `done` and has a pull request. Running it again a
 }
 ```
 
+### When the final checks block a run
+
+Before it asks anyone to approve a pull request, the factory re-runs your verification commands and the scenario check on the run's branch. The scenario check reads only the test files the run changed or added, compared with the commit the run started from, so claim-like text in tests you already had (a parser's fixtures, say) is never counted. If a check fails, nothing is shipped: the run waits for a person and prints each problem. A claim that is not in the plan is listed with the files that make it.
+
+Approving at that point repeats the same checks, so `approve` refuses while the branch is exactly as it was when the checks failed (same head commit, no new uncommitted changes). Fix the problem in the run's worktree (`software-factory status <run>` shows its path), commit it on the run's branch, then `approve <run>`; or `reject <run>` to give up. The branch and the trace stay in place either way.
+
+If the problem is `scenario:` text that is not a claim, inside a test file the run changed (a parser's fixture, for example), the message names the file. Reword the text so it no longer reads as `scenario:` followed by an id, for instance `"scenario" + ": a-b/c"`, commit it, and approve.
+
 ### Computed risk
 
 ```json
