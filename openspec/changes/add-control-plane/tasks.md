@@ -1,6 +1,6 @@
 ## 1. Network boundary
 
-- [ ] 1.1 Add `src/platform/http.ts` with a loopback-only `listen({ port, handler })` (host fixed to 127.0.0.1, returns bound port and `close()`); tighten `eslint.config.js` so `node:http` is allowed only in that file while `https`, `http2`, `net`, `tls`, `dgram`, `dns` and `fetch` stay banned everywhere; update the "local by default" test in `test/trace.test.ts` to allow `node:http` only in `src/platform/http.ts`, keep dependencies `["zod"]`, and assert the listener is imported only by `src/control-plane/` and the control plane only by `src/cli.ts`. Verified by `test/platform.test.ts` (binds 127.0.0.1, port 0 gives a free port, close releases it), the updated source test and `npm run lint` (depends: none)
+- [x] 1.1 Add `src/platform/http.ts` with a loopback-only `listen({ port, handler })` (host fixed to 127.0.0.1, returns bound port and `close()`); tighten `eslint.config.js` so `node:http` is allowed only in that file while `https`, `http2`, `net`, `tls`, `dgram`, `dns` and `fetch` stay banned everywhere; update the "local by default" test in `test/trace.test.ts` to allow `node:http` only in `src/platform/http.ts`, keep dependencies `["zod"]`, and assert the listener is imported only by `src/control-plane/` and the control plane only by `src/cli.ts`. Verified by `test/platform.test.ts` (binds 127.0.0.1, port 0 gives a free port, close releases it), the updated source test and `npm run lint` (depends: none)
 
 ## 2. Control-plane API
 

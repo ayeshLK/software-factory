@@ -12,10 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import http from "node:http";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { runCommand } from "../src/platform/index.js";
+import { listen } from "../src/platform/http.js";
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -59,5 +61,50 @@ describe("runtime API isolation", () => {
       .filter((f) => !f.startsWith(join("src", "platform")))
       .filter((f) => /child_process|\bwatchFile\b|\bfs\.watch\b|from "node:fs"[^\n]*\bwatch\b/.test(readFileSync(f, "utf8")));
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("platform.listen", () => {
+  const get = (port: number): Promise<{ status: number; body: string }> =>
+    new Promise((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port, path: "/" }, (res) => {
+        let body = "";
+        res.on("data", (c) => (body += c));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+      }).on("error", reject);
+    });
+
+  // scenario: loopback-only/bound-address
+  it("binds 127.0.0.1 only and answers requests through the handler", async () => {
+    const server = await listen({ port: 0, handler: (_req, res) => { res.statusCode = 200; res.end("hi"); } });
+    try {
+      expect(server.port).toBeGreaterThan(0);
+      expect(await get(server.port)).toEqual({ status: 200, body: "hi" });
+      const out = await runCommand("sh", ["-c", "(ss -ltn 2>/dev/null || netstat -ltn 2>/dev/null)"]);
+      const line = out.stdout.split("\n").find((l) => l.includes(`:${server.port} `) || l.endsWith(`:${server.port}`));
+      if (line) expect(line).toContain(`127.0.0.1:${server.port}`);
+    } finally {
+      await server.close();
+    }
+  });
+
+  // scenario: loopback-only/bound-address
+  it("gives distinct free ports for port 0 and releases the port on close", async () => {
+    const a = await listen({ port: 0, handler: (_q, r) => r.end("a") });
+    const b = await listen({ port: 0, handler: (_q, r) => r.end("b") });
+    expect(a.port).not.toBe(b.port);
+    await a.close();
+    await b.close();
+    await expect(get(a.port)).rejects.toThrow();
+    const again = await listen({ port: a.port, handler: (_q, r) => r.end("c") });
+    expect(again.port).toBe(a.port);
+    await again.close();
+  });
+
+  // scenario: loopback-only/bound-address
+  it("has no way to choose another host", () => {
+    const text = readFileSync("src/platform/http.ts", "utf8");
+    expect(text).toContain("127.0.0.1");
+    expect(text).not.toMatch(/\bhost\??:/);
   });
 });
