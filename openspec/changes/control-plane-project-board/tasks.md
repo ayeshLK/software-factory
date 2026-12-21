@@ -1,6 +1,6 @@
 ## 1. Board logic
 
-- [ ] 1.1 Add `src/control-plane/board.ts` exporting `boardLogic`, a plain-JS source string with these pure functions:
+- [x] 1.1 Add `src/control-plane/board.ts` exporting `boardLogic`, a plain-JS source string with these pure functions:
   - `COLUMNS` and `columnFor`
   - `groupRuns` (newest-updated first, ties by id; unknown states dropped)
   - `matchesFilter` (case-insensitive over id, request, state and reason; blank matches all)
