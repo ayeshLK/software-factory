@@ -35,7 +35,7 @@
 
 ## 3. Board behaviour
 
-- [ ] 3.1 Rewrite the UI part of `dashboardScript` (served as `boardLogic + ui`) to:
+- [x] 3.1 Rewrite the UI part of `dashboardScript` (served as `boardLogic + ui`) to:
   - render the board and keyboard-focusable cards (id, title, progress bar and text, calls chip, PR link via `safeLink`, relative time, reason) using only `createElement`, `createElementNS` and `textContent`
   - render the Needs you cards with the approve and reject commands and `type="button"` copy buttons (clipboard, with a select-text fallback)
   - apply the keyword filter to the cards and column counts

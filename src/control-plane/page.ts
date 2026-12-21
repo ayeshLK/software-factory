@@ -321,8 +321,10 @@ function commands(id) {
     const line = lines[index];
     const code = line.querySelector("code");
     code.textContent = command;
-    const copy = element("button", "Copy", "action");
+    const copy = document.createElement("button");
     copy.type = "button";
+    copy.className = "action";
+    copy.textContent = "Copy";
     copy.setAttribute("aria-label", "Copy " + (index === 0 ? "approve" : "reject") + " command");
     copy.addEventListener("click", async () => {
       try {
@@ -345,9 +347,11 @@ function commands(id) {
 
 function card(run) {
   const item = element("li", "", "card");
+  item.dataset.runId = run.id;
   const title = element("button", runTitle(run), "card-title");
   title.type = "button";
   title.setAttribute("aria-haspopup", "dialog");
+  title.setAttribute("tabindex", "0");
   item.append(element("p", run.id, "muted"), title, progressBar(run.tasksDone, run.tasksTotal));
   if (run.reason) item.append(element("p", run.reason));
 
@@ -370,6 +374,8 @@ function card(run) {
 
 function renderBoard() {
   const groups = groupRuns(runs.filter((run) => matchesFilter(run, filter.value)));
+  const focused = document.activeElement;
+  const focusedRun = focused?.closest(".card")?.dataset.runId;
   let visible = 0;
   const nextCards = new Map();
   for (const { key } of COLUMNS) {
@@ -390,13 +396,15 @@ function renderBoard() {
       return item;
     });
     if (items.length !== list.children.length || items.some((item, index) => item !== list.children[index])) {
-      const activeCard = document.activeElement.closest(".card");
-      const focusedId = columnRuns.find((run) => cards.get(run.id)?.item === activeCard)?.id;
       list.replaceChildren(...items);
-      if (focusedId) nextCards.get(focusedId).item.querySelector(".card-title").focus({ preventScroll: true });
     }
   }
   cards = nextCards;
+  if (focusedRun !== undefined && document.activeElement !== focused) {
+    const replacement = cards.get(focusedRun)?.item.querySelector(".card-title");
+    const target = focused.isConnected ? focused : replacement ?? filter;
+    target.focus({ preventScroll: true });
+  }
   announce(status, visible === 0
     ? (runs.length === 0 ? "No runs yet." : "No runs match the filter.")
     : visible + (visible === 1 ? " run shown." : " runs shown."));
