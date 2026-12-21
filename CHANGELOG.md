@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/ayeshLK/software-factory/compare/v0.5.0...v0.5.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **pipeline:** handle tasks that only verify instead of looping on them ([#36](https://github.com/ayeshLK/software-factory/issues/36)) ([1534958](https://github.com/ayeshLK/software-factory/commit/1534958e4780ffe5a7708ab552388f4b25250446))
+
 ## [0.5.0](https://github.com/ayeshLK/software-factory/compare/v0.4.0...v0.5.0) (2026-12-21)
 
 
