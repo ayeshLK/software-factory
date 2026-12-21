@@ -10,7 +10,7 @@
 
 ## 3. Chat loop and planning
 
-- [ ] 3.1 Add `src/planning/chat.ts`: a chat loop over an injected `ChatIO` that sends each non-empty line as a turn, streams reply text, shows a working indicator, prints the per-turn metadata line (leaving out unreported values), ends on `/done` or end of input, and on interrupt aborts the running turn and fails; verified by unit tests with scripted input and a fake adapter for the empty-line, streaming, metadata-with-cost, metadata-without-cost, `/done`, end-of-input, turn-failure and interrupt scenarios (depends: 2.1, 2.2)
+- [x] 3.1 Add `src/planning/chat.ts`: a chat loop over an injected `ChatIO` that sends each non-empty line as a turn, streams reply text, shows a working indicator, prints the per-turn metadata line (leaving out unreported values), ends on `/done` or end of input, and on interrupt aborts the running turn and fails; verified by unit tests with scripted input and a fake adapter for the empty-line, streaming, metadata-with-cost, metadata-without-cost, `/done`, end-of-input, turn-failure and interrupt scenarios (depends: 2.1, 2.2)
 - [ ] 3.2 Use the chat loop in `runPlanning` when the mode is interactive and the UI is chat: keep one session across attempts, run the existing gates after the chat ends, send gate problems back as the next turn while retries remain, and record `plan.step` with `{ui, turns}` and one `plan.turn` metadata event per turn without any message text; verified by planning-run tests for done-with-valid-plan, gate-failure-continues, retries-exhausted and turn-failure, plus a trace test asserting that a marker string typed by the user appears in no event (depends: 3.1)
 
 ## 4. Wiring, prompt and docs
