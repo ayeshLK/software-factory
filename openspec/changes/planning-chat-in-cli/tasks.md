@@ -1,6 +1,6 @@
 ## 1. Foundations
 
-- [ ] 1.1 Add an optional `signal: AbortSignal` to `runCommand` in `src/platform` that stops the process group on abort and reports the abort in the result; verified by a platform test that aborts a long-running `sh` command and asserts it stops promptly and is reported as aborted (depends: none)
+- [x] 1.1 Add an optional `signal: AbortSignal` to `runCommand` in `src/platform` that stops the process group on abort and reports the abort in the result; verified by a platform test that aborts a long-running `sh` command and asserts it stops promptly and is reported as aborted (depends: none)
 - [ ] 1.2 Add `planning.ui` (`"chat"` | `"native"`, default `"chat"`) to the `planning` config section, merged field by field, and document it in `docs/configuration.md`; verified by config tests for the default, a valid value and an invalid value naming `planning.ui`, and by `test/docs.test.ts` passing (depends: none)
 
 ## 2. Harness chat turns
