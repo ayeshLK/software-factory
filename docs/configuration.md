@@ -82,9 +82,11 @@ Use model IDs from the harnesses' own documentation, and check a binding works w
 
 The approver is not a role you bind: approval is made by policy and people (below), never by a model.
 
-## Planning mode
+## Planning
 
 `planning.mode` sets the preferred planning mode. It accepts `"interactive"` for a requirements conversation or `"headless"` for planning without a conversation. It defaults to `"interactive"`. The `planning` section merges field by field across the user and project files.
+
+`planning.ui` applies to interactive planning. It defaults to `"chat"` for a conversation in the factory CLI. Set it to `"native"` to use the harness's interactive terminal UI.
 
 ```json
 {
@@ -94,7 +96,7 @@ The approver is not a role you bind: approval is made by policy and people (belo
     "reviewer": { "harness": "claude", "model": "sonnet" }
   },
   "policy": { "low": "auto", "medium": "human", "high": "human_plus_reviewer" },
-  "planning": { "mode": "headless" }
+  "planning": { "mode": "interactive", "ui": "native" }
 }
 ```
 

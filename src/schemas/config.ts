@@ -74,6 +74,7 @@ export type PromptsConfig = z.infer<typeof PromptsConfigSchema>;
 
 const PlanningConfigSchema = z.object({
   mode: z.enum(["interactive", "headless"]).default("interactive"),
+  ui: z.enum(["chat", "native"]).default("chat"),
 });
 
 export const TraceConfigSchema = z.object({
