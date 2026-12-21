@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/ayeshLK/software-factory/compare/v0.2.1...v0.3.0) (2026-12-21)
+
+
+### Features
+
+* **cli:** add a local control plane dashboard ([#23](https://github.com/ayeshLK/software-factory/issues/23)) ([214d6af](https://github.com/ayeshLK/software-factory/commit/214d6af4bd85e781c4959d456082e17b985944e0))
+* **cli:** improving planning phase with conversation style requirement gathering ([#25](https://github.com/ayeshLK/software-factory/issues/25)) ([a919e19](https://github.com/ayeshLK/software-factory/commit/a919e19159ea2b4d1a386e31fc6005aa9fc6f146))
+
 ## [0.2.1](https://github.com/ayeshLK/software-factory/compare/v0.2.0...v0.2.1) (2026-12-21)
 
 
