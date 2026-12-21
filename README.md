@@ -31,6 +31,23 @@ npm install -g @ai-software-factory/software-factory
 software-factory --help
 ```
 
+## Upgrade
+
+```sh
+software-factory --version                                        # what you have
+npm view @ai-software-factory/software-factory version            # the latest release
+npm install -g @ai-software-factory/software-factory@latest       # upgrade
+software-factory --version                                        # check it took
+```
+
+To move to or back to one version, name it: `npm install -g @ai-software-factory/software-factory@0.1.0`. What each release changed is in the [changelog](https://github.com/ayeshLK/software-factory/blob/master/CHANGELOG.md).
+
+- **Your settings stay.** An upgrade replaces the program only. `~/.software-factory/` and each repository's `.software-factory/` are left as they are, and `init` never overwrites a config file. A new release may add settings; [docs/configuration.md](docs/configuration.md) lists them all.
+- **Finish or reject runs first.** Runs are stored under `.git/factory/runs/`, and the factory does not promise that a run started by one version can be continued by another. Let runs that are waiting for you finish (`status` lists them), or give up on them with `reject`, before you upgrade.
+- **The install is per Node.js version** when you use a version manager such as nvm or fnm. After switching Node versions, install again under the new one.
+- **Permission errors** on a global install mean npm's global folder is not yours. Set an npm prefix in your home directory (`npm config set prefix ~/.npm-global`, then put `~/.npm-global/bin` on your `PATH`) instead of using `sudo`.
+- **The Claude Code and Codex CLIs are upgraded separately**, with their own tools. The factory records their versions in every trace event, so a report can show which versions a run used.
+
 ## Quick start
 
 From inside a git repository:
