@@ -13,7 +13,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
@@ -26,10 +26,10 @@ import { loadPromptSet, PromptError, type Harness } from "./prompts/load.js";
 import { showPrompt } from "./prompts/show.js";
 import { RunStore } from "./run/store.js";
 import type { Config } from "./schemas/config.js";
+import { readEvents, summarizeRun } from "./trace/events.js";
 import { archiveRun, exportRun, sessionStatus } from "./trace/export.js";
 import { runFiles } from "./trace/paths.js";
 import { aggregate, renderAggregate, runTimeline, type RunData } from "./trace/report.js";
-import { EventSchema } from "./schemas/events.js";
 import { FACTORY_VERSION } from "./version.js";
 import { factoryDir, git } from "./workspace/git.js";
 import { archivePlan } from "./orchestrator/archive-plan.js";
@@ -177,8 +177,8 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         const ids = store.list();
         if (ids.length === 0) out("no runs yet");
         for (const id of ids) {
-          const r = store.load(id);
-          out(`${id}  ${r.state.padEnd(22)} ${r.tasks.filter((t) => t.status === "done").length}/${r.tasks.length} tasks  ${(r.idea ?? "").slice(0, 60)}`);
+          const r = summarizeRun(store.load(id));
+          out(`${id}  ${r.state.padEnd(22)} ${r.tasksDone}/${r.tasksTotal} tasks  ${r.request.slice(0, 60)}`);
         }
         return 0;
       }
@@ -251,10 +251,6 @@ async function repoRoot(dir: string): Promise<string> {
 function redaction(opts: ResolveOptions, env: CliEnv) {
   const config: Config | undefined = resolveConfig(opts, true)?.config;
   return { patterns: config?.trace.redactPatterns, envNames: config?.trace.redactEnv, env: env.parentEnv };
-}
-
-function readEvents(file: string) {
-  return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => EventSchema.parse(JSON.parse(l))) : [];
 }
 
 function describe(store: RunStore, id: string, out: (s: string) => void): void {
