@@ -150,6 +150,30 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
     return res;
   }
 
+  // A task that changes nothing has nothing for the reviewer to test or the coder to build: the pinned commands alone decide,
+  // no agent runs, and a failure goes straight to a person because no agent could repair it.
+  if (task.verifyOnly) {
+    store.save(startAttempt(store.load(runId), task.id));
+    log.append({ type: "attempt", taskId: task.id, attempt: 1 });
+    const before = await snapshot(ws.path);
+    const results = await runCommands(ws.path, pinned, { timeoutMs: input.verifyTimeoutMs });
+    const touched = changedBetween(before, await snapshot(ws.path));
+    const failed = results.some((r) => !r.ok);
+    if (touched.length > 0) await revertPaths(ws, touched);
+    const problem = failed ? failureFeedback(results) : touched.length > 0 ? `a verify-only task may not change files, and the commands changed: ${touched.join(", ")} (reverted)` : "";
+    gate("verification", !problem, 1, problem.slice(0, 300), { failing: results.filter((r) => !r.ok).length, verifyOnly: true }, problem);
+    if (problem) {
+      const stopped = store.save(escalateRetries(store.load(runId), task.id, lastFailure, clock()));
+      log.append({ type: "escalated", ok: false, taskId: task.id, parent: lastFailureSeq, data: { reason: lastFailure.slice(0, 300) } });
+      return { status: "escalated", reason: stopped.reason ?? lastFailure, attempts: 1 };
+    }
+    markTaskDone(tasksFile, task.id);
+    const commit = await commitTask(ws, task);
+    store.save(completeTask(store.load(runId), task.id));
+    log.append({ type: "task.done", ok: true, taskId: task.id, attempt: 1, data: { commit, verifyOnly: true } });
+    return { status: "done", commit, attempts: 1 };
+  }
+
   try {
     for (;;) {
       let run = store.load(runId);

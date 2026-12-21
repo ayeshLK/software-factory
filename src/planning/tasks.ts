@@ -19,16 +19,21 @@ export interface ParsedTask {
   description: string;
   done: boolean;
   dependsOn: string[];
+  /** Marked `(verify-only)`: changes nothing, and is judged by the pinned commands alone. */
+  verifyOnly: boolean;
   /** 1-based line in tasks.md. */
   line: number;
 }
 
 const TASK_LINE = /^- \[( |x|X)\] (\S+) (.*)$/;
 const DEPENDS = /\s*\(depends:\s*([^)]*)\)\s*$/i;
+const VERIFY_ONLY = /\s*\(verify-only\)\s*$/i;
 
 /**
  * Parse tasks.md checkbox lines (`- [ ] 1.1 description`). A task depends on the one before it unless the line
- * ends with `(depends: 1.1, 1.2)` or `(depends: none)`, which is how independent tasks are declared.
+ * ends with `(depends: 1.1, 1.2)` or `(depends: none)`, which is how independent tasks are declared. A trailing
+ * `(verify-only)`, before or after the depends marker, declares a task that changes nothing and only needs the pinned
+ * commands to pass.
  */
 export function parseTasks(text: string): ParsedTask[] {
   const tasks: ParsedTask[] = [];
@@ -37,8 +42,12 @@ export function parseTasks(text: string): ParsedTask[] {
     if (!m) return;
     let description = m[3]!.trim();
     let dependsOn: string[] | undefined;
-    const d = DEPENDS.exec(description);
-    if (d) {
+    let verifyOnly = false;
+    for (;;) { // the trailing markers may come in either order
+      const v = VERIFY_ONLY.exec(description);
+      if (v) { description = description.slice(0, v.index).trim(); verifyOnly = true; continue; }
+      const d = DEPENDS.exec(description);
+      if (!d) break;
       description = description.slice(0, d.index).trim();
       const list = d[1]!.trim();
       dependsOn = /^none$/i.test(list) || list === "" ? [] : list.split(/[,\s]+/).filter(Boolean);
@@ -48,6 +57,7 @@ export function parseTasks(text: string): ParsedTask[] {
       description,
       done: m[1] !== " ",
       dependsOn: dependsOn ?? (tasks.length > 0 ? [tasks[tasks.length - 1]!.id] : []),
+      verifyOnly,
       line: i + 1,
     });
   });

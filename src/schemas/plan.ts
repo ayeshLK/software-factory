@@ -37,6 +37,8 @@ export const PlanTaskSchema = z.object({
   id: Id,
   description: z.string().min(1),
   dependsOn: z.array(Id).default([]),
+  /** Changes nothing; judged by the pinned commands alone, with no agent steps. */
+  verifyOnly: z.boolean().default(false),
 });
 
 export const VerificationCommandSchema = z.object({

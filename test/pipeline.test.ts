@@ -205,6 +205,51 @@ describe("task pipeline: red, green, review", () => {
   });
 });
 
+describe("verification-only tasks", () => {
+  const verifyOnly = (t: Awaited<ReturnType<typeof setup>>) => ({ ...t.plan.tasks[0]!, verifyOnly: true });
+  const runVerifyOnly = (t: Awaited<ReturnType<typeof setup>>, a: ReturnType<typeof agents>) =>
+    runTask({ store: t.store, runId: t.runId, workspace: t.ws, plan: t.plan, task: verifyOnly(t), coder: a.coder, reviewer: a.reviewer, budgets: BudgetsSchema.parse({ maxRetriesPerTask: 3 }), log: t.log });
+
+  it("passes on the pinned commands alone, ticks the task and makes no agent call", async () => {
+    const t = await setup();
+    const a = agents({});
+    const out = await runVerifyOnly(t, a);
+    expect(out).toMatchObject({ status: "done", attempts: 1 });
+    expect(a.counts).toEqual({ verify: 0, code: 0, review: 0 });
+    expect(t.run().tasks.find((x) => x.id === t.plan.tasks[0]!.id)).toMatchObject({ status: "done" });
+    expect(t.events().filter((e) => e.type === "step")).toHaveLength(0);
+    expect(readFileSync(join(changeDir(t.ws.path, "add-slugify"), "tasks.md"), "utf8")).toContain("- [x] 1.1");
+  });
+
+  it("waits for a person at once when a pinned command fails, without retries or agent calls", async () => {
+    const t = await setup();
+    write(t.ws.path, "test/red.test.js", "require('node:test')('red', () => { throw new Error('red'); });\n");
+    const a = agents({});
+    const out = await runVerifyOnly(t, a);
+    expect(out.status).toBe("escalated");
+    expect(a.counts).toEqual({ verify: 0, code: 0, review: 0 });
+    expect(t.run()).toMatchObject({ state: "awaiting_human", resumeTo: "building" });
+    expect(t.gates("verification")).toEqual([false]);
+    expect(t.events().filter((e) => e.type === "attempt")).toHaveLength(1);
+  });
+
+  it("reverts and stops when the pinned commands change files, since a verify-only task changes nothing", async () => {
+    const t = await setup();
+    write(t.ws.path, "test/touch.test.js", "require('node:test')('touch', () => { require('node:fs').writeFileSync('generated.txt', 'x'); });\n");
+    const out = await runVerifyOnly(t, agents({}));
+    expect(out.status).toBe("escalated");
+    expect(out.status === "escalated" && out.reason).toContain("may not change files");
+    expect(existsSync(join(t.ws.path, "generated.txt"))).toBe(false);
+  });
+
+  it("does not let the marker skip tests for real work: the final check still needs every scenario claimed", async () => {
+    const t = await setup();
+    const out = await checkFinalTraceability(t.plan, t.ws.path, { planDir: "openspec" }, { ok: true, output: "" });
+    expect(out.ok).toBe(false);
+    expect(out.unclaimed).toHaveLength(4);
+  });
+});
+
 describe("final traceability and verdicts", () => {
   it("requires every plan scenario to be claimed by some test before shipping", async () => {
     const t = await setup();
