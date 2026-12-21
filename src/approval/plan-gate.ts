@@ -67,6 +67,7 @@ export function summarizePlan(runPlan: ReturnType<typeof parsePlanDir>["plan"] &
     `Plan: ${runPlan.name}`,
     runPlan.purpose,
     "",
+    ...(runPlan.brief === undefined ? [] : ["Requirements Brief:", runPlan.brief, ""]),
     `Declared risk: ${runPlan.risk}`,
     `${runPlan.requirements.length} requirement(s), ${scenarios} scenario(s)`,
     "Tasks:",

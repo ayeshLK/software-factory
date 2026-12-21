@@ -130,6 +130,7 @@ export function parsePlanDir(changeDir: string): ParsedPlan {
 
   const proposal = read("proposal.md");
   const purpose = proposal ? section(proposal, "Why") : undefined;
+  const brief = proposal ? section(proposal, "Requirements Brief") : undefined;
   if (!purpose) problems.push("proposal.md: missing a '## Why' section (the plan's purpose)");
 
   const requirements: { id: string; name: string; text: string; scenarios: { id: string; name: string; when: string; then: string }[] }[] = [];
@@ -170,6 +171,7 @@ export function parsePlanDir(changeDir: string): ParsedPlan {
   if (problems.length > 0) return { problems };
   const parsed = PlanSchema.safeParse({
     version: 1, name, purpose, requirements, risk, verificationCommands, assumptions,
+    ...(brief === undefined ? {} : { brief }),
     tasks: tasks.map((t) => ({ id: t.id, description: t.description, dependsOn: t.dependsOn })),
   });
   if (!parsed.success) {

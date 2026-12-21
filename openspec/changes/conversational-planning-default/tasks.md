@@ -10,4 +10,4 @@
 
 ## 3. Requirements brief in the plan
 
-- [ ] 3.1 Parse an optional `## Requirements Brief` section from `proposal.md` into an optional `brief` on the plan and show it in the plan-gate summary after the purpose; verified by planning-format tests for plans with and without a brief, a plan-gate summary test, and the planner conformance fixtures still passing (depends: none)
+- [x] 3.1 Parse an optional `## Requirements Brief` section from `proposal.md` into an optional `brief` on the plan and show it in the plan-gate summary after the purpose; verified by planning-format tests for plans with and without a brief, a plan-gate summary test, and the planner conformance fixtures still passing (depends: none)
