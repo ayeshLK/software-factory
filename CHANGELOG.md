@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.0](https://github.com/ayeshLK/software-factory/compare/v0.3.0...v0.4.0) (2026-12-21)
+
+
+### Features
+
+* **cli:** improving software-factory CLI to support a Chat UI ([#28](https://github.com/ayeshLK/software-factory/issues/28)) ([d7b44be](https://github.com/ayeshLK/software-factory/commit/d7b44be41e5d833f993d8d66fdb3d8280f466b9a))
+
+
+### Bug Fixes
+
+* **verify:** let existing tests cover scenarios a plan carries forward ([#30](https://github.com/ayeshLK/software-factory/issues/30)) ([caee8df](https://github.com/ayeshLK/software-factory/commit/caee8df27b9eb4555419b020bf2c5dcf96ed1fda))
+
 ## [0.3.0](https://github.com/ayeshLK/software-factory/compare/v0.2.1...v0.3.0) (2026-12-21)
 
 
