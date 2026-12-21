@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/ayeshLK/software-factory/compare/v0.4.0...v0.5.0) (2026-12-21)
+
+
+### Features
+
+* **cli:** improve the control-plane UI ([#33](https://github.com/ayeshLK/software-factory/issues/33)) ([22e4729](https://github.com/ayeshLK/software-factory/commit/22e47290728fb2769803104e03e7d875384dbe76))
+
 ## [0.4.0](https://github.com/ayeshLK/software-factory/compare/v0.3.0...v0.4.0) (2026-12-21)
 
 
