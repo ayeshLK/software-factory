@@ -1,7 +1,7 @@
 ## 1. Planning mode selection
 
 - [x] 1.1 Add the `planning` configuration section with `mode` (`"interactive"` | `"headless"`, default `"interactive"`), merged by section, and document it in the configuration reference; verified by config tests for the default, a valid value, an invalid value naming `planning.mode`, and by `test/docs.test.ts` passing (depends: none)
-- [ ] 1.2 Resolve the planning mode in the CLI and orchestrator: add `--headless`, reject `--interactive --headless`, inject terminal detection through `CliEnv` (real entry point uses stdin/stdout TTY), apply flag > config > default, error on `--interactive` without a terminal, fall back to headless with a notice and a `plan.mode` trace event otherwise, apply the same fallback on re-plan, and update help text and README usage; verified by CLI tests for every scenario in "Conversational planning by default" and "Headless fallback without a terminal", with the existing CLI tests passing unchanged (depends: 1.1)
+- [x] 1.2 Resolve the planning mode in the CLI and orchestrator: add `--headless`, reject `--interactive --headless`, inject terminal detection through `CliEnv` (real entry point uses stdin/stdout TTY), apply flag > config > default, error on `--interactive` without a terminal, fall back to headless with a notice and a `plan.mode` trace event otherwise, apply the same fallback on re-plan, and update help text and README usage; verified by CLI tests for every scenario in "Conversational planning by default" and "Headless fallback without a terminal", with the existing CLI tests passing unchanged (depends: 1.1)
 
 ## 2. Discovery-first planner prompts
 
