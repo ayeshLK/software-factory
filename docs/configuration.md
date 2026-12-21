@@ -279,6 +279,21 @@ Each run keeps a content-light event log, evidence files for failing gates and t
 
 Redaction removes recognisable secrets (private keys, AWS, GitHub and Slack tokens, `sk-` keys, JWTs, bearer tokens), values of `name = value` pairs whose name looks secret, the values of environment variables with secret-looking names or named in `redactEnv`, and anything matching `redactPatterns` (regular expressions). It is best effort: skim a bundle before you share it.
 
+## Suggestions
+
+Run `software-factory report --suggest` to see tuning suggestions after the aggregate report. The option covers all runs in the repository. Each suggestion shows the numbers and run IDs behind it. The command uses trace metadata and prints advice for you to review and apply by hand.
+
+| Rule | When it appears | How to act on it |
+|---|---|---|
+| Low first-pass rate | A role step passes on the first attempt in fewer than 50% of at least 5 units of work, using the same units as the aggregate report. | Use the per-binding rates to compare observed models and harnesses. Try a different role binding or add project context to the named prompt file. |
+| Recurring gate failure | The same gate fails in at least 3 distinct runs. | Review those failures and add guidance for the responsible step in its prompt file. |
+| Prompt change effect | The first-pass rate rises or drops by at least 20 percentage points across a role or additions layer change, with at least 3 units on each side. | Use the reported date to find the edit and review which guidance to keep or revise. |
+| Cheaper model hint | A role step passes on the first attempt in at least 80% of at least 5 units and accounts for at least 50% of reported cost. Calls without cost are excluded and counted. | Treat this as a low-confidence hint. Try a cheaper model and compare its first-pass rate and reported cost on later runs. |
+
+Binding snippets show the settings observed in the run history. To try a change, edit the matching entry under `roles` in `.software-factory/config.json`. Suggested prompt paths use `.software-factory/prompts/`. If you set `risk.promptDir`, look for the named file in that directory.
+
+The section reports “not enough run history yet” until there are at least 3 runs or 5 units of work for one role step. When a rule can be evaluated and none trigger, it reports “no suggestions”.
+
 ## Environment
 
 Agents and verification commands run with an allow-list environment: the basics (`PATH`, `HOME`, locale, temp dirs, proxy and CA settings) and only the credentials of the harness being run. Your other secrets (cloud keys, `GITHUB_TOKEN`, and so on) are not passed. Opening the pull request uses your own `gh` login, outside the agents.
