@@ -233,15 +233,28 @@ describe("final traceability and verdicts", () => {
     expect(scoped.problems).toEqual([]);
   });
 
-  it("does not let a claim in an untouched file satisfy a plan scenario", async () => {
+  it("lets a claim in an untouched file satisfy a plan scenario the run carries forward", async () => {
     const t = await setup();
-    write(t.ws.path, "test/old.test.js", "// scenario: truncate-by-words/invalid-limit\n");
+    write(t.ws.path, "test/old.test.js", "// scenario: truncate-by-words/invalid-limit, old-feature/long-gone\n");
     await sh(t.ws.path, ["add", "-A"]);
     await sh(t.ws.path, ["commit", "-qm", "earlier work"]);
     const base = await sh(t.ws.path, ["rev-parse", "HEAD"]);
     write(t.ws.path, "test/slugify.test.js", GOOD_TEST);
-    const scoped = await checkFinalTraceability(t.plan, t.ws.path, { planDir: "openspec" }, { ok: true, output: "" }, base);
-    expect(scoped.unclaimed).toContain("truncate-by-words/invalid-limit");
+    write(t.ws.path, "test/truncate.test.js", "// scenario: truncate-by-words/text-longer-than-the-limit\n");
+    const out = await checkFinalTraceability(t.plan, t.ws.path, { planDir: "openspec" }, { ok: true, output: "" }, base);
+    expect(out.problems).toEqual([]); // the unknown id in the untouched file is not judged
+    expect(out.existingOnly).toEqual(["truncate-by-words/invalid-limit"]);
+  });
+
+  it("still reports a scenario that no test anywhere claims", async () => {
+    const t = await setup();
+    write(t.ws.path, "test/old.test.js", "// scenario: old-feature/long-gone\n");
+    await sh(t.ws.path, ["add", "-A"]);
+    await sh(t.ws.path, ["commit", "-qm", "earlier work"]);
+    const base = await sh(t.ws.path, ["rev-parse", "HEAD"]);
+    write(t.ws.path, "test/slugify.test.js", GOOD_TEST);
+    const out = await checkFinalTraceability(t.plan, t.ws.path, { planDir: "openspec" }, { ok: true, output: "" }, base);
+    expect(out.unclaimed).toEqual(["truncate-by-words/invalid-limit", "truncate-by-words/text-longer-than-the-limit"]);
   });
 
   it("parses the reviewer's verdict and reports why an unusable one is unusable", () => {
