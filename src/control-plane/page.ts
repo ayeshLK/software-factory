@@ -159,10 +159,12 @@ export const dashboardPage = `<!doctype html>
       display: flex; align-items: center; justify-content: space-between; gap: 1rem;
       background: var(--card); padding: 1rem; border-bottom: 1px solid var(--border);
     }
+    #detail-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
     .panel-scroll { overflow: auto; }
     .panel-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 15rem); }
     .panel-main, .metadata { display: grid; align-content: start; gap: 1rem; padding: 1rem; }
     .panel-main section { display: grid; gap: .5rem; }
+    .detail-identity { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
     .metadata { background: var(--card); border-inline-start: 1px solid var(--border); }
     .full-text { white-space: pre-wrap; }
     .detail-list li {
@@ -208,7 +210,7 @@ export const dashboardPage = `<!doctype html>
       <h2 id="detail-title">Run details</h2>
       <input id="detail-close" class="action" type="button" value="Close">
     </header>
-    <div id="detail-scroll" class="panel-scroll">
+    <div id="detail-scroll" class="panel-scroll" role="region" aria-label="Run details" tabindex="0">
       <p id="detail-status" class="status" role="status"></p>
       <div id="detail-content" class="panel-grid" hidden>
         <div id="detail-main" class="panel-main"></div>
@@ -233,7 +235,7 @@ const dashboard = document.querySelector("#dashboard");
 const status = document.querySelector("#status");
 const filter = document.querySelector("#filter");
 const board = document.querySelector("#board");
-const panel = document.querySelector("#details");
+const panel = document.querySelector('#details[aria-modal="true"]');
 const backdrop = document.querySelector("#backdrop");
 const closeButton = document.querySelector("#detail-close");
 const scrollArea = document.querySelector("#detail-scroll");
@@ -243,6 +245,7 @@ const detailContent = document.querySelector("#detail-content");
 const detailMain = document.querySelector("#detail-main");
 const metadata = document.querySelector("#detail-metadata");
 const commandTemplate = document.querySelector("#decision-commands");
+const detailControls = "button, a[href], input[type=button], [tabindex='0']";
 const eventMarkers = new Map(Object.entries({
   gate: "M12 3l8 3v5c0 5-3 8-8 10-5-2-8-5-8-10V6z",
   step: "M13 2L5 14h6l-1 8 9-12h-6z",
@@ -250,10 +253,15 @@ const eventMarkers = new Map(Object.entries({
   run: "M4 12h15m-6-6 6 6-6 6",
 }));
 
-let { token, run: openId } = parseFragment(location.hash);
+const initialFragment = parseFragment(location.hash);
+let token = initialFragment.token;
+let openId = null;
+let openerId = null;
 let runs = [];
 let cards = new Map();
 let detailRequest = 0;
+let loadingDetails = false;
+let detailScrollTop = 0;
 let refreshing = false;
 
 async function read(path) {
@@ -263,9 +271,10 @@ async function read(path) {
     redirect: "error",
   });
   if (!response.ok) {
-    throw new Error(response.status === 401
+    const message = response.status === 401
       ? "Open the dashboard address printed by the running serve command."
-      : "The server could not load this data.");
+      : "The server could not load this data.";
+    throw Object.assign(new Error(message), { status: response.status });
   }
   return response.json();
 }
@@ -365,9 +374,18 @@ function card(run) {
   item.append(footer);
   if (run.state === "awaiting_human") item.append(commands(run.id));
 
-  title.addEventListener("click", () => showRun(run.id));
+  const openCard = () => {
+    openerId = run.id;
+    showRun(run.id);
+  };
+  title.addEventListener("click", openCard);
+  title.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    if (!event.repeat) openCard();
+  });
   item.addEventListener("click", (event) => {
-    if (!event.target.closest("button, a, .commands")) showRun(run.id);
+    if (!event.target.closest("button, a, .commands")) openCard();
   });
   return item;
 }
@@ -433,11 +451,12 @@ function eventRow(event) {
 }
 
 function fillDetails(run, trace) {
-  const top = scrollArea.scrollTop;
-  const focusable = "button, a[href], input";
-  const focusIndex = [...panel.querySelectorAll(focusable)].indexOf(document.activeElement);
+  if (!detailContent.hidden) detailScrollTop = scrollArea.scrollTop;
+  const focused = document.activeElement;
   const state = columnFor(run.state)?.name ?? run.state;
   detailTitle.textContent = runTitle({ id: run.id, request: run.idea });
+  const identity = element("p", "", "detail-identity");
+  identity.append(element("span", run.id, "muted"), element("span", state, "chip"));
 
   const tasks = element("ul", "", "detail-list");
   for (const task of run.tasks) {
@@ -448,9 +467,9 @@ function fillDetails(run, trace) {
     tasks.append(row);
   }
   const timeline = element("ol", "", "detail-list");
-  timeline.append(...trace.map(eventRow));
+  for (const event of trace) timeline.append(eventRow(event));
   detailMain.replaceChildren(
-    element("p", run.id + " · " + state, "muted"),
+    identity,
     section("Request", element("p", run.idea || "—", "full-text")),
     section("Reason", element("p", run.reason || "—", "full-text")),
   );
@@ -476,29 +495,43 @@ function fillDetails(run, trace) {
   metadata.replaceChildren(...fields.map(([label, value]) => {
     const pair = element("div");
     const dd = element("dd");
-    dd.append(value ?? "—");
+    dd.append(value === "" || value == null ? "—" : value);
     pair.append(element("dt", label), dd);
     return pair;
   }));
   detailContent.hidden = false;
-  if (focusIndex > 0) (panel.querySelectorAll(focusable)[focusIndex] ?? closeButton).focus({ preventScroll: true });
-  scrollArea.scrollTop = top;
+  if (focused && !focused.isConnected) {
+    const replacement = focused.matches("a[href]")
+      ? metadata.querySelector("a[href]")
+      : [...detailMain.querySelectorAll("button")].find(
+        (button) => button.getAttribute("aria-label") === focused.getAttribute("aria-label"),
+      );
+    (replacement ?? closeButton).focus({ preventScroll: true });
+  }
+  scrollArea.scrollTop = detailScrollTop;
 }
 
 async function loadDetails() {
-  if (!openId || !token) return;
-  const request = ++detailRequest;
+  if (!openId || !token || loadingDetails) return;
+  const request = detailRequest;
+  loadingDetails = true;
   const path = "/api/runs/" + encodeURIComponent(openId);
   try {
     const [run, trace] = await Promise.all([read(path), read(path + "/events")]);
     if (request !== detailRequest) return;
     fillDetails(run, trace);
     announce(detailStatus, "");
-  } catch {
+  } catch (error) {
     if (request !== detailRequest) return;
-    if (detailContent.contains(document.activeElement)) closeButton.focus();
-    detailContent.hidden = true;
+    if (error.status === 404) {
+      if (!detailContent.hidden) detailScrollTop = scrollArea.scrollTop;
+      if (detailContent.contains(document.activeElement)) closeButton.focus();
+      detailContent.hidden = true;
+      detailTitle.textContent = openId;
+    }
     announce(detailStatus, "This run could not be loaded.");
+  } finally {
+    if (request === detailRequest) loadingDetails = false;
   }
 }
 
@@ -511,17 +544,19 @@ function showRun(id, updateFragment = true) {
   }
 
   ++detailRequest;
+  loadingDetails = false;
   panel.hidden = backdrop.hidden = !id;
   dashboard.inert = Boolean(id);
   if (id) {
     detailTitle.textContent = id;
     detailContent.hidden = true;
     announce(detailStatus, token ? "Loading run details…" : "This run could not be loaded.");
-    scrollArea.scrollTop = 0;
+    detailScrollTop = scrollArea.scrollTop = 0;
     closeButton.focus();
     loadDetails();
   } else if (previousId) {
-    (cards.get(previousId)?.item.querySelector(".card-title") ?? filter).focus();
+    (cards.get(openerId ?? previousId)?.item.querySelector(".card-title") ?? filter).focus();
+    openerId = null;
   }
 }
 
@@ -533,7 +568,6 @@ async function refresh() {
   }
   refreshing = true;
   const currentToken = token;
-  const detail = loadDetails();
   try {
     const [list, report] = await Promise.all([read("/api/runs"), read("/api/report").catch(() => null)]);
     if (token !== currentToken) return;
@@ -546,7 +580,6 @@ async function refresh() {
   } catch (error) {
     if (token === currentToken) announce(status, error.message);
   } finally {
-    await detail;
     refreshing = false;
     if (token !== currentToken) refresh();
   }
@@ -562,10 +595,13 @@ document.addEventListener("keydown", (event) => {
     showRun(null);
   }
   if (event.key === "Tab") {
-    const controls = [...panel.querySelectorAll("button, a[href], input")].filter((node) => !node.closest("[hidden]"));
+    const controls = [...panel.querySelectorAll(detailControls)].filter((node) => !node.closest("[hidden]"));
     const first = controls[0];
     const last = controls.at(-1);
-    if (event.shiftKey && document.activeElement === first) {
+    if (!controls.includes(document.activeElement)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    } else if (event.shiftKey && document.activeElement === first) {
       event.preventDefault();
       last.focus();
     } else if (!event.shiftKey && document.activeElement === last) {
@@ -586,7 +622,10 @@ window.addEventListener("hashchange", () => {
     refresh();
   }
 });
-if (openId) showRun(openId, false);
+if (initialFragment.run) showRun(initialFragment.run, false);
 refresh();
-setInterval(refresh, 3000);
+setInterval(() => {
+  refresh();
+  loadDetails();
+}, 3000);
 `;

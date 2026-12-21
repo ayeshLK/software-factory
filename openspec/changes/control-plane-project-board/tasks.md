@@ -49,7 +49,7 @@
 
   Verified by `npm run test`, which runs the existing script checks (bearer token, `location.hash`, 3000 ms, no HTML-injection APIs) and the new assertions. (depends: 1.1, 2.1)
 
-- [ ] 3.2 Add the detail panel to the script:
+- [x] 3.2 Add the detail panel to the script:
   - **Opening and closing:** open on card click or Enter/Space. Close on Esc, the close button or a backdrop click, returning focus to the card. Keep Tab focus inside the panel while open.
   - **Fragment:** sync `run=<id>` in the fragment with `history.replaceState`, open from the fragment on load and on `hashchange`, and drop `run` on close while keeping `token`.
   - **Content:**
