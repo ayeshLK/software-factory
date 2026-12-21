@@ -57,8 +57,8 @@ export default tseslint.config(
     rules: { "no-restricted-imports": restrictImports() },
   },
   {
-    // The protected platform test uses a client to exercise the loopback listener.
-    files: ["test/platform.test.ts"],
+    // These tests use an HTTP client to exercise the loopback listener.
+    files: ["test/platform.test.ts", "test/control-plane-start.test.ts"],
     rules: { "no-restricted-imports": restrictImports(...processImports) },
   },
 );

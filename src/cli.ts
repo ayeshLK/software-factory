@@ -35,7 +35,7 @@ import { factoryDir, git } from "./workspace/git.js";
 import { archivePlan } from "./orchestrator/archive-plan.js";
 import { GhPullRequestClient, type PullRequestClient } from "./workspace/ship.js";
 
-export { listenForControlPlane } from "./control-plane/server.js";
+export { startControlPlane } from "./control-plane/server.js";
 
 interface Command {
   name: string;

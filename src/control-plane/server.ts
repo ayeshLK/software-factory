@@ -12,14 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { listen } from "../platform/http.js";
 import type { RunStore } from "../run/store.js";
 import { readEvents, summarizeRun } from "../trace/events.js";
 import { runFiles } from "../trace/paths.js";
 import { aggregate } from "../trace/report.js";
 import { dashboardCsp, dashboardPage, dashboardScript } from "./page.js";
-
-export { listen as listenForControlPlane } from "../platform/http.js";
 
 interface Request {
   method: string;
@@ -37,6 +36,25 @@ interface Response {
   status: number;
   headers: Record<string, string>;
   body: string;
+}
+
+export async function startControlPlane({ store, port }: { store: RunStore; port: number }) {
+  const token = randomBytes(32).toString("hex");
+  const context = { store, token, port };
+  const listener = await listen({
+    port,
+    handler: (request, response) => {
+      const { status, headers, body } = handle({
+        method: request.method ?? "",
+        path: request.url ?? "",
+        headers: request.headers,
+      }, context);
+      response.writeHead(status, headers);
+      response.end(body);
+    },
+  });
+  context.port = listener.port;
+  return { ...listener, token, url: `http://127.0.0.1:${listener.port}/#token=${token}` };
 }
 
 function authorized(header: string | string[] | undefined, token: string): boolean {
