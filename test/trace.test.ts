@@ -345,12 +345,21 @@ describe("reports", () => {
 });
 
 describe("local by default", () => {
-  it("has no network code: no network modules, no fetch, no HTTP dependencies", () => {
+  // scenario: no-network-use-of-its-own/source-inspection, no-network-use-of-its-own/no-network-dependencies, no-network-use-of-its-own/normal-run-opens-no-listener
+  it("has no network code except the loopback listener module, no fetch, no HTTP dependencies", () => {
     const sources = readdirSync("src", { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts")).map((f) => [f, readFileSync(join("src", f), "utf8")] as const);
-    const network = /from "node:(?:http|https|http2|net|tls|dgram|dns)"|\bfetch\(|XMLHttpRequest|new WebSocket|require\("https?"\)/;
+    const network = /from "node:(?:https|http2|net|tls|dgram|dns)"|from "(?:https?|http2|net|tls|dgram|dns)"|\bfetch\(|XMLHttpRequest|new WebSocket|require\("https?"\)/;
     expect(sources.filter(([, text]) => network.test(text)).map(([f]) => f)).toEqual([]);
+    const http = /from "(?:node:)?http"/;
+    expect(sources.filter(([, text]) => http.test(text)).map(([f]) => f.replaceAll("\\", "/"))).toEqual(["platform/http.ts"]);
     const pkg = JSON.parse(readFileSync("package.json", "utf8")) as { dependencies: Record<string, string> };
     expect(Object.keys(pkg.dependencies)).toEqual(["zod"]);
+    const importsListener = (re: RegExp) => sources.filter(([f, text]) => re.test(text) && f.replaceAll("\\", "/") !== "platform/http.ts").map(([f]) => f.replaceAll("\\", "/"));
+    const listenerUsers = importsListener(/platform\/http\.js"/);
+    expect(listenerUsers.length).toBeGreaterThan(0);
+    expect(listenerUsers.every((f) => f.startsWith("control-plane/"))).toBe(true);
+    const cpUsers = importsListener(/control-plane\/[\w./-]*\.js"/).filter((f) => !f.startsWith("control-plane/"));
+    expect(cpUsers).toEqual(["cli.ts"]);
   });
 
   it("starts only the programs it is meant to: git, gh, openspec, the two harnesses and the user's pinned commands", () => {

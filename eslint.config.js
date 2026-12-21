@@ -15,19 +15,25 @@
 import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 
-// Runtime-specific APIs (process spawning) must go through src/platform so a future
-// single-binary build, or a runtime switch, touches one module.
-const restrictedRuntimeImports = {
-  paths: [
-    { name: "node:child_process", message: "Use src/platform instead." },
-    { name: "child_process", message: "Use src/platform instead." },
-    // A normal run talks to no one but the harnesses and the git remote, which are separate programs.
-    ...["http", "https", "http2", "net", "tls", "dgram", "dns"].flatMap((m) => [
-      { name: `node:${m}`, message: "The factory makes no network calls of its own." },
-      { name: m, message: "The factory makes no network calls of its own." },
-    ]),
-  ],
+const processImports = ["node:child_process", "child_process"].map((name) => ({
+  name, message: "Use src/platform instead.",
+}));
+const httpImport = { name: "node:http", message: "Use src/platform/http.ts for loopback HTTP." };
+const networkImports = {
+  regex: "^(?:http|(?:node:)?(?:https|http2|net|tls|dgram|dns))(?:/|$)",
+  message: "The factory makes no network calls of its own.",
 };
+
+function restrictImports(...paths) {
+  return ["error", { paths, patterns: [networkImports] }];
+}
+
+function restrictNetworkGlobals(...names) {
+  return ["error", {
+    globals: names.map((name) => ({ name, message: "The factory makes no network calls of its own." })),
+    checkGlobalObject: true,
+  }];
+}
 
 export default tseslint.config(
   { ignores: ["dist/**", "node_modules/**", "coverage/**", "openspec/**"] },
@@ -39,14 +45,27 @@ export default tseslint.config(
     },
   },
   {
-    files: ["src/**/*.ts", "test/**/*.ts"],
     rules: {
-      "no-restricted-imports": ["error", restrictedRuntimeImports],
-      "no-restricted-globals": ["error", { name: "fetch", message: "The factory makes no network calls of its own." }],
+      "no-restricted-imports": restrictImports(...processImports, httpImport),
+      "no-restricted-globals": restrictNetworkGlobals("fetch", "XMLHttpRequest", "WebSocket"),
     },
   },
   {
-    files: ["src/platform/**/*.ts", "scripts/**/*.ts", "test/platform.test.ts"],
-    rules: { "no-restricted-imports": "off" },
+    files: ["src/platform/**/*.ts"],
+    rules: { "no-restricted-imports": restrictImports(httpImport) },
+  },
+  {
+    files: ["src/platform/http.ts"],
+    rules: { "no-restricted-imports": restrictImports() },
+  },
+  {
+    // These tests use an HTTP client to exercise the loopback listener.
+    files: ["test/platform.test.ts", "test/control-plane-start.test.ts"],
+    rules: { "no-restricted-imports": restrictImports(...processImports) },
+  },
+  {
+    // The CLI acceptance test uses fetch to exercise the loopback listener.
+    files: ["test/cli.test.ts"],
+    rules: { "no-restricted-globals": restrictNetworkGlobals("XMLHttpRequest", "WebSocket") },
   },
 );

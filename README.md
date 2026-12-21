@@ -69,6 +69,7 @@ software-factory run "add a slugify helper"    # plan, build, verify, review, op
 | `approve <run>` / `reject <run>` | Let a run that stopped for a person continue, or give up on it |
 | `resume <run>` | Continue an interrupted run |
 | `report [<run>] [--all]` | A run's timeline, or first-pass rate, failures per gate and cost across runs |
+| `serve [--port <n>]` | Serve a local, read-only dashboard for the repository's runs. See the [control-plane guide](docs/control-plane.md) |
 | `prompts show <role>` | Print the assembled prompt for a role, layer by layer |
 | `export <run>` / `archive <run>` | Write a redacted copy of a run |
 | `archive-plan <run>` | After the run's pull request has merged, archive its OpenSpec plan in a second pull request |

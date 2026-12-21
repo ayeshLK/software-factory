@@ -12,9 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { EventSchema, type FactoryEvent } from "../schemas/events.js";
+import { readEvents } from "./events.js";
 
 export type NewEvent = Omit<FactoryEvent, "seq" | "ts" | "runId" | "versions"> & {
   versions?: Partial<FactoryEvent["versions"]>;
@@ -56,10 +57,6 @@ export class EventLog {
   }
 
   read(): FactoryEvent[] {
-    if (!existsSync(this.path)) return [];
-    return readFileSync(this.path, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((l) => EventSchema.parse(JSON.parse(l)));
+    return readEvents(this.path);
   }
 }

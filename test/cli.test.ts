@@ -460,6 +460,68 @@ describe("init and errors", () => {
     expect(w.stderr()).toContain("not inside a git repository");
   });
 
+  /** Start `serve` and wait for its printed address; stop it with SIGINT afterwards. */
+  async function serving(w: World) {
+    const done = main(["serve", "--port", "0"], w.env());
+    const rx = /http:\/\/127\.0\.0\.1:(\d+)\/#token=([0-9A-Za-z_-]+)/;
+    for (let i = 0; i < 200 && !rx.test(w.stdout()); i++) await new Promise((r) => setTimeout(r, 25));
+    const m = rx.exec(w.stdout());
+    const stop = async () => { process.emit("SIGINT"); await done; };
+    return { m, port: m ? Number(m[1]) : 0, token: m?.[2] ?? "", done, stop };
+  }
+
+  it("serve: starts, prints its address and answers requests, without a harness config // scenario: serve-command/server-starts-and-prints-its-address, loopback-only/bound-address", async () => {
+    const w = await world({ withConfig: false });
+    covered.add("serve");
+    const s = await serving(w);
+    try {
+      expect(s.m).not.toBeNull();
+      expect(s.port).toBeGreaterThan(0);
+      const res = await fetch(`http://127.0.0.1:${s.port}/api/runs`, { headers: { authorization: `Bearer ${s.token}` } });
+      expect(res.status).toBe(200);
+    } finally {
+      await s.stop();
+    }
+  });
+
+  it("serve: a new token on every start // scenario: access-token/token-differs-between-starts", async () => {
+    const a = await serving(await world());
+    await a.stop();
+    const b = await serving(await world());
+    await b.stop();
+    expect(a.token.length).toBeGreaterThanOrEqual(22);
+    expect(a.token).not.toBe(b.token);
+  });
+
+  it("serve: invalid port is a usage error and starts no server // scenario: serve-command/invalid-port", async () => {
+    const w = await world();
+    for (const bad of ["abc", "-1", "65536", "1.5"]) {
+      w.clearOutput();
+      expect(await main(["serve", "--port", bad], w.env())).toBe(2);
+      expect(w.stderr()).not.toContain("unknown command");
+      expect(w.stderr()).toContain("port");
+    }
+    expect(w.stdout()).not.toContain("#token=");
+  });
+
+  it("serve: --host is refused // scenario: loopback-only/host-option-refused", async () => {
+    const w = await world();
+    expect(await main(["serve", "--host", "0.0.0.0", "--port", "0"], w.env())).toBe(2);
+    expect(w.stderr()).not.toContain("unknown command");
+    expect(w.stderr()).toContain("host");
+    expect(w.stdout()).not.toContain("#token=");
+  });
+
+  it("serve: is listed in help with usage and an example // scenario: serve-command/listed-in-help", async () => {
+    const w = await world();
+    expect(await main(["--help"], w.env())).toBe(0);
+    const out = w.stdout();
+    expect(out).toContain("serve");
+    expect(out).toContain("--port");
+    expect(out).toMatch(/software-factory serve/);
+    expect(COMMANDS.find((c) => c.name === "serve")?.example).toContain("serve");
+  });
+
   it("documents every command with an example, and every example was run above", () => {
     const text = helpText();
     for (const c of COMMANDS) {
