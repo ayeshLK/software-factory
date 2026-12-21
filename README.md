@@ -59,12 +59,14 @@ software-factory run "add a slugify helper"    # plan, build, verify, review, op
 
 `init` writes a starter file that binds the planner, coder and reviewer roles to a harness and model and sets an approval policy. Check both before your first run; `run --probe` makes a tiny call per binding to confirm each works. The plan is shown for your approval before any code is written. The optional [OpenSpec](https://github.com/Fission-AI/OpenSpec) CLI gives richer planning; without it the factory uses a built-in planner.
 
+Planning starts with a conversation by default when stdin and stdout are attached to a terminal. Use `--headless` or set `planning.mode` to `"headless"` to skip the conversation. Either mode flag overrides the configured setting. Without a terminal, interactive planning falls back to headless with a notice. If you explicitly pass `--interactive`, the command requires a terminal.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `init [--user]` | Write a starter config for the repository, or for you with `--user` |
-| `run "<request>"` | Plan, build, verify, review and open a pull request |
+| `run "<request>" [--interactive\|--headless]` | Plan, build, verify, review and open a pull request |
 | `status [<run>]` | Show one run, or list all runs |
 | `approve <run>` / `reject <run>` | Let a run that stopped for a person continue, or give up on it |
 | `resume <run>` | Continue an interrupted run |

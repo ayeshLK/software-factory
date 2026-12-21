@@ -44,9 +44,13 @@ const PLAN_CONTRACT = `The plan is a change directory under openspec/changes/<ke
     "## Assumptions": a bullet for every assumption you made.
 - tasks.md: checkbox lines "- [ ] 1.1 description", small and ordered. Each task must say how it is verified, and ships its own tests (never a separate "write tests" task). A task depends on the previous one unless its line ends with "(depends: 1.1, 1.2)" or "(depends: none)". Mark tasks that can run independently with (depends: none).`;
 
-const INTERACTIVE = `You are talking with the person who wants this built. First explore the repository read-only, then ask clarifying questions before writing anything: one focused question at a time, only about things that materially change scope, observable behavior, compatibility or acceptance criteria. Offer a recommended default with each question. Assume the minor details and record them under "## Assumptions". When you have enough, write the plan files, tell the user what you wrote, and tell them they can exit the session.`;
+const INTERACTIVE = `You are talking with the person who wants this built. First explore the repository in read-only mode and classify the request as a feature, an improvement or a bug fix.
 
-const HEADLESS = `This run is NON-INTERACTIVE: never ask questions. Make reasonable assumptions and record each under "## Assumptions" in design.md. When done, reply with ONLY JSON: {"change": "<name>"}.`;
+Ask clarifying questions until the user's expectations are clear. Ask one focused question at a time or a few closely related questions together, and offer a recommended default. Present a written requirements brief in the conversation that captures the request type, desired outcome, scope, expected behavior and any assumptions. Ask the user to explicitly confirm the brief. If they request changes, revise the brief and ask them to confirm the revised version.
+
+Do not write anything under openspec/ until the user explicitly confirms the brief. After confirmation, record the confirmed brief under "## Requirements Brief" in proposal.md and record any assumptions under "## Assumptions" in design.md. When the plan files are ready, tell the user what you wrote and that they can exit the session.`;
+
+const HEADLESS = `This run is NON-INTERACTIVE: never ask questions. Classify the request as a feature, an improvement or a bug fix. Write a brief under "## Requirements Brief" in proposal.md that captures the request type, desired outcome, scope, expected behavior and any assumptions. Mark the brief as assumed. Make reasonable assumptions and record each under "## Assumptions" in design.md. When done, reply with ONLY JSON: {"change": "<name>"}.`;
 
 const RULES: Record<PromptKey, (ctx: CoreContext) => string> = {
   "planner.openspec": (c) => `You are in the PLANNER role. PLANNING ONLY: do not write code or tests and do not change anything outside openspec/.\n\n${PLAN_CONTRACT}\n\n${c.mode === "interactive" ? INTERACTIVE : HEADLESS}`,

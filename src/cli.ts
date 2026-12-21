@@ -49,7 +49,7 @@ interface Command {
 
 export const COMMANDS: Command[] = [
   { name: "init", usage: "init [--user]", summary: "Write a starter .software-factory/config.json, or with --user ~/.software-factory/config.json (never overwrites).", example: "init" },
-  { name: "run", usage: "run \"<request>\" [--interactive] [--planner openspec|builtin] [--base <branch>] [--probe]", summary: "Plan, build, verify, review and open a pull request for a request.", example: "run \"add a slugify helper\"" },
+  { name: "run", usage: "run \"<request>\" [--interactive|--headless] [--planner openspec|builtin] [--base <branch>] [--probe]", summary: "Plan, build, verify, review and open a pull request for a request.", example: "run \"add a slugify helper\"" },
   { name: "resume", usage: "resume <run>", summary: "Continue a run that was interrupted.", example: "resume <run>" },
   { name: "status", usage: "status [<run>]", summary: "Show one run, or list all runs.", example: "status" },
   { name: "approve", usage: "approve <run>", summary: "Let a run that stopped for a person continue (retries are renewed).", example: "approve <run>" },
@@ -70,6 +70,8 @@ export function helpText(): string {
     "Usage: software-factory <command> [options]",
     "",
     ...COMMANDS.flatMap((c) => [`  ${c.usage.padEnd(width)}  ${c.summary}`, `  ${" ".repeat(width)}  e.g. software-factory ${c.example}`]),
+    "",
+    "Planning defaults to interactive with a terminal and headless without one. Use --interactive or --headless to override planning.mode.",
     "",
     "Options for every command: --repo <dir> (default: the current repository), --config <file> (default: .software-factory/config.json; your ~/.software-factory/config.json applies underneath)",
     "",
@@ -94,6 +96,7 @@ export interface CliEnv {
   stdout: { write(s: string): unknown };
   stderr: { write(s: string): unknown };
   stdin: NodeJS.ReadableStream;
+  terminal?: boolean;
   adapters?: AdapterSet;
   channel?: ApprovalChannel;
   prClient?: PullRequestClient;
@@ -135,7 +138,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       args: rest,
       allowPositionals: true,
       options: {
-        repo: { type: "string" }, config: { type: "string" }, interactive: { type: "boolean" }, planner: { type: "string" }, base: { type: "string" },
+        repo: { type: "string" }, config: { type: "string" }, interactive: { type: "boolean" }, headless: { type: "boolean" }, planner: { type: "string" }, base: { type: "string" },
         probe: { type: "boolean" }, reason: { type: "string" }, out: { type: "string" }, "include-sessions": { type: "boolean" }, all: { type: "boolean" },
         harness: { type: "string" }, "project-dir": { type: "string" }, "user-dir": { type: "string" }, user: { type: "boolean" },
       },
@@ -157,7 +160,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       return {
         repo, store, config: resolved.config, loosened: resolved.loosened, adapters: env.adapters ?? defaultAdapters(),
         channel: env.channel ?? new CliChannel({ input: env.stdin as NodeJS.ReadableStream & import("node:stream").Readable, output: env.stdout as unknown as import("node:stream").Writable }),
-        prClient: env.prClient ?? new GhPullRequestClient(), out, userPromptDir, verifyTimeoutMs: env.verifyTimeoutMs,
+        prClient: env.prClient ?? new GhPullRequestClient(), out, terminal: env.terminal, userPromptDir, verifyTimeoutMs: env.verifyTimeoutMs,
       };
     };
 
@@ -173,9 +176,12 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       case "run": {
         const idea = positionals.join(" ").trim();
         if (!idea) throw new UsageError(`usage: software-factory ${known.usage}`);
+        if (values.interactive && values.headless) throw new UsageError("choose either --interactive or --headless");
+        if (values.interactive && !env.terminal) throw new UsageError("--interactive requires a terminal; use --headless without one");
         if (values.planner && values.planner !== "openspec" && values.planner !== "builtin") throw new UsageError(`--planner must be openspec or builtin`);
         const run = await startRun(deps(), idea, {
-          mode: values.interactive ? "interactive" : "headless", planner: values.planner as "openspec" | "builtin" | undefined, baseBranch: values.base, probe: values.probe,
+          mode: values.interactive ? "interactive" : values.headless ? "headless" : undefined,
+          planner: values.planner as "openspec" | "builtin" | undefined, baseBranch: values.base, probe: values.probe,
         });
         return summarize(run, out);
       }
@@ -319,7 +325,10 @@ function summarize(run: import("./schemas/run.js").Run, out: (s: string) => void
 
 // Run as the entry point. `bin` links are symlinks, so compare real paths.
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  main(process.argv.slice(2), { cwd: process.cwd(), stdout: process.stdout, stderr: process.stderr, stdin: process.stdin }).then((code) => {
+  main(process.argv.slice(2), {
+    cwd: process.cwd(), stdout: process.stdout, stderr: process.stderr, stdin: process.stdin,
+    terminal: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+  }).then((code) => {
     process.exitCode = code;
   });
 }

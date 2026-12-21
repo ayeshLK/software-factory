@@ -56,6 +56,7 @@ export const PlanSchema = z
     version: z.literal(1),
     name: z.string().min(1),
     purpose: z.string().min(1),
+    brief: z.string().optional(),
     requirements: z.array(RequirementSchema).min(1),
     tasks: z.array(PlanTaskSchema).min(1),
     risk: RiskLevel,

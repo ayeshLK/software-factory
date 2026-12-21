@@ -48,6 +48,7 @@ export interface DriveDeps {
   prClient: PullRequestClient;
   /** Progress lines for the person at the terminal. */
   out?: (line: string) => void;
+  terminal?: boolean;
   clock?: () => Date;
   /** A directory of user prompt files; the per-user default when unset. */
   userPromptDir?: string;
@@ -86,7 +87,7 @@ export async function startRun(deps: DriveDeps, idea: string, options: StartOpti
   store.create(runId, []);
   const ws = await createWorkspace(deps.repo, runId, { baseBranch: options.baseBranch ?? config.baseBranch });
   store.setWorkspace(runId, ws);
-  store.patch(runId, { idea, planningMode: options.mode ?? "headless" });
+  store.patch(runId, { idea, planningMode: options.mode ?? config.planning.mode });
   const kind = (await selectPlanner(deps.repo, { override: options.planner, openspecBin: deps.openspecBin })).name;
   store.patch(runId, { plannerKind: kind });
   deps.out?.(`run ${runId}: branch ${ws.branch} from ${ws.baseBranch}, ${kind} planner`);
@@ -125,9 +126,16 @@ export async function drive(deps: DriveDeps, runId: string): Promise<Run> {
         const feedbackFile = join(files.dir, FEEDBACK);
         const feedback = existsSync(feedbackFile) ? readFileSync(feedbackFile, "utf8") : undefined;
         const b = binding("planner");
-        out(`planning with ${b.adapter.name} ${b.model} (${run.planningMode ?? "headless"})...`);
+        const requested = run.planningMode ?? "headless";
+        const mode = deps.terminal ? requested : "headless";
+        if (requested !== mode) {
+          log.append({ type: "plan.mode", data: { requested, used: mode, reason: "no-terminal" } });
+          store.patch(runId, { planningMode: mode });
+          out("Planning is headless because no terminal is attached.");
+        }
+        out(`planning with ${b.adapter.name} ${b.model} (${mode})...`);
         const res = await runPlanning({
-          idea: run.idea ?? "", workspace: ws.path, planner, adapter: b.adapter, model: b.model, mode: run.planningMode ?? "headless", feedback, log,
+          idea: run.idea ?? "", workspace: ws.path, planner, adapter: b.adapter, model: b.model, mode, feedback, log,
         });
         if (!res.ok) {
           store.move(runId, "awaiting_human", { reason: `planning failed (${res.reason}): ${res.problems.join("; ").slice(0, 600)}`, resumeTo: "planning" });
