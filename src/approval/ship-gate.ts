@@ -31,14 +31,19 @@ import { computeRisk, effectiveRisk, type RiskFacts } from "./risk.js";
 
 /** Read the facts about the finished change straight from git and the run record. No agent is consulted. */
 export async function collectRiskFacts(ws: Workspace, run: Run, reviewerConcerns: number): Promise<RiskFacts> {
+  const retries = run.tasks.reduce((n, t) => n + Math.max(0, t.attempts - 1), 0);
+  return { ...(await collectDiffFacts(ws)), retries, reviewerConcerns };
+}
+
+/** The facts that come from the branch's diff against its base. */
+export async function collectDiffFacts(ws: Workspace): Promise<Pick<RiskFacts, "changedPaths" | "diffLines">> {
   const names = await git(ws.path, ["diff", "--name-only", `${ws.baseCommit}..HEAD`]);
   const numstat = await git(ws.path, ["diff", "--numstat", `${ws.baseCommit}..HEAD`]);
   const diffLines = numstat.split("\n").filter(Boolean).reduce((n, l) => {
     const [add, del] = l.split("\t");
     return n + (Number(add) || 0) + (Number(del) || 0); // binary files show "-"
   }, 0);
-  const retries = run.tasks.reduce((n, t) => n + Math.max(0, t.attempts - 1), 0);
-  return { changedPaths: names.split("\n").filter(Boolean), diffLines, retries, reviewerConcerns };
+  return { changedPaths: names.split("\n").filter(Boolean), diffLines };
 }
 
 /** Concerns the reviewer attached to approvals during the run, counted from the trace. */
@@ -47,6 +52,43 @@ export function countReviewerConcerns(log: EventLog): number {
     const c = e.type === "task.done" ? e.data?.concerns : undefined;
     return n + (typeof c === "string" && c.trim() ? c.split(" | ").length : 0);
   }, 0);
+}
+
+export type ApprovalOutcome = { approved: true; approvers: string[] } | { approved: false; by: string; comment?: string };
+
+/**
+ * Ask the channel for `needed` different named people, one after another. An automated decision never counts,
+ * and the same person cannot count twice. The first rejection ends it.
+ */
+export async function collectApprovals(input: {
+  channel: ApprovalChannel;
+  log: EventLog;
+  runId: string;
+  needed: number;
+  title: string;
+  summary: string;
+  risk: { level: string; reasons: string[] };
+  advisory?: AdvisorySummary;
+}): Promise<ApprovalOutcome> {
+  const approvers: string[] = [];
+  for (let i = 0, misses = 0; i < input.needed; ) {
+    const request = { kind: "ship" as const, reviewerIndex: i };
+    const decision = await input.channel.request({
+      ...request, runId: input.runId, title: input.title, summary: input.summary,
+      risk: input.risk, advisory: input.advisory, alreadyApprovedBy: [...approvers],
+    });
+    const by = decision.by.trim();
+    if (decision.automated || !by) throw new Error("shipping needs a decision from a named person; an automated decision does not count");
+    recordDecision(input.log, request, decision);
+    if (!decision.approved) return { approved: false, by, comment: decision.comment };
+    if (approvers.some((a) => a.toLowerCase() === by.toLowerCase())) {
+      if (++misses >= 3) throw new Error(`a second, different reviewer is required; ${by} already approved`);
+      continue; // the same person cannot count twice
+    }
+    approvers.push(by);
+    i++;
+  }
+  return { approved: true, approvers };
 }
 
 export type ShipGateResult =
@@ -126,31 +168,18 @@ export async function shipGate(input: {
     ...(promptDiff ? ["", `Changes to ${input.riskConfig.promptDir}/ (these change what agents are told):`, promptDiff] : []),
   ].join("\n");
 
-  const approvers: string[] = [];
   if (needed === 0) {
     const decision: ApprovalDecision = { approved: true, by: "policy", at: clock().toISOString(), automated: true };
     recordDecision(log, { kind: "ship", reviewerIndex: 0 }, decision);
   } else {
     store.move(runId, "awaiting_human", { reason: `waiting for ${needed} human approval(s) to open the pull request (${effective.level} risk)`, resumeTo: "shipping" });
-    for (let i = 0, misses = 0; i < needed; ) {
-      const request = { kind: "ship" as const, reviewerIndex: i };
-      const decision = await channel.request({
-        ...request, runId, title: `Open a pull request for run ${runId}?`, summary: summaryText,
-        risk: { level: effective.level, reasons: effective.reasons.map((r) => r.why) }, advisory: input.advisory, alreadyApprovedBy: [...approvers],
-      });
-      const by = decision.by.trim();
-      if (decision.automated || !by) throw new Error("shipping needs a decision from a named person; an automated decision does not count");
-      recordDecision(log, request, decision);
-      if (!decision.approved) {
-        store.save({ ...store.load(runId), reason: `rejected by ${by}${decision.comment ? `: ${decision.comment}` : ""}`, resumeTo: "building" });
-        return { status: "rejected", by, comment: decision.comment };
-      }
-      if (approvers.some((a) => a.toLowerCase() === by.toLowerCase())) {
-        if (++misses >= 3) throw new Error(`a second, different reviewer is required; ${by} already approved`);
-        continue; // the same person cannot count twice
-      }
-      approvers.push(by);
-      i++;
+    const asked = await collectApprovals({
+      channel, log, runId, needed, title: `Open a pull request for run ${runId}?`, summary: summaryText,
+      risk: { level: effective.level, reasons: effective.reasons.map((r) => r.why) }, advisory: input.advisory,
+    });
+    if (!asked.approved) {
+      store.save({ ...store.load(runId), reason: `rejected by ${asked.by}${asked.comment ? `: ${asked.comment}` : ""}`, resumeTo: "building" });
+      return { status: "rejected", by: asked.by, comment: asked.comment };
     }
     store.resolveHuman(runId);
   }

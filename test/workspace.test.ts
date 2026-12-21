@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -21,7 +21,7 @@ import { abandonTask, completeTask, startAttempt } from "../src/run/tasks.js";
 import { PlanSchema } from "../src/schemas/plan.js";
 import { commitSubjects, commitTask, createWorkspace, detectBaseBranch, discardUncommitted, GitError, NotAGitRepositoryError, WorkspaceMissingError, reuseWorkspace } from "../src/workspace/git.js";
 import { resumeInWorkspace } from "../src/workspace/resume.js";
-import { buildPullRequestBody, ship, type PullRequestClient, type PullRequestRequest } from "../src/workspace/ship.js";
+import { buildPullRequestBody, GhPullRequestClient, ship, type PullRequestClient, type PullRequestRequest, type PullRequestState } from "../src/workspace/ship.js";
 import { addBareRemote, initRepo, put, sh } from "./support/git.js";
 
 describe("isolated worktree per run", () => {
@@ -88,6 +88,9 @@ class FakePrClient implements PullRequestClient {
   async create(r: PullRequestRequest): Promise<string> {
     this.requests.push(r);
     return "https://example.test/pr/1";
+  }
+  async state(): Promise<PullRequestState> {
+    return { state: "open" };
   }
 }
 
@@ -223,5 +226,61 @@ describe("resume maps to the worktree", () => {
     store.create("run1", [{ id: "T1", dependsOn: [] }]);
     store.save(abandonTask(store.load("run1"), "T1"));
     expect(store.resume("run1").tasks[0]?.status).toBe("abandoned");
+  });
+});
+
+describe("a workspace cut from the fetched remote base", () => {
+  it("starts from the remote's tip after a squash merge, which the local base branch has not pulled", async () => {
+    const repo = await initRepo();
+    const bare = await addBareRemote(repo);
+    await sh(repo, ["push", "-q", "-u", "origin", "main"]);
+    // Someone else squash-merges a pull request on the host.
+    const other = await initRepo();
+    await sh(other, ["remote", "add", "origin", bare]);
+    await sh(other, ["fetch", "-q", "origin"]);
+    await sh(other, ["reset", "-q", "--hard", "origin/main"]);
+    put(other, "merged.txt", "from the pull request\n");
+    await sh(other, ["add", "."]);
+    await sh(other, ["commit", "-qm", "squash: the pull request"]);
+    await sh(other, ["push", "-q", "origin", "main"]);
+    const tip = await sh(bare, ["rev-parse", "main"]);
+
+    const local = await createWorkspace(repo, "run1");
+    expect(local.baseCommit).not.toBe(tip); // the local main is behind
+
+    const ws = await createWorkspace(repo, "run1-archive", { fromRemote: true });
+    expect(ws).toMatchObject({ branch: "factory/run1-archive", baseBranch: "main", baseCommit: tip });
+    expect(existsSync(join(ws.path, "merged.txt"))).toBe(true);
+    expect(await sh(repo, ["rev-parse", "main"])).not.toBe(tip); // the user's branch was not moved
+  });
+});
+
+describe("reading a pull request's state", () => {
+  /** A `gh` that answers `pr view` with the given text and exit code. */
+  function withGh(answer: string, code = 0): () => void {
+    const dir = mkdtempSync(join(tmpdir(), "fakegh-"));
+    writeFileSync(join(dir, "gh"), `#!/bin/sh\n[ "$1 $2" = "pr view" ] || exit 9\nprintf '%s' '${answer}'${code ? ` >&2; exit ${code}` : ""}\n`);
+    chmodSync(join(dir, "gh"), 0o755);
+    const before = process.env.PATH;
+    process.env.PATH = `${dir}:${before}`;
+    return () => { process.env.PATH = before; };
+  }
+
+  it.each([["OPEN", "open"], ["MERGED", "merged"], ["CLOSED", "closed"]])("reads %s as %s", async (word, expected) => {
+    const restore = withGh(word);
+    try {
+      expect(await new GhPullRequestClient().state("https://example.test/pr/1", tmpdir())).toEqual({ state: expected });
+    } finally { restore(); }
+  });
+
+  it("reports an unreadable state, with the reason, when gh fails or says something unexpected", async () => {
+    let restore = withGh("not signed in", 1);
+    try {
+      expect(await new GhPullRequestClient().state("u", tmpdir())).toEqual({ state: "unreadable", reason: "not signed in" });
+    } finally { restore(); }
+    restore = withGh("DRAFT");
+    try {
+      expect(await new GhPullRequestClient().state("u", tmpdir())).toMatchObject({ state: "unreadable" });
+    } finally { restore(); }
   });
 });

@@ -47,6 +47,6 @@ export async function finishedRun(opts: { remote?: boolean; files?: Record<strin
   const plan = parsePlanDir(changeDir(f.ws.path, f.change)).plan!;
   const mainBefore = bare ? await sh(bare, ["rev-parse", "main"]).catch(() => "") : "";
   const calls: PullRequestRequest[] = [];
-  const client: PullRequestClient = { create: async (r) => (calls.push(r), "https://example.test/pr/1") };
+  const client: PullRequestClient = { create: async (r) => (calls.push(r), "https://example.test/pr/1"), state: async () => ({ state: "open" }) };
   return { ...f, plan, bare, calls, client, mainBefore, log: new EventLog(join(mkdtempSync(join(tmpdir(), "alog-")), "e.jsonl"), f.runId, { factory: "0.0.0" }) };
 }

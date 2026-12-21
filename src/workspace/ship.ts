@@ -25,9 +25,17 @@ export interface PullRequestRequest {
   base: string;
 }
 
-/** Opens a pull request. The default implementation uses the GitHub CLI; tests and other hosts supply their own. */
+/** Where a pull request stands. `unreadable` is any failure to find out, such as a missing or signed-out `gh`. */
+export type PullRequestState = { state: "open" | "merged" | "closed" } | { state: "unreadable"; reason: string };
+
+/**
+ * Opens a pull request and reads its state. The default implementation uses the GitHub CLI; tests and other hosts
+ * supply their own. It has no way to merge, by design.
+ */
 export interface PullRequestClient {
   create(request: PullRequestRequest): Promise<string>;
+  /** Read-only: ask the host whether the pull request at this URL is open, merged or closed. */
+  state(url: string, cwd: string): Promise<PullRequestState>;
 }
 
 export class GhPullRequestClient implements PullRequestClient {
@@ -35,6 +43,16 @@ export class GhPullRequestClient implements PullRequestClient {
     const out = await runCommand("gh", ["pr", "create", "--title", r.title, "--body", r.body, "--head", r.head, "--base", r.base], { cwd: r.cwd });
     if (out.code !== 0) throw new Error(`gh pr create failed: ${(out.stderr || out.stdout).trim()}`);
     return out.stdout.trim().split("\n").at(-1) ?? "";
+  }
+
+  async state(url: string, cwd: string): Promise<PullRequestState> {
+    const out = await runCommand("gh", ["pr", "view", url, "--json", "state", "--jq", ".state"], { cwd });
+    if (out.code !== 0) return { state: "unreadable", reason: (out.stderr || out.stdout).trim() || `gh exited with ${out.code}` };
+    const word = out.stdout.trim().toUpperCase();
+    if (word === "OPEN") return { state: "open" };
+    if (word === "MERGED") return { state: "merged" };
+    if (word === "CLOSED") return { state: "closed" };
+    return { state: "unreadable", reason: `unexpected pull request state "${out.stdout.trim()}"` };
   }
 }
 
@@ -81,17 +99,16 @@ export type ShipResult =
  * Never merges.
  */
 export async function ship(ws: Workspace, summary: ShipSummary, client: PullRequestClient, remote = "origin"): Promise<ShipResult> {
+  return openPullRequest(ws, { title: `factory: ${summary.plan.name}`, body: buildPullRequestBody(summary) }, client, remote);
+}
+
+/** Push the workspace's branch and open a pull request with this title and body, against the workspace's base branch. */
+export async function openPullRequest(ws: Workspace, content: { title: string; body: string }, client: PullRequestClient, remote = "origin"): Promise<ShipResult> {
   const remotes = (await git(ws.path, ["remote"])).split("\n").filter(Boolean);
   if (!remotes.includes(remote)) {
     return { status: "no_remote", message: `no remote "${remote}"; branch ${ws.branch} is left in ${ws.path}, no pull request opened` };
   }
   await git(ws.path, ["push", "-u", remote, ws.branch]);
-  const url = await client.create({
-    cwd: ws.path,
-    title: `factory: ${summary.plan.name}`,
-    body: buildPullRequestBody(summary),
-    head: ws.branch,
-    base: ws.baseBranch,
-  });
+  const url = await client.create({ cwd: ws.path, title: content.title, body: content.body, head: ws.branch, base: ws.baseBranch });
   return { status: "pr_opened", url };
 }
