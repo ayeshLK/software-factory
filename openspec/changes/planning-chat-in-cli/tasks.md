@@ -6,7 +6,7 @@
 ## 2. Harness chat turns
 
 - [x] 2.1 Add an optional `chatTurn(request, onText)` to `HarnessAdapter` and implement it for Claude Code (`-p --output-format stream-json` with partial messages, `--session-id` first and `--resume` after, same allow-list and system prompt), streaming text deltas, ignoring tool events, and returning the session ref, tokens and cost, with abort support; verified by adapter tests against a fake `claude` binary that emits recorded stream-json lines, asserting the arguments of the first and resumed turns, the order of streamed chunks, that tool text is excluded, and the returned metadata (depends: 1.1)
-- [ ] 2.2 Implement `chatTurn` for Codex (`exec --sandbox ... --json` first, `exec resume <thread_id> --json` after), emitting each completed agent message as a chunk and returning the thread ref and tokens with no cost; verified by adapter tests against a fake `codex` binary asserting the arguments of the first and resumed turns, the emitted chunks and the metadata (depends: 1.1)
+- [x] 2.2 Implement `chatTurn` for Codex (`exec --sandbox ... --json` first, `exec resume <thread_id> --json` after), emitting each completed agent message as a chunk and returning the thread ref and tokens with no cost; verified by adapter tests against a fake `codex` binary asserting the arguments of the first and resumed turns, the emitted chunks and the metadata (depends: 1.1)
 
 ## 3. Chat loop and planning
 
