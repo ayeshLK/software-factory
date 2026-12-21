@@ -122,6 +122,14 @@ export async function discardUncommitted(ws: Workspace): Promise<void> {
   await git(ws.path, ["clean", "-fdq"]);
 }
 
+/** A short identity of the branch as it stands: the head commit plus every uncommitted change. Equal fingerprints mean nothing was fixed in between. */
+export async function branchFingerprint(cwd: string): Promise<string> {
+  const head = await git(cwd, ["rev-parse", "HEAD"]);
+  const status = await git(cwd, ["status", "--porcelain"]);
+  const diff = await runCommand("git", ["diff", "HEAD"], { cwd });
+  return `${head.slice(0, 12)}-${createHash("sha256").update(status).update("\0").update(diff.stdout).digest("hex").slice(0, 12)}`;
+}
+
 /** Keep the partial work of an interrupted attempt recoverable (as a stash) while giving the retry a clean tree. */
 export async function stashInterrupted(ws: Workspace, label: string): Promise<boolean> {
   const dirty = await git(ws.path, ["status", "--porcelain"]);

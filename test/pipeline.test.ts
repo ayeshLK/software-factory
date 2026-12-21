@@ -218,6 +218,32 @@ describe("final traceability and verdicts", () => {
     expect(full.ok).toBe(true);
   });
 
+  it("ignores scenario claims in test files the run did not touch", async () => {
+    const t = await setup();
+    write(t.ws.path, "test/old.test.js", "// scenario: old-feature/long-gone, a-b/c\n");
+    await sh(t.ws.path, ["add", "-A"]);
+    await sh(t.ws.path, ["commit", "-qm", "earlier work"]);
+    const base = await sh(t.ws.path, ["rev-parse", "HEAD"]);
+    write(t.ws.path, "test/slugify.test.js", GOOD_TEST);
+    write(t.ws.path, "test/truncate.test.js", "// scenario: truncate-by-words/text-longer-than-the-limit, truncate-by-words/invalid-limit\n");
+    const rules = { planDir: "openspec" };
+    const all = await checkFinalTraceability(t.plan, t.ws.path, rules, { ok: true, output: "" });
+    expect(all.unknown).toEqual(["a-b/c", "old-feature/long-gone"]);
+    const scoped = await checkFinalTraceability(t.plan, t.ws.path, rules, { ok: true, output: "" }, base);
+    expect(scoped.problems).toEqual([]);
+  });
+
+  it("does not let a claim in an untouched file satisfy a plan scenario", async () => {
+    const t = await setup();
+    write(t.ws.path, "test/old.test.js", "// scenario: truncate-by-words/invalid-limit\n");
+    await sh(t.ws.path, ["add", "-A"]);
+    await sh(t.ws.path, ["commit", "-qm", "earlier work"]);
+    const base = await sh(t.ws.path, ["rev-parse", "HEAD"]);
+    write(t.ws.path, "test/slugify.test.js", GOOD_TEST);
+    const scoped = await checkFinalTraceability(t.plan, t.ws.path, { planDir: "openspec" }, { ok: true, output: "" }, base);
+    expect(scoped.unclaimed).toContain("truncate-by-words/invalid-limit");
+  });
+
   it("parses the reviewer's verdict and reports why an unusable one is unusable", () => {
     expect(parseVerdict('Sure.\n{"approve": false, "comments": "fix x", "concerns": ["a", 3]}')).toEqual({ approve: false, comments: "fix x", concerns: ["a"] });
     expect(parseVerdict("no json")).toContain("no JSON");

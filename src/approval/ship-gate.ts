@@ -24,7 +24,7 @@ import { runCommands } from "../verify/commands.js";
 import { failureFeedback } from "../verify/evaluate.js";
 import { checkFinalTraceability } from "../verify/traceability.js";
 import { ship, type PullRequestClient } from "../workspace/ship.js";
-import { git } from "../workspace/git.js";
+import { branchFingerprint, git } from "../workspace/git.js";
 import { recordDecision, type AdvisorySummary, type ApprovalChannel, type ApprovalDecision } from "./channel.js";
 import { actionFor, humansRequired } from "./policy.js";
 import { computeRisk, effectiveRisk, type RiskFacts } from "./risk.js";
@@ -136,7 +136,7 @@ export async function shipGate(input: {
   // Final proof on the branch that will be shipped, run by the factory.
   const results = await runCommands(ws.path, pinned, { timeoutMs: input.verifyTimeoutMs });
   const green = { ok: results.every((r) => r.ok), output: results.map((r) => r.output).join("\n") };
-  const trace = await checkFinalTraceability(plan, ws.path, rules, green);
+  const trace = await checkFinalTraceability(plan, ws.path, rules, green, ws.baseCommit);
   let evidenceRef: string | undefined;
   if (!green.ok && input.evidenceDir) {
     mkdirSync(input.evidenceDir, { recursive: true });
@@ -144,8 +144,10 @@ export async function shipGate(input: {
     evidenceRef = "evidence/final-verification.txt";
   }
   log.append({ type: "gate", gate: "final-verification", ok: green.ok, evidenceRef, data: { failing: results.filter((r) => !r.ok).map((r) => r.name).join(", ") } });
-  log.append({ type: "gate", gate: "final-traceability", ok: trace.ok });
-  if (!green.ok || !trace.ok) {
+  const blocked = !green.ok || !trace.ok;
+  // Recorded so that approving a run whose branch has not changed since can be refused: the same checks would fail again.
+  log.append({ type: "gate", gate: "final-traceability", ok: trace.ok, ...(blocked ? { data: { fingerprint: await branchFingerprint(ws.path) } } : {}) });
+  if (blocked) {
     const problems = [...results.filter((r) => !r.ok).map((r) => `${r.name} failed (exit ${r.exitCode})`), ...trace.problems];
     store.move(runId, "awaiting_human", { reason: `final checks failed: ${problems.join("; ")}`, resumeTo: "building" });
     return { status: "blocked", problems };

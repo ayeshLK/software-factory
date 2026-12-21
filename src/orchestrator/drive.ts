@@ -34,7 +34,7 @@ import type { Run } from "../schemas/run.js";
 import { EventLog } from "../trace/log.js";
 import { runFiles } from "../trace/paths.js";
 import { FACTORY_VERSION } from "../version.js";
-import { createWorkspace, discardUncommitted, reuseWorkspace, stashInterrupted } from "../workspace/git.js";
+import { branchFingerprint, createWorkspace, discardUncommitted, reuseWorkspace, stashInterrupted } from "../workspace/git.js";
 import { resumeInWorkspace } from "../workspace/resume.js";
 import type { PullRequestClient } from "../workspace/ship.js";
 
@@ -218,6 +218,8 @@ function finish(deps: DriveDeps, runId: string, log: EventLog): Run {
   return run;
 }
 
+const BLOCKED_HINT = "Approving alone will not help: the same checks would run again. Fix the problems on the run's branch and commit them, then approve; or reject the run.";
+
 async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullable<Run["workspace"]>, log: EventLog): Promise<Run | undefined> {
   const result: ShipGateResult = await shipGate({
     store: deps.store, runId, workspace: ws, plan, policy: deps.config.policy, riskConfig: deps.config.risk, channel: deps.channel, log,
@@ -232,7 +234,7 @@ async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullab
       out(`${result.message}`);
       return finish(deps, runId, log);
     case "blocked":
-      out(`the final checks failed, so nothing was shipped:\n${result.problems.map((p) => `  - ${p}`).join("\n")}`);
+      out(`the final checks failed, so nothing was shipped:\n${result.problems.map((p) => `  - ${p}`).join("\n")}\n${BLOCKED_HINT}`);
       return deps.store.load(runId);
     case "rejected":
       out(`not shipped: rejected by ${result.by}${result.comment ? `: ${result.comment}` : ""}`);
@@ -248,6 +250,9 @@ export async function approveAndContinue(deps: DriveDeps, runId: string): Promis
   const run = deps.store.load(runId);
   if (run.state !== "awaiting_human" || !run.resumeTo) throw new Error(`run ${runId} is ${run.state}; nothing is waiting for a person`);
   const restarting = run.tasks.filter((t) => t.status !== "done");
+  if (restarting.length === 0 && run.workspace && (await unchangedSinceBlocked(deps, run))) {
+    throw new Error(`run ${runId} is blocked by the final checks and its branch has not changed since, so approving would repeat the failure. ${BLOCKED_HINT}`);
+  }
   // Unfinished tasks start again from the last commit. Work a failed attempt left behind is stashed, not deleted; fixes a
   // person committed on the run's branch are kept. When every task is done (the run stopped at shipping), nothing is touched.
   if (restarting.length > 0 && run.workspace && (await stashInterrupted(await reuseWorkspace(run.workspace), `before approval of ${runId}`))) {
@@ -256,6 +261,16 @@ export async function approveAndContinue(deps: DriveDeps, runId: string): Promis
   deps.store.save({ ...run, tasks: run.tasks.map((t) => (t.status === "done" ? t : { ...t, status: "pending" as const, attempts: 0 })) });
   deps.store.resolveHuman(runId);
   return drive(deps, runId);
+}
+
+/** True when the last final check blocked the run and the branch still matches what was checked. */
+export async function unchangedSinceBlocked(deps: Pick<DriveDeps, "store">, run: Run): Promise<boolean> {
+  const log = new EventLog(runFiles(deps.store, run.id).events, run.id, { factory: FACTORY_VERSION });
+  const last = log.read().filter((e) => e.gate === "final-traceability").at(-1);
+  const recorded = last?.data?.fingerprint;
+  if (!last || typeof recorded !== "string") return false;
+  const ws = await reuseWorkspace(run.workspace!).catch(() => undefined);
+  return ws !== undefined && (await branchFingerprint(ws.path)) === recorded;
 }
 
 /** A person gives up on a run that stopped for them. The branch and the trace stay in place. */
