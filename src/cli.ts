@@ -13,12 +13,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { once } from "node:events";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 import { CliChannel, type ApprovalChannel } from "./approval/channel.js";
 import { ConfigError, factoryHome, PROJECT_DIR, resolveConfig, type ResolveOptions } from "./config/load.js";
+import { startControlPlane } from "./control-plane/server.js";
 import { defaultAdapters, type AdapterSet } from "./harness/preflight.js";
 import { approveAndContinue, rejectRun, resumeRun, startRun, StartError, type DriveDeps } from "./orchestrator/drive.js";
 import { HARNESS_VARIANTS } from "./prompts/core.js";
@@ -35,7 +37,7 @@ import { factoryDir, git } from "./workspace/git.js";
 import { archivePlan } from "./orchestrator/archive-plan.js";
 import { GhPullRequestClient, type PullRequestClient } from "./workspace/ship.js";
 
-export { startControlPlane } from "./control-plane/server.js";
+export { startControlPlane };
 
 interface Command {
   name: string;
@@ -57,6 +59,7 @@ export const COMMANDS: Command[] = [
   { name: "archive-plan", usage: "archive-plan <run>", summary: "After the run's pull request has merged, archive its OpenSpec plan on a fresh branch and open a pull request for it.", example: "archive-plan <run>" },
   { name: "archive", usage: "archive <run> [--include-sessions]", summary: "Keep a redacted copy of a finished run under the factory directory.", example: "archive <run>" },
   { name: "report", usage: "report [<run>] [--all]", summary: "A run's timeline, or first-pass rate, failures per gate and cost across runs.", example: "report --all" },
+  { name: "serve", usage: "serve [--port <n>]", summary: "Serve a read-only dashboard on loopback (default port 7420).", example: "serve --port 0" },
 ];
 
 export function helpText(): string {
@@ -97,6 +100,7 @@ export interface CliEnv {
   userPromptDir?: string;
   parentEnv?: NodeJS.ProcessEnv;
   verifyTimeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 class UsageError extends Error {}
@@ -115,6 +119,18 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
     }
     const known = COMMANDS.find((c) => c.name === command);
     if (!known) throw new UsageError(`unknown command "${command}". Run with --help to see the commands.`);
+    if (command === "serve") {
+      const { values } = parseArgs({
+        args: rest,
+        options: { repo: { type: "string" }, config: { type: "string" }, port: { type: "string" } },
+      });
+      const port = values.port ?? "7420";
+      if (!/^\d+$/.test(port) || Number(port) > 65535) throw new UsageError("--port must be an integer from 0 to 65535");
+      const repo = await repoRoot(resolve(env.cwd, values.repo ?? "."));
+      const store = new RunStore(join(await factoryDir(repo), "runs"));
+      await serve(store, Number(port), out, env.signal);
+      return 0;
+    }
     const { values, positionals } = parseArgs({
       args: rest,
       allowPositionals: true,
@@ -231,12 +247,40 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
     }
     return 0;
   } catch (e) {
+    if (command === "serve" && e instanceof TypeError && "code" in e && String(e.code).startsWith("ERR_PARSE_ARGS_")) {
+      env.stderr.write(`${e.message}\n`);
+      return 2;
+    }
     if (e instanceof UsageError || e instanceof ConfigError || e instanceof PromptError || e instanceof StartError) {
       env.stderr.write(`${e.message}\n`);
       return e instanceof UsageError ? 2 : 1;
     }
     env.stderr.write(`error: ${e instanceof Error ? e.message : String(e)}\n`);
     return 1;
+  }
+}
+
+async function serve(store: RunStore, port: number, out: (s: string) => void, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return;
+  const shutdown = new AbortController();
+  const stopped = once(shutdown.signal, "abort");
+  const stop = () => shutdown.abort();
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+  signal?.addEventListener("abort", stop, { once: true });
+  try {
+    const server = await startControlPlane({ store, port });
+    try {
+      out(server.url);
+      out("Read-only dashboard. Use the CLI to approve or reject runs.");
+      await stopped;
+    } finally {
+      await server.close();
+    }
+  } finally {
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
+    signal?.removeEventListener("abort", stop);
   }
 }
 

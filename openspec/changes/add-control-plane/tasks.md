@@ -11,5 +11,5 @@
 
 ## 3. CLI and docs
 
-- [ ] 3.1 Add the `serve [--port <n>]` command to `src/cli.ts` (default 7420, integer 0–65535 else usage error, unknown `--host` is a usage error, prints `http://127.0.0.1:<port>/#token=<token>` and a read-only note, works without a harness config, stops on SIGINT/SIGTERM or a test hook in `CliEnv`). Verified by `test/cli.test.ts` cases for the Serve command and Loopback only scenarios, including `--help` listing `serve` (depends: 2.4)
+- [x] 3.1 Add the `serve [--port <n>]` command to `src/cli.ts` (default 7420, integer 0–65535 else usage error, unknown `--host` is a usage error, prints `http://127.0.0.1:<port>/#token=<token>` and a read-only note, works without a harness config, stops on SIGINT/SIGTERM or a test hook in `CliEnv`). Verified by `test/cli.test.ts` cases for the Serve command and Loopback only scenarios, including `--help` listing `serve` (depends: 2.4)
 - [ ] 3.2 Document the control plane: add `serve` to the README command table and write `docs/control-plane.md` (what it shows, loopback and token, read-only, approvals stay in the CLI); add a test in `test/docs.test.ts` that the README lists every command in `COMMANDS` and that `docs/control-plane.md` mentions `serve`, `127.0.0.1`, the token and that it is read-only. Verified by `npm run test` and `npm run ci` (depends: 3.1)
