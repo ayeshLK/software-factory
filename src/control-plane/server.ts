@@ -17,6 +17,7 @@ import type { RunStore } from "../run/store.js";
 import { readEvents, summarizeRun } from "../trace/events.js";
 import { runFiles } from "../trace/paths.js";
 import { aggregate } from "../trace/report.js";
+import { dashboardCsp, dashboardPage, dashboardScript } from "./page.js";
 
 export { listen as listenForControlPlane } from "../platform/http.js";
 
@@ -46,17 +47,19 @@ function authorized(header: string | string[] | undefined, token: string): boole
 }
 
 export function handle({ method, path: target, headers }: Request, { store, token, port }: Context): Response {
-  const json = (status: number, data: unknown, extraHeaders?: Record<string, string>): Response => ({
+  const respond = (status: number, contentType: string, body: string, extraHeaders?: Record<string, string>): Response => ({
     status,
     headers: {
-      "content-type": "application/json; charset=utf-8",
+      "content-type": `${contentType}; charset=utf-8`,
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
       "referrer-policy": "no-referrer",
       ...extraHeaders,
     },
-    body: method === "HEAD" ? "" : JSON.stringify(data),
+    body: method === "HEAD" ? "" : body,
   });
+  const json = (status: number, data: unknown, extraHeaders?: Record<string, string>) =>
+    respond(status, "application/json", method === "HEAD" ? "" : JSON.stringify(data), extraHeaders);
   const notFound = () => json(404, { error: "Not found" });
 
   if (method !== "GET" && method !== "HEAD") {
@@ -69,6 +72,9 @@ export function handle({ method, path: target, headers }: Request, { store, toke
   }
 
   const [path = ""] = target.split("?", 1);
+  const pageHeaders = { "content-security-policy": dashboardCsp };
+  if (path === "/") return respond(200, "text/html", dashboardPage, pageHeaders);
+  if (path === "/app.js") return respond(200, "text/javascript", dashboardScript, pageHeaders);
   if (path !== "/api" && !path.startsWith("/api/")) return notFound();
   if (!authorized(requestHeaders.authorization, token)) {
     return json(401, { error: "Unauthorized" }, { "www-authenticate": "Bearer" });
