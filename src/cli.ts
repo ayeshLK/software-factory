@@ -55,7 +55,7 @@ export const COMMANDS: Command[] = [
   { name: "status", usage: "status [<run>]", summary: "Show one run, or list all runs.", example: "status" },
   { name: "approve", usage: "approve <run>", summary: "Let a run that stopped for a person continue (retries are renewed).", example: "approve <run>" },
   { name: "reject", usage: "reject <run> [--reason <text>]", summary: "Give up on a run that stopped for a person. The branch and trace stay.", example: "reject <run> --reason \"not needed\"" },
-  { name: "prompts", usage: "prompts show <role> [--harness claude|codex]", summary: "Print the assembled prompt for a role, layer by layer.", example: "prompts show coder" },
+  { name: "prompts", usage: "prompts show <role> [--harness claude|codex] [--planning-ui chat|native]", summary: "Print the assembled prompt for a role, layer by layer.", example: "prompts show coder" },
   { name: "export", usage: "export <run> --out <dir> [--include-sessions]", summary: "Write a redacted copy of a run to a directory.", example: "export <run> --out ./bundle" },
   { name: "archive-plan", usage: "archive-plan <run>", summary: "After the run's pull request has merged, archive its OpenSpec plan on a fresh branch and open a pull request for it.", example: "archive-plan <run>" },
   { name: "archive", usage: "archive <run> [--include-sessions]", summary: "Keep a redacted copy of a finished run under the factory directory.", example: "archive <run>" },
@@ -148,7 +148,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
     });
     const uiFlag = values["planning-ui"];
     const planningUi = uiFlag === "chat" || uiFlag === "native" ? uiFlag : undefined;
-    if (command === "run" && uiFlag !== undefined && planningUi === undefined) {
+    if ((command === "run" || command === "prompts") && uiFlag !== undefined && planningUi === undefined) {
       throw new UsageError("--planning-ui must be chat or native");
     }
     const repo = await repoRoot(resolve(env.cwd, values.repo ?? "."));
@@ -228,7 +228,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
           projectDir: values["project-dir"] ?? join(repo, config?.risk.promptDir ?? join(PROJECT_DIR, "prompts")),
           allowReplace: config?.prompts.allowReplace,
         });
-        out(showPrompt(set, positionals[1], { harness: values.harness as Harness | undefined }));
+        out(showPrompt(set, positionals[1], { harness: values.harness as Harness | undefined, ui: planningUi }));
         return 0;
       }
       case "export": {
@@ -268,7 +268,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
     }
     return 0;
   } catch (e) {
-    if ((command === "serve" || (command === "run" && e instanceof Error && e.message.includes("--planning-ui"))) &&
+    if ((command === "serve" || ((command === "run" || command === "prompts") && e instanceof Error && e.message.includes("--planning-ui"))) &&
         e instanceof TypeError && "code" in e && String(e.code).startsWith("ERR_PARSE_ARGS_")) {
       env.stderr.write(`${e.message}\n`);
       return 2;

@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { assemble, renderLayers } from "./assemble.js";
+import { assemble, renderLayers, type AssembleInput } from "./assemble.js";
 import { isPromptKey, PROMPT_KEYS, type PromptKey } from "./core.js";
-import type { Harness, PromptSet } from "./load.js";
+import type { PromptSet } from "./load.js";
 
 /** `coder` is a key; `reviewer` and `planner` stand for each of their prompts. */
 export function expandRole(name: string): PromptKey[] {
@@ -25,13 +25,14 @@ export function expandRole(name: string): PromptKey[] {
 }
 
 /** Everything an agent in this role would be given, with layer boundaries. Run input appears as a placeholder. */
-export function showPrompt(set: PromptSet, name: string, options: { harness?: Harness; model?: string; mode?: "interactive" | "headless" } = {}): string {
+export function showPrompt(set: PromptSet, name: string, options: Pick<AssembleInput, "harness" | "model" | "mode" | "ui"> = {}): string {
   return expandRole(name)
     .map((key) => {
       const a = assemble(set, key, {
         harness: options.harness,
         model: options.model,
-        mode: options.mode ?? "headless",
+        mode: options.mode ?? (options.ui ? "interactive" : "headless"),
+        ui: options.ui,
         runInput: "<run input: the plan, the task, and any feedback or diff for this step>",
       });
       const notes = a.customizations.length ? `\nCustomizations in effect:\n${a.customizations.map((c) => `  - ${c}`).join("\n")}\n` : "";
