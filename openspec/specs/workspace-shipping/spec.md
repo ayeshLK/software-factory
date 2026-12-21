@@ -48,7 +48,7 @@ The factory SHALL create one commit for each task that completes its gates, with
 - **THEN** its uncommitted changes are not included in any commit
 
 ### Requirement: Pull request on ship
-When all tasks are done and the approval policy has been satisfied, the factory SHALL push the branch and open a pull request that summarizes the plan, the verification results and the effective risk.
+When all tasks are done and the approval policy has been satisfied, the factory SHALL push the branch and open a pull request that summarizes the plan, the verification results and the effective risk, and the pull request SHALL carry the approved plan unarchived.
 
 #### Scenario: Ship succeeds
 - **WHEN** the run reaches shipping with all tasks done
@@ -57,6 +57,10 @@ When all tasks are done and the approval policy has been satisfied, the factory 
 #### Scenario: No remote
 - **WHEN** the repository has no remote
 - **THEN** the factory leaves the branch in place and reports that no pull request could be opened
+
+#### Scenario: Plan stays in place
+- **WHEN** the run ships
+- **THEN** the approved plan is still under the active changes directory, no delta spec has been merged into the main specs, and shipping stopped for a person can be continued
 
 ### Requirement: Resume maps to the worktree
 Resuming a run SHALL reuse the run's worktree and branch.
