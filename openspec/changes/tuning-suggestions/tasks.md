@@ -11,7 +11,7 @@
 
 ## 2. Finish
 
-- [ ] 2.1 Run `npm run ci` and `openspec validate --specs --strict`, and confirm both pass.
+- [x] 2.1 Run `npm run ci` and `openspec validate --specs --strict`, and confirm both pass.
 
 ## Workflow follow-up
 
