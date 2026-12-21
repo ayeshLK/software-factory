@@ -5,7 +5,7 @@
 
 ## 2. Discovery-first planner prompts
 
-- [ ] 2.1 Rewrite the interactive planner rules in the core layer to require read-only exploration, classification as feature/improvement/bug fix, conversation until expectations are clear, a written requirements brief and explicit user confirmation before writing under `openspec/`, with the confirmed brief recorded as `## Requirements Brief` in `proposal.md`; update the headless rules to forbid questions and require classification and an assumed brief; verified by prompt tests for the scenarios in "Requirements discovery before writing the plan" (depends: none)
+- [x] 2.1 Rewrite the interactive planner rules in the core layer to require read-only exploration, classification as feature/improvement/bug fix, conversation until expectations are clear, a written requirements brief and explicit user confirmation before writing under `openspec/`, with the confirmed brief recorded as `## Requirements Brief` in `proposal.md`; update the headless rules to forbid questions and require classification and an assumed brief; verified by prompt tests for the scenarios in "Requirements discovery before writing the plan" (depends: none)
 - [ ] 2.2 Add the elicitation guidance to `assets/prompts/planner.builtin.md` and `assets/prompts/planner.openspec.md`: type-specific questions, play-back, concrete options with a recommended default, edge cases and failure modes, the problem behind the solution, and proactive suggestions; verified by a prompt test for "Elicitation guidance for the planner" covering both planners and by `npm run license:check` (depends: 2.1)
 
 ## 3. Requirements brief in the plan
