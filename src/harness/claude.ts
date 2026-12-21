@@ -43,6 +43,11 @@ interface ClaudeResult {
   subtype?: string;
 }
 
+interface ClaudeStreamEvent extends ClaudeResult {
+  type?: string;
+  event?: { type?: string; delta?: { type?: string; text?: string } };
+}
+
 export class ClaudeAdapter implements HarnessAdapter {
   readonly name = "claude" as const;
   private cachedVersion?: string;
@@ -57,9 +62,10 @@ export class ClaudeAdapter implements HarnessAdapter {
     return buildEnv(this.options.parentEnv ?? process.env, "claude", this.options.envAllow);
   }
 
-  async version(): Promise<string> {
+  async version(signal?: AbortSignal): Promise<string> {
     if (!this.cachedVersion) {
-      const r = await runCommand(this.bin, ["--version"], { env: this.env(), timeoutMs: 15_000 });
+      const r = await runCommand(this.bin, ["--version"], { env: this.env(), timeoutMs: 15_000, signal });
+      if (r.aborted) return "unknown";
       this.cachedVersion = r.stdout.trim() || "unknown";
     }
     return this.cachedVersion;
@@ -89,48 +95,80 @@ export class ClaudeAdapter implements HarnessAdapter {
     };
   }
 
-  async run(req: StepRequest): Promise<StepResult> {
+  run(req: StepRequest): Promise<StepResult> {
+    return this.print(req);
+  }
+
+  chatTurn(req: StepRequest, onText: (text: string) => void): Promise<StepResult> {
+    return this.print(req, onText);
+  }
+
+  private async print(req: StepRequest, onText?: (text: string) => void): Promise<StepResult> {
     const started = Date.now();
-    const harnessVersion = await this.version();
+    const harnessVersion = await this.version(req.signal);
     const cwd = realpathSync(req.cwd);
     const sessionId = req.resumeSessionId ?? req.sessionId ?? randomUUID();
-    let ref: SessionRef | null = { harness: "claude", sessionId, path: claudeLogPath(cwd, sessionId, this.options.home) };
+    let ref: SessionRef = { harness: "claude", sessionId, path: claudeLogPath(cwd, sessionId, this.options.home) };
     req.onSession?.(ref); // recorded before the process starts, so a crash or timeout still leaves a pointer
+    const updateSession = (id: string | undefined) => {
+      if (typeof id !== "string" || !id || id === ref.sessionId) return;
+      ref = { harness: "claude", sessionId: id, path: claudeLogPath(cwd, id, this.options.home) };
+      req.onSession?.(ref);
+    };
 
     const args = [
       "-p",
-      "--output-format", "json",
+      ...(onText ? ["--output-format", "stream-json", "--verbose", "--include-partial-messages"] : ["--output-format", "json"]),
       "--model", req.model,
       "--allowedTools", CLAUDE_TOOLS[req.privilege],
       "--append-system-prompt", req.system,
       ...(req.resumeSessionId ? ["--resume", req.resumeSessionId] : ["--session-id", sessionId]),
       ...(req.maxBudgetUsd ? ["--max-budget-usd", String(req.maxBudgetUsd)] : []),
     ];
-    const r = await runCommand(this.bin, args, { cwd, env: this.env(), input: req.prompt, timeoutMs: req.timeoutMs ?? 600_000 });
-
     let parsed: ClaudeResult | undefined;
-    try {
-      parsed = JSON.parse(r.stdout) as ClaudeResult;
-    } catch {
-      parsed = undefined;
+    const onStdoutLine = onText && ((line: string) => {
+      const e = parseJson<ClaudeStreamEvent>(line);
+      if (e?.type === "result") {
+        parsed = e;
+        updateSession(e.session_id);
+      } else if (e?.type === "system" && e.subtype === "init") {
+        updateSession(e.session_id);
+      } else if (e?.type === "stream_event" && e.event?.type === "content_block_delta") {
+        const delta = e.event.delta;
+        if (!req.signal?.aborted && delta?.type === "text_delta" && typeof delta.text === "string") {
+          onText(delta.text);
+        }
+      }
+    });
+    const r = await runCommand(this.bin, args, {
+      cwd, env: this.env(), input: req.prompt, timeoutMs: req.timeoutMs ?? 600_000, signal: req.signal, onStdoutLine,
+    });
+    if (!onText) {
+      parsed = parseJson<ClaudeResult>(r.stdout);
+      updateSession(parsed?.session_id);
     }
-    if (parsed?.session_id && parsed.session_id !== sessionId) {
-      ref = { harness: "claude", sessionId: parsed.session_id, path: claudeLogPath(cwd, parsed.session_id, this.options.home) };
-      req.onSession?.(ref);
-    }
-    const ok = r.code === 0 && !r.timedOut && parsed !== undefined && !parsed.is_error;
+    const ok = r.code === 0 && !r.timedOut && !r.aborted && parsed !== undefined && !parsed.is_error;
     return {
       ok,
       output: parsed?.result ?? "",
       exitCode: r.code,
       timedOut: r.timedOut,
-      error: ok ? undefined : describeFailure(r.timedOut, r.code, parsed, r.stderr, r.stdout),
+      error: ok ? undefined : r.aborted ? "claude aborted" : describeFailure(r.timedOut, r.code, parsed, r.stderr, onText ? "" : r.stdout),
       sessionRef: ref,
       costUsd: parsed?.total_cost_usd ?? null,
       tokens: parsed?.usage ? { input: parsed.usage.input_tokens, output: parsed.usage.output_tokens } : undefined,
       durationMs: Date.now() - started,
       harnessVersion,
     };
+  }
+}
+
+function parseJson<T>(text: string): T | undefined {
+  try {
+    const value: unknown = JSON.parse(text);
+    return value && typeof value === "object" && !Array.isArray(value) ? value as T : undefined;
+  } catch {
+    return undefined;
   }
 }
 

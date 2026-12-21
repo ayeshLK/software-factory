@@ -67,8 +67,8 @@ export function runCommand(command: string, args: string[], options: RunOptions 
       abortSignal?.removeEventListener("abort", onAbort);
     };
     let pending = "";
-    child.stdout.on("data", (d: Buffer) => {
-      const text = d.toString();
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (text: string) => {
       stdout += text;
       if (options.onStdoutLine) {
         pending += text;

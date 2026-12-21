@@ -34,6 +34,7 @@ export interface StepRequest {
   /** Continue this session instead of starting a new one. Keep the same role and privilege. */
   resumeSessionId?: string;
   timeoutMs?: number;
+  signal?: AbortSignal;
   maxBudgetUsd?: number;
   /** Called as soon as the session id is known, before the step finishes, so a crash still leaves a reference. */
   onSession?: (ref: SessionRef) => void;
@@ -60,6 +61,8 @@ export interface HarnessAdapter {
   /** The CLI's version string. Rejects if the CLI is not installed. */
   version(): Promise<string>;
   run(request: StepRequest): Promise<StepResult>;
+  /** Run one non-interactive conversation turn, streaming only assistant message text. */
+  chatTurn?(request: StepRequest, onText: (text: string) => void): Promise<StepResult>;
   /**
    * Run the harness's interactive session attached to the user's terminal, seeded with the request's prompt.
    * Used where a human converses with the agent, such as clarifying questions during planning.
