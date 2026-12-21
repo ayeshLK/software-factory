@@ -53,3 +53,27 @@ describe("docs/configuration.md", () => {
     for (const p of ["planner.openspec.md", "planner.builtin.md", "coder.md", "reviewer.verify.md", "reviewer.review.md"]) expect(doc).toContain(p);
   });
 });
+
+describe("control-plane documentation", () => {
+  it("lists every command in COMMANDS in the README command table // scenario: serve-command/listed-in-help", async () => {
+    const { COMMANDS } = await import("../src/cli.js");
+    const readme = readFileSync("README.md", "utf8");
+    const rows = readme.split("\n").filter((l) => l.startsWith("|"));
+    for (const c of COMMANDS) {
+      expect(
+        rows.some((r) => new RegExp(`\`${c.name}[\\s\`]|/ \`${c.name}[\\s\`]`).test(r)),
+        `README table row for ${c.name}`,
+      ).toBe(true);
+    }
+  });
+
+  it("docs/control-plane.md covers serve, loopback, the token and read-only use // scenario: loopback-only/bound-address, access-token/missing-token, read-only-control-plane/dashboard-points-to-the-cli-for-decisions", () => {
+    const doc = readFileSync("docs/control-plane.md", "utf8");
+    expect(doc).toContain("serve");
+    expect(doc).toContain("127.0.0.1");
+    expect(doc).toMatch(/token/i);
+    expect(doc).toMatch(/read-only/i);
+    expect(doc).toContain("software-factory approve");
+    expect(doc).toContain("software-factory reject");
+  });
+});
