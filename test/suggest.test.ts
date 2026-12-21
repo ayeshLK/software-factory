@@ -153,3 +153,60 @@ describe("not enough history and no suggestions", () => {
     expect(renderSuggestions(report)).toContain("no suggestions");
   });
 });
+
+function failingRun(id: string, gate: string, times = 1): RunData {
+  const events: Ev[] = [];
+  for (let n = 1; n <= times; n += 1) {
+    events.push({ type: "gate", gate, ok: false, taskId: "1.1", attempt: n });
+  }
+  return build(id, events);
+}
+
+describe("recurring gate failure", () => {
+  // scenario: recurring-gate-failure/red-gate-failing-across-runs, suggestions-show-their-evidence/run-ids-listed
+  it("suggests a change for the red gate failing in 3 runs", () => {
+    const report = suggest([failingRun("run-a", "red"), failingRun("run-b", "red"), failingRun("run-c", "red")]);
+    expect(report.status).toBe("some");
+    const out = renderSuggestions(report);
+    expect(out).toContain("red");
+    expect(out).toMatch(/reviewer/i);
+    expect(out).toMatch(/acceptance test/i);
+    expect(out).toContain(".software-factory/prompts/reviewer.verify.md");
+    expect(out).toMatch(/3 failures/);
+    expect(out).toMatch(/3 runs/);
+    for (const id of ["run-a", "run-b", "run-c"]) expect(out).toContain(id);
+  });
+
+  // scenario: recurring-gate-failure/review-gate-failing-across-runs
+  it("suggests a change for the review gate failing in 3 runs", () => {
+    const out = text([failingRun("run-a", "review"), failingRun("run-b", "review"), failingRun("run-c", "review")]);
+    expect(out).toContain("review");
+    expect(out).toMatch(/coder/i);
+    expect(out).toContain(".software-factory/prompts/coder.md");
+  });
+
+  // scenario: recurring-gate-failure/failures-concentrated-in-too-few-runs
+  it("makes no suggestion for 5 verification failures within 2 runs", () => {
+    const runs = [
+      failingRun("run-a", "verification", 3),
+      failingRun("run-b", "verification", 2),
+      build("run-c", [{ type: "gate", gate: "verification", ok: true, taskId: "1.1", attempt: 1 }]),
+    ];
+    const report = suggest(runs);
+    expect(report.status).not.toBe("some");
+    expect(renderSuggestions(report)).not.toContain("verification");
+  });
+
+  // scenario: recurring-gate-failure/red-gate-failing-across-runs
+  it("still names an unmapped gate but without a prompt file", () => {
+    const report = suggest([
+      failingRun("run-a", "mystery-gate"),
+      failingRun("run-b", "mystery-gate"),
+      failingRun("run-c", "mystery-gate"),
+    ]);
+    expect(report.status).toBe("some");
+    const out = renderSuggestions(report);
+    expect(out).toContain("mystery-gate");
+    expect(out).not.toContain(".software-factory/prompts/");
+  });
+});

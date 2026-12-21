@@ -19,7 +19,7 @@ const rules = ["low-first-pass", "recurring-gate", "prompt-change", "cheaper-mod
 
 export interface Suggestion {
   rule: (typeof rules)[number];
-  step: RoleStep;
+  step?: RoleStep;
   confidence: "normal" | "low";
   message: string;
   evidence: Record<string, number>;
@@ -41,6 +41,48 @@ const roles: Record<RoleStep, AgentRole> = {
   coder: "coder",
   "reviewer-review": "reviewer",
 };
+
+const gateSteps = new Map<string, RoleStep>([
+  ["plan-exists", "planner"],
+  ["plan-valid", "planner"],
+  ["plan-purpose", "planner"],
+  ["planner-plan-dir-only", "planner"],
+  ["reviewer-verify-step", "reviewer-verify"],
+  ["privilege-reviewer-verify", "reviewer-verify"],
+  ["acceptance-tests-valid", "reviewer-verify"],
+  ["red", "reviewer-verify"],
+  ["coder-step", "coder"],
+  ["spec-immutable", "coder"],
+  ["privilege-coder", "coder"],
+  ["verification", "coder"],
+  ["traceability", "coder"],
+  ["review", "coder"],
+  ["final-verification", "coder"],
+  ["final-traceability", "coder"],
+  ["review-verdict", "reviewer-review"],
+]);
+
+const stepPrompts = {
+  "reviewer-verify": "reviewer.verify.md",
+  coder: "coder.md",
+  "reviewer-review": "reviewer.review.md",
+} satisfies Record<Exclude<RoleStep, "planner">, string>;
+
+const stepDescriptions: Record<RoleStep, string> = {
+  planner: "planner",
+  "reviewer-verify": "reviewer writing acceptance tests (reviewer-verify)",
+  coder: "coder",
+  "reviewer-review": "reviewer assessing the implementation (reviewer-review)",
+};
+
+function plannerPrompt(run: RunData): string {
+  const kind = run.events.find((event) => event.type === "plan.attempt")?.data?.planner;
+  return kind === "builtin" ? "planner.builtin.md" : "planner.openspec.md";
+}
+
+function promptPath(name: string): string {
+  return `.software-factory/prompts/${name}`;
+}
 
 function formatRate(firstPass: number, units: number): string {
   return `${Math.round((firstPass / units) * 100)}% (${firstPass}/${units})`;
@@ -86,6 +128,47 @@ function lowFirstPass(step: RoleStep, units: RoleUnit[], promptFiles: string[]):
   };
 }
 
+function recurringGateFailures(runs: RunData[]): Suggestion[] {
+  const failuresByGate = new Map<string, { count: number; runs: Map<string, RunData> }>();
+  for (const run of runs) {
+    for (const event of run.events) {
+      if (event.type !== "gate" || event.ok !== false || !event.gate) continue;
+      let failures = failuresByGate.get(event.gate);
+      if (!failures) {
+        failures = { count: 0, runs: new Map() };
+        failuresByGate.set(event.gate, failures);
+      }
+      failures.count++;
+      failures.runs.set(run.id, run);
+    }
+  }
+
+  const suggestions: Suggestion[] = [];
+  for (const [gate, failures] of failuresByGate) {
+    const runIds = [...failures.runs.keys()];
+    if (runIds.length < 3) continue;
+    const suggestion: Suggestion = {
+      rule: "recurring-gate",
+      confidence: "normal",
+      message: `${gate} gate had ${failures.count} failures across ${runIds.length} runs.`,
+      evidence: { failures: failures.count, runs: runIds.length },
+      runIds,
+      target: {},
+    };
+    const step = gateSteps.get(gate);
+    if (step) {
+      const prompts = step === "planner"
+        ? [...new Set([...failures.runs.values()].map(plannerPrompt))]
+        : [stepPrompts[step]];
+      suggestion.step = step;
+      suggestion.message += ` Give the ${stepDescriptions[step]} more guidance on this gate in the step's prompt.`;
+      suggestion.target.promptFiles = prompts.map(promptPath);
+    }
+    suggestions.push(suggestion);
+  }
+  return suggestions;
+}
+
 export function suggest(runs: RunData[]): SuggestionReport {
   const units: Record<RoleStep, RoleUnit[]> = {
     planner: [],
@@ -95,9 +178,9 @@ export function suggest(runs: RunData[]): SuggestionReport {
   };
   const promptNames: Record<RoleStep, Set<string>> = {
     planner: new Set(),
-    "reviewer-verify": new Set(["reviewer.verify.md"]),
-    coder: new Set(["coder.md"]),
-    "reviewer-review": new Set(["reviewer.review.md"]),
+    "reviewer-verify": new Set([stepPrompts["reviewer-verify"]]),
+    coder: new Set([stepPrompts.coder]),
+    "reviewer-review": new Set([stepPrompts["reviewer-review"]]),
   };
   const steps = Object.keys(units) as RoleStep[];
   for (const run of runs) {
@@ -106,8 +189,7 @@ export function suggest(runs: RunData[]): SuggestionReport {
       for (const unit of work[step]) units[step].push(unit);
     }
     if (work.planner.length) {
-      const kind = run.events.find((event) => event.type === "plan.attempt")?.data?.planner;
-      promptNames.planner.add(kind === "builtin" ? "planner.builtin.md" : "planner.openspec.md");
+      promptNames.planner.add(plannerPrompt(run));
     }
   }
 
@@ -118,9 +200,9 @@ export function suggest(runs: RunData[]): SuggestionReport {
     };
   }
 
-  const suggestions: Suggestion[] = [];
+  const suggestions = recurringGateFailures(runs);
   for (const step of steps) {
-    const promptFiles = [...promptNames[step]].map((name) => `.software-factory/prompts/${name}`);
+    const promptFiles = [...promptNames[step]].map(promptPath);
     const suggestion = lowFirstPass(step, units[step], promptFiles);
     if (suggestion) suggestions.push(suggestion);
   }
@@ -132,7 +214,7 @@ export function renderSuggestions(report: SuggestionReport): string {
   if (report.status === "none") return "no suggestions";
 
   const suggestions = [...report.suggestions].sort(
-    (a, b) => rules.indexOf(a.rule) - rules.indexOf(b.rule) || a.step.localeCompare(b.step),
+    (a, b) => rules.indexOf(a.rule) - rules.indexOf(b.rule) || (a.step ?? "").localeCompare(b.step ?? ""),
   );
   return suggestions.map(({ confidence, message, runIds, target }) => [
     `${confidence === "low" ? "[low confidence] " : ""}${message}`,
