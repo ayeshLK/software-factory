@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/ayeshLK/software-factory/compare/v0.2.0...v0.2.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **verify:** scope the final traceability check to the run's test files ([#20](https://github.com/ayeshLK/software-factory/issues/20)) ([70f709a](https://github.com/ayeshLK/software-factory/commit/70f709a38269e7f7eb5d376d9740e584acfc689c))
+
 ## [0.2.0](https://github.com/ayeshLK/software-factory/compare/v0.1.0...v0.2.0) (2026-12-21)
 
 
