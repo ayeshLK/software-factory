@@ -16,6 +16,8 @@ import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { summarizePlan } from "../src/approval/plan-gate.js";
+import { coreLayer } from "../src/prompts/core.js";
 import { parsePlanDir, planContentHash, slug } from "../src/planning/format.js";
 import { changedTaskStates, markTaskDone, parseTasks, readTasks, taskStates } from "../src/planning/tasks.js";
 import { assertConformsToPlanContract } from "./support/conformance.js";
@@ -98,6 +100,33 @@ describe("tasks", () => {
     expect(tasks.map((t) => [t.id, t.dependsOn])).toEqual([["1.1", []], ["1.2", []], ["1.3", ["1.1", "1.2"]]]);
     expect(tasks[1]!.description).toBe("Implement truncate_words and verify its scenarios pass in pytest");
     expect(parseTasks("- [ ] 1 a\n- [ ] 2 b\n").map((t) => t.dependsOn)).toEqual([[], ["1"]]);
+  });
+
+  it("reads the (verify-only) marker, with or without a depends marker, and leaves other tasks ordinary", () => {
+    const tasks = parseTasks([
+      "- [ ] 1 Add the thing and verify it with a test",
+      "- [ ] 2 Run the project's checks (verify-only)",
+      "- [ ] 3 Check the docs build (depends: none) (verify-only)",
+      "- [ ] 4 Check the links (verify-only) (depends: 1, 2)",
+    ].join("\n"));
+    expect(tasks.map((t) => [t.id, t.verifyOnly])).toEqual([["1", false], ["2", true], ["3", true], ["4", true]]);
+    expect(tasks.map((t) => t.description)).toEqual(["Add the thing and verify it with a test", "Run the project's checks", "Check the docs build", "Check the links"]);
+    expect(tasks.map((t) => t.dependsOn)).toEqual([[], ["1"], [], ["1", "2"]]);
+  });
+
+  it("carries verify-only into the plan, marks it at the plan gate, and tells planners when to use it", () => {
+    const dir = copy(OPENSPEC);
+    edit(dir, "tasks.md", (t) => `${t.trimEnd()}\n- [ ] 1.4 Confirm the project's checks pass (verify-only)\n`);
+    const { plan, problems } = parsePlanDir(dir);
+    expect(problems).toEqual([]);
+    expect(plan!.tasks.map((t) => t.verifyOnly)).toEqual([false, false, false, true]);
+    const lines = summarizePlan(plan!).split("\n");
+    expect(lines.find((l) => l.includes("1.4"))).toContain("[verify-only");
+    expect(lines.find((l) => l.includes("1.1"))).not.toContain("verify-only");
+    for (const role of ["planner.openspec", "planner.builtin"] as const) {
+      expect(coreLayer(role)).toContain("(verify-only)");
+      expect(coreLayer(role)).toContain("Do not add a final task that only runs the project's checks");
+    }
   });
 
   it("lets only the factory tick a task, and refuses a task that is not pending", () => {

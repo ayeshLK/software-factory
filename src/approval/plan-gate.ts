@@ -71,7 +71,7 @@ export function summarizePlan(runPlan: ReturnType<typeof parsePlanDir>["plan"] &
     `Declared risk: ${runPlan.risk}`,
     `${runPlan.requirements.length} requirement(s), ${scenarios} scenario(s)`,
     "Tasks:",
-    ...runPlan.tasks.map((t) => `  ${t.id}  ${t.description}${t.dependsOn.length ? `  (after ${t.dependsOn.join(", ")})` : "  (independent)"}`),
+    ...runPlan.tasks.map((t) => `  ${t.id}  ${t.description}${t.dependsOn.length ? `  (after ${t.dependsOn.join(", ")})` : "  (independent)"}${t.verifyOnly ? "  [verify-only: no tests, judged by the pinned commands]" : ""}`),
     "Verification commands the factory will run (and trust only by exit status):",
     ...runPlan.verificationCommands.map((c) => `  ${c.name}: ${c.command}`),
     ...(runPlan.assumptions.length ? ["Assumptions:", ...runPlan.assumptions.map((a) => `  - ${a}`)] : []),
