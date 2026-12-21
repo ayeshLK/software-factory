@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import type { PlanningMode } from "../planning/planner.js";
+import type { Config } from "../schemas/config.js";
 
 /** The prompts the factory can assemble. A role has one prompt per phase or planning style. */
 export const PROMPT_KEYS = ["planner.openspec", "planner.builtin", "coder", "reviewer.verify", "reviewer.review"] as const;
@@ -27,6 +28,7 @@ export const HARNESS_VARIANTS = ["claude", "codex"] as const;
 export interface CoreContext {
   /** Planner only. */
   mode?: PlanningMode;
+  ui?: Config["planning"]["ui"];
 }
 
 const CLAIM_RULE = `Every test must claim the plan scenario it checks by writing \`scenario: <id>\` in its name or in a comment next to it, using the ids from the plan, e.g. \`// scenario: slugify-text/punctuation-and-case\`. One test may claim several ids separated by commas.`;
@@ -44,17 +46,17 @@ const PLAN_CONTRACT = `The plan is a change directory under openspec/changes/<ke
     "## Assumptions": a bullet for every assumption you made.
 - tasks.md: checkbox lines "- [ ] 1.1 description", small and ordered. Each task must say how it is verified, and ships its own tests (never a separate "write tests" task). A task depends on the previous one unless its line ends with "(depends: 1.1, 1.2)" or "(depends: none)". Mark tasks that can run independently with (depends: none).`;
 
-const INTERACTIVE = `You are talking with the person who wants this built. First explore the repository in read-only mode and classify the request as a feature, an improvement or a bug fix.
+const INTERACTIVE = (ui: CoreContext["ui"]) => `You are talking with the person who wants this built. First explore the repository in read-only mode and classify the request as a feature, an improvement or a bug fix.${ui === "chat" ? " The conversation is text only. Ask your questions in plain text." : ""}
 
 Ask clarifying questions until the user's expectations are clear. Ask one focused question at a time or a few closely related questions together, and offer a recommended default. Present a written requirements brief in the conversation that captures the request type, desired outcome, scope, expected behavior and any assumptions. Ask the user to explicitly confirm the brief. If they request changes, revise the brief and ask them to confirm the revised version.
 
-Do not write anything under openspec/ until the user explicitly confirms the brief. After confirmation, record the confirmed brief under "## Requirements Brief" in proposal.md and record any assumptions under "## Assumptions" in design.md. When the plan files are ready, tell the user what you wrote and that they can exit the session.`;
+Do not write anything under openspec/ until the user explicitly confirms the brief. After confirmation, record the confirmed brief under "## Requirements Brief" in proposal.md and record any assumptions under "## Assumptions" in design.md. When the plan files are ready, tell the user what you wrote and ${ui === "chat" ? "ask them to type `/done`." : "that they can exit the session."}`;
 
 const HEADLESS = `This run is NON-INTERACTIVE: never ask questions. Classify the request as a feature, an improvement or a bug fix. Write a brief under "## Requirements Brief" in proposal.md that captures the request type, desired outcome, scope, expected behavior and any assumptions. Mark the brief as assumed. Make reasonable assumptions and record each under "## Assumptions" in design.md. When done, reply with ONLY JSON: {"change": "<name>"}.`;
 
 const RULES: Record<PromptKey, (ctx: CoreContext) => string> = {
-  "planner.openspec": (c) => `You are in the PLANNER role. PLANNING ONLY: do not write code or tests and do not change anything outside openspec/.\n\n${PLAN_CONTRACT}\n\n${c.mode === "interactive" ? INTERACTIVE : HEADLESS}`,
-  "planner.builtin": (c) => `You are in the PLANNER role. PLANNING ONLY: do not write code or tests and do not change anything outside openspec/.\n\n${PLAN_CONTRACT}\n\n${c.mode === "interactive" ? INTERACTIVE : HEADLESS}`,
+  "planner.openspec": (c) => `You are in the PLANNER role. PLANNING ONLY: do not write code or tests and do not change anything outside openspec/.\n\n${PLAN_CONTRACT}\n\n${c.mode === "interactive" ? INTERACTIVE(c.ui) : HEADLESS}`,
+  "planner.builtin": (c) => `You are in the PLANNER role. PLANNING ONLY: do not write code or tests and do not change anything outside openspec/.\n\n${PLAN_CONTRACT}\n\n${c.mode === "interactive" ? INTERACTIVE(c.ui) : HEADLESS}`,
   coder: () => `You are in the CODER role. You may change source files and add tests in NEW files. The acceptance tests for this task were written independently and are protected: do not modify, delete or weaken them; the factory restores them and fails the attempt if you try. You may add your own unit tests; ${CLAIM_RULE}\nThe factory runs the verification commands itself and trusts only their exit status.`,
   "reviewer.verify": () => `You are in the REVIEWER role, VERIFY phase. You may write ONLY test files; any other change is reverted and the attempt fails. The implementation for this task does not exist yet, and your tests are expected to FAIL now: the factory rejects tests that pass before the implementation. ${CLAIM_RULE}`,
   "reviewer.review": () => `You are in the REVIEWER role, REVIEW phase. You cannot run code or change files. Reply with ONLY JSON: {"approve": true|false, "comments": "what to fix, if rejecting", "concerns": ["anything a human should look at even if you approve"]}. A reply that is not this JSON is discarded.`,

@@ -20,6 +20,7 @@ export interface RunOptions {
   env?: Record<string, string | undefined>;
   input?: string;
   timeoutMs?: number;
+  signal?: AbortSignal;
   /** Called for each complete stdout line as it arrives. */
   onStdoutLine?: (line: string) => void;
 }
@@ -30,31 +31,44 @@ export interface RunResult {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+  aborted: boolean;
 }
 
 /** Run a command to completion. The only place in the codebase that spawns processes. */
 export function runCommand(command: string, args: string[], options: RunOptions = {}): Promise<RunResult> {
+  const abortSignal = options.signal;
+  if (abortSignal?.aborted) {
+    return Promise.resolve({ code: null, signal: null, stdout: "", stderr: "", timedOut: false, aborted: true });
+  }
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd: options.cwd,
       env: options.env as NodeJS.ProcessEnv | undefined,
       stdio: ["pipe", "pipe", "pipe"],
-      // Own process group, so a timeout can kill the command and everything it spawned (a killed shell alone
+      // Own process group, so a timeout or abort can kill the command and everything it spawned (a killed shell alone
       // would leave its children holding the output pipes open).
       detached: process.platform !== "win32",
     });
     let stdout = "";
     let stderr = "";
-    let timedOut = false;
+    let stoppedBy: "timeout" | "abort" | undefined;
+    const stop = (reason: "timeout" | "abort") => {
+      if (stoppedBy) return;
+      stoppedBy = reason;
+      killTree(child.pid, () => child.kill("SIGKILL"));
+    };
     const timer = options.timeoutMs
-      ? setTimeout(() => {
-          timedOut = true;
-          killTree(child.pid, () => child.kill("SIGKILL"));
-        }, options.timeoutMs)
+      ? setTimeout(() => stop("timeout"), options.timeoutMs)
       : undefined;
+    const onAbort = () => stop("abort");
+    abortSignal?.addEventListener("abort", onAbort, { once: true });
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      abortSignal?.removeEventListener("abort", onAbort);
+    };
     let pending = "";
-    child.stdout.on("data", (d: Buffer) => {
-      const text = d.toString();
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (text: string) => {
       stdout += text;
       if (options.onStdoutLine) {
         pending += text;
@@ -67,13 +81,13 @@ export function runCommand(command: string, args: string[], options: RunOptions 
     });
     child.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
     child.on("error", (err) => {
-      if (timer) clearTimeout(timer);
+      cleanup();
       reject(err);
     });
     child.on("close", (code, signal) => {
-      if (timer) clearTimeout(timer);
+      cleanup();
       if (pending && options.onStdoutLine) options.onStdoutLine(pending);
-      resolve({ code, signal, stdout, stderr, timedOut });
+      resolve({ code, signal, stdout, stderr, timedOut: stoppedBy === "timeout", aborted: stoppedBy === "abort" });
     });
     child.stdin.on("error", () => undefined);
     child.stdin.end(options.input ?? "");

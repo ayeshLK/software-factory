@@ -66,7 +66,7 @@ export class RunStore {
   }
 
   /** Fields a driver records as the run progresses (idea, planner, change). */
-  patch(id: string, fields: Partial<Pick<Run, "idea" | "plannerKind" | "planningMode" | "change">>): Run {
+  patch(id: string, fields: Partial<Pick<Run, "idea" | "plannerKind" | "planningMode" | "planningUi" | "change">>): Run {
     return this.save({ ...this.load(id), ...fields });
   }
 

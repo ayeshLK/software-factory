@@ -58,9 +58,10 @@ export class CodexAdapter implements HarnessAdapter {
     return buildEnv(this.options.parentEnv ?? process.env, "codex", this.options.envAllow);
   }
 
-  async version(): Promise<string> {
+  async version(signal?: AbortSignal): Promise<string> {
     if (!this.cachedVersion) {
-      const r = await runCommand(this.bin, ["--version"], { env: this.env(), timeoutMs: 15_000 });
+      const r = await runCommand(this.bin, ["--version"], { env: this.env(), timeoutMs: 15_000, signal });
+      if (r.aborted) return "unknown";
       this.cachedVersion = r.stdout.trim() || "unknown";
     }
     return this.cachedVersion;
@@ -87,9 +88,17 @@ export class CodexAdapter implements HarnessAdapter {
     };
   }
 
-  async run(req: StepRequest): Promise<StepResult> {
+  run(req: StepRequest): Promise<StepResult> {
+    return this.exec(req);
+  }
+
+  chatTurn(req: StepRequest, onText: (text: string) => void): Promise<StepResult> {
+    return this.exec(req, onText);
+  }
+
+  private async exec(req: StepRequest, onText?: (text: string) => void): Promise<StepResult> {
     const started = Date.now();
-    const harnessVersion = await this.version();
+    const harnessVersion = await this.version(req.signal);
     const scratch = mkdtempSync(join(tmpdir(), "factory-codex-")); // outside the workspace, so it is never shipped
     const lastFile = join(scratch, "last.txt");
 
@@ -111,21 +120,24 @@ export class CodexAdapter implements HarnessAdapter {
         req.onSession?.(ref); // as soon as it appears; Codex cannot be given an id up front
       } else if (e.type === "turn.completed") usage = e.usage;
       else if (e.type === "turn.failed") failure = e.error?.message ?? "turn failed";
-      else if (e.type === "item.completed" && e.item?.type === "agent_message" && e.item.text) lastMessage = e.item.text;
+      else if (e.type === "item.completed" && e.item?.type === "agent_message" && typeof e.item.text === "string" && e.item.text) {
+        lastMessage = e.item.text;
+        if (!req.signal?.aborted) onText?.(lastMessage);
+      }
     };
 
     const common = ["--skip-git-repo-check", "--json", "-o", lastFile, "-m", req.model];
     const args = req.resumeSessionId
       ? ["exec", "resume", req.resumeSessionId, ...common, "-"] // a resumed thread keeps its original sandbox
       : ["exec", "--sandbox", CODEX_SANDBOX[req.privilege], ...common, "-"];
-    const input = `${req.system}\n\n---\n\n${req.prompt}`;
+    const input = onText && req.resumeSessionId ? req.prompt : `${req.system}\n\n---\n\n${req.prompt}`;
 
     try {
       const r = await runCommand(this.bin, args, {
-        cwd: req.cwd, env: this.env(), input, timeoutMs: req.timeoutMs ?? 600_000, onStdoutLine: onLine,
+        cwd: req.cwd, env: this.env(), input, timeoutMs: req.timeoutMs ?? 600_000, signal: req.signal, onStdoutLine: onLine,
       });
       const output = existsSync(lastFile) ? readFileSync(lastFile, "utf8") : lastMessage;
-      const ok = r.code === 0 && !r.timedOut && !failure;
+      const ok = r.code === 0 && !r.timedOut && !r.aborted && !failure;
       const finalRef = ref as SessionRef | null;
       const path = finalRef ? findCodexRollout(finalRef.sessionId, this.options.home) : undefined;
       return {
@@ -133,7 +145,7 @@ export class CodexAdapter implements HarnessAdapter {
         output,
         exitCode: r.code,
         timedOut: r.timedOut,
-        error: ok ? undefined : r.timedOut ? "codex timed out" : failure ?? `codex exited ${r.code}: ${r.stderr.slice(-300)}`,
+        error: ok ? undefined : r.aborted ? "codex aborted" : r.timedOut ? "codex timed out" : failure ?? `codex exited ${r.code}: ${r.stderr.slice(-300)}`,
         sessionRef: finalRef ? { ...finalRef, ...(path ? { path } : {}) } : null,
         costUsd: null, // Codex reports tokens, not cost
         tokens: usage ? { input: usage.input_tokens, output: usage.output_tokens } : undefined,

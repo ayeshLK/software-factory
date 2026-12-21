@@ -78,6 +78,7 @@ export const RunSchema = z.object({
   /** Which planner wrote the plan, and the name of the change it created. */
   plannerKind: z.enum(["openspec", "builtin"]).optional(),
   planningMode: z.enum(["interactive", "headless"]).optional(),
+  planningUi: z.enum(["chat", "native"]).optional(),
   change: z.string().optional(),
   /** Set when the run ends by opening a pull request. The factory never merges it. */
   pullRequestUrl: z.string().optional(),

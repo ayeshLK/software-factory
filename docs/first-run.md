@@ -95,7 +95,13 @@ The first attempt at this run failed before any code was written, and it is the 
 - The `human_plus_reviewer` path with two real people, and `gh pr create`.
 - Larger tasks: the sample was small enough that cost and time say little about real projects.
 
-## Interactive planning session (task 6.3)
+## Interactive planning in the factory CLI
+
+Run `software-factory run "add a slugify helper"` from a terminal to start the default planning chat. The planner's replies stream in the factory CLI. Type each reply at the factory prompt and press Enter to send it. When the planner says the plan is ready, type `/done` or press Ctrl-D. The factory checks the plan before asking you to approve it. If a check fails and retries remain, the planner sees the problems in the same chat and you can continue the conversation.
+
+To use the harness's own interactive app, pass `--planning-ui native` or set `planning.ui` to `"native"` in your configuration. In that app, exit the session when the planner says the plan is ready.
+
+## Recorded interactive planning session (task 6.3)
 
 A person ran `scripts/spikes/plan-smoke.ts --interactive` with Claude Code (`sonnet`) on a throwaway TypeScript repo, asking for "a small text helper module with slugify and truncateWords".
 

@@ -55,6 +55,38 @@ describe("platform.runCommand timeouts", () => {
   });
 });
 
+describe("platform.runCommand abort signal", () => {
+  // scenario: planning-chat-failures-and-interruption/interrupt-during-a-turn
+  it("stops a long-running sh command promptly and reports it as aborted", async () => {
+    const controller = new AbortController();
+    const started = Date.now();
+    setTimeout(() => controller.abort(), 300);
+    const r = await runCommand("sh", ["-c", "sleep 30 & sleep 30"], { signal: controller.signal });
+    expect(r.aborted).toBe(true);
+    expect(r.timedOut).toBe(false);
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  // scenario: planning-chat-failures-and-interruption/interrupt-during-a-turn
+  it("does not start a command when the signal is already aborted", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const started = Date.now();
+    const r = await runCommand("sh", ["-c", "sleep 30"], { signal: controller.signal });
+    expect(r.aborted).toBe(true);
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  // scenario: planning-chat-failures-and-interruption/interrupt-during-a-turn
+  it("reports aborted false when the signal never fires", async () => {
+    const controller = new AbortController();
+    const r = await runCommand("sh", ["-c", "echo ok"], { signal: controller.signal });
+    expect(r.stdout.trim()).toBe("ok");
+    expect(r.code).toBe(0);
+    expect(r.aborted).toBe(false);
+  });
+});
+
 describe("runtime API isolation", () => {
   it("only src/platform imports child_process or uses file watching", () => {
     const offenders = sourceFiles("src")
@@ -74,7 +106,7 @@ describe("platform.listen", () => {
       }).on("error", reject);
     });
 
-  // scenario: loopback-only/bound-address
+  // loopback listener behaviour
   it("binds 127.0.0.1 only and answers requests through the handler", async () => {
     const server = await listen({ port: 0, handler: (_req, res) => { res.statusCode = 200; res.end("hi"); } });
     try {
@@ -88,7 +120,7 @@ describe("platform.listen", () => {
     }
   });
 
-  // scenario: loopback-only/bound-address
+  // loopback listener behaviour
   it("gives distinct free ports for port 0 and releases the port on close", async () => {
     const a = await listen({ port: 0, handler: (_q, r) => r.end("a") });
     const b = await listen({ port: 0, handler: (_q, r) => r.end("b") });
@@ -101,7 +133,7 @@ describe("platform.listen", () => {
     await again.close();
   });
 
-  // scenario: loopback-only/bound-address
+  // loopback listener behaviour
   it("has no way to choose another host", () => {
     const text = readFileSync("src/platform/http.ts", "utf8");
     expect(text).toContain("127.0.0.1");

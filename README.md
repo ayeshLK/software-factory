@@ -61,12 +61,16 @@ software-factory run "add a slugify helper"    # plan, build, verify, review, op
 
 Planning starts with a conversation by default when stdin and stdout are attached to a terminal. Use `--headless` or set `planning.mode` to `"headless"` to skip the conversation. Either mode flag overrides the configured setting. Without a terminal, interactive planning falls back to headless with a notice. If you explicitly pass `--interactive`, the command requires a terminal.
 
+Interactive planning opens a chat in the factory CLI by default. The planner's replies stream to your terminal, and you answer one line at a time at the factory prompt. When the plan is ready, type `/done` or press Ctrl-D to run the plan checks. If the checks fail and retries remain, the planner receives the problems in the same chat. When the checks pass, the run moves to plan approval.
+
+Use `--planning-ui native` to open the harness's own interactive app for one run, or set `planning.ui` to `"native"` to make it your default. The `--planning-ui chat|native` flag overrides `planning.ui` and applies only to interactive planning.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `init [--user]` | Write a starter config for the repository, or for you with `--user` |
-| `run "<request>" [--interactive\|--headless]` | Plan, build, verify, review and open a pull request |
+| `run "<request>" [--interactive\|--headless] [--planning-ui chat\|native]` | Plan, build, verify, review and open a pull request |
 | `status [<run>]` | Show one run, or list all runs |
 | `approve <run>` / `reject <run>` | Let a run that stopped for a person continue, or give up on it |
 | `resume <run>` | Continue an interrupted run |

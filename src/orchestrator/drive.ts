@@ -21,6 +21,7 @@ import { preflight, type AdapterSet } from "../harness/preflight.js";
 import { recordSessionExistence } from "../harness/session.js";
 import { runTask } from "../pipeline/task.js";
 import { BuiltinPlanner } from "../planning/builtin.js";
+import type { ChatIO } from "../planning/chat.js";
 import { OpenSpecPlanner } from "../planning/openspec.js";
 import { type Planner, type PlanningMode } from "../planning/planner.js";
 import { runPlanning } from "../planning/run.js";
@@ -49,6 +50,7 @@ export interface DriveDeps {
   /** Progress lines for the person at the terminal. */
   out?: (line: string) => void;
   terminal?: boolean;
+  openPlanningChat?: () => ChatIO & { close(): void };
   clock?: () => Date;
   /** A directory of user prompt files; the per-user default when unset. */
   userPromptDir?: string;
@@ -61,6 +63,7 @@ export interface DriveDeps {
 
 export interface StartOptions {
   mode?: PlanningMode;
+  planningUi?: Config["planning"]["ui"];
   planner?: PlannerChoice;
   baseBranch?: string;
   /** Make one tiny call per role binding before starting, to catch an unusable model early. */
@@ -87,7 +90,10 @@ export async function startRun(deps: DriveDeps, idea: string, options: StartOpti
   store.create(runId, []);
   const ws = await createWorkspace(deps.repo, runId, { baseBranch: options.baseBranch ?? config.baseBranch });
   store.setWorkspace(runId, ws);
-  store.patch(runId, { idea, planningMode: options.mode ?? config.planning.mode });
+  store.patch(runId, {
+    idea, planningMode: options.mode ?? config.planning.mode,
+    planningUi: options.planningUi ?? config.planning.ui,
+  });
   const kind = (await selectPlanner(deps.repo, { override: options.planner, openspecBin: deps.openspecBin })).name;
   store.patch(runId, { plannerKind: kind });
   deps.out?.(`run ${runId}: branch ${ws.branch} from ${ws.baseBranch}, ${kind} planner`);
@@ -134,8 +140,12 @@ export async function drive(deps: DriveDeps, runId: string): Promise<Run> {
           out("Planning is headless because no terminal is attached.");
         }
         out(`planning with ${b.adapter.name} ${b.model} (${mode})...`);
+        const ui = run.planningUi ?? config.planning.ui;
+        const chatIO = mode === "interactive" && ui === "chat" ? deps.openPlanningChat?.() : undefined;
         const res = await runPlanning({
-          idea: run.idea ?? "", workspace: ws.path, planner, adapter: b.adapter, model: b.model, mode, feedback, log,
+          idea: run.idea ?? "", workspace: ws.path, planner, adapter: b.adapter, model: b.model, mode, ui, chatIO, feedback, log,
+        }).finally(() => {
+          chatIO?.close();
         });
         if (!res.ok) {
           store.move(runId, "awaiting_human", { reason: `planning failed (${res.reason}): ${res.problems.join("; ").slice(0, 600)}`, resumeTo: "planning" });
