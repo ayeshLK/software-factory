@@ -15,8 +15,11 @@
 import type { HarnessAdapter } from "../harness/types.js";
 import { changedBetween, findViolations, snapshot } from "../roles/privilege.js";
 import { defaultRegistry } from "../roles/registry.js";
+import type { Config } from "../schemas/config.js";
+import type { SessionRef } from "../schemas/events.js";
 import type { Plan } from "../schemas/plan.js";
 import type { EventLog } from "../trace/log.js";
+import { runChat, type ChatIO } from "./chat.js";
 import { listChanges, PLAN_DIR, type Planner, type PlanningMode } from "./planner.js";
 import { assemble } from "../prompts/assemble.js";
 import { plannerPrompt } from "./prompts.js";
@@ -29,6 +32,8 @@ export interface PlanningInput {
   adapter: HarnessAdapter;
   model: string;
   mode: PlanningMode;
+  ui?: Config["planning"]["ui"];
+  chatIO?: ChatIO;
   /** Attempts before escalating to a human. */
   maxAttempts?: number;
   /** Spend cap for each headless planner call. */
@@ -54,16 +59,24 @@ function parseChangeName(reply: string): string | undefined {
  */
 export async function runPlanning(input: PlanningInput): Promise<PlanningResult> {
   const { workspace, planner, adapter, log } = input;
+  const useChat = input.mode === "interactive" && input.ui === "chat";
+  const chatIO = useChat ? input.chatIO : undefined;
+  if (useChat && !chatIO) {
+    return { ok: false, reason: "step-failed", problems: ["Planning chat requires terminal input and output"], attempts: 1 };
+  }
   const max = input.maxAttempts ?? 2;
   const planningRole = defaultRegistry().get("planner");
+  const initialChanges = chatIO ? new Set(listChanges(workspace)) : undefined;
+  let sessionRef: SessionRef | null = null;
   let feedback: string | undefined = input.feedback;
   let change: string | undefined;
   let lastProblems: string[] = [];
 
   for (let attempt = 1; attempt <= max; attempt++) {
-    const beforeChanges = new Set(listChanges(workspace));
+    const beforeChanges = initialChanges ?? new Set(listChanges(workspace));
     const before = await snapshot(workspace);
-    const prompt = assemble(planner.prompts, planner.promptKey, { harness: adapter.name, model: input.model, mode: input.mode, runInput: plannerPrompt(input.idea, feedback) });
+    const runInput = chatIO && attempt > 1 ? `The plan checks failed:\n${feedback}` : plannerPrompt(input.idea, feedback);
+    const prompt = assemble(planner.prompts, planner.promptKey, { harness: adapter.name, model: input.model, mode: input.mode, ui: input.ui, runInput });
     log?.append({ type: "plan.attempt", attempt, role: "planner", harness: adapter.name, model: input.model, versions: { promptHashes: prompt.promptHashes }, data: { planner: planner.name, mode: input.mode, customizations: prompt.customizations.join(" | ") } });
 
     const request = {
@@ -75,12 +88,38 @@ export async function runPlanning(input: PlanningInput): Promise<PlanningResult>
       privilege: "plan-write" as const,
       maxBudgetUsd: input.maxBudgetUsd,
     };
-    if (input.mode === "interactive" && !adapter.runInteractive) {
-      return { ok: false, reason: "step-failed", problems: [`${adapter.name} cannot run interactively`], attempts: attempt };
+    let named: string | undefined;
+    if (chatIO) {
+      const resumeSessionId: string | undefined = sessionRef?.sessionId;
+      if (attempt > 1 && !resumeSessionId) {
+        const error = `${adapter.name} did not report a session id`;
+        chatIO.write(`${error}\n`);
+        return { ok: false, reason: "step-failed", problems: [error], attempts: attempt };
+      }
+      const chat = await runChat({
+        adapter, request: { ...request, resumeSessionId }, io: chatIO,
+        onTurn: (turn, step) => {
+          const ok = step?.ok === true && !step.timedOut && !chatIO.interrupt.aborted;
+          log?.append({
+            type: "plan.turn", role: "planner", attempt, ok, data: { turn },
+            tokens: step?.tokens, costUsd: step?.costUsd, durationMs: step?.durationMs,
+            versions: { harnessCli: step?.harnessVersion },
+          });
+          if (ok && step) named = parseChangeName(step.output) ?? named;
+        },
+      });
+      sessionRef = chat.sessionRef ?? sessionRef;
+      log?.append({ type: "plan.step", attempt, role: "planner", ok: chat.ok, sessionRef, data: { ui: "chat", turns: chat.turns } });
+      if (!chat.ok) return { ok: false, reason: "step-failed", problems: [chat.error], attempts: attempt };
+    } else {
+      if (input.mode === "interactive" && !adapter.runInteractive) {
+        return { ok: false, reason: "step-failed", problems: [`${adapter.name} cannot run interactively`], attempts: attempt };
+      }
+      const step = input.mode === "interactive" ? await adapter.runInteractive!(request) : await adapter.run(request);
+      log?.append({ type: "plan.step", attempt, role: "planner", ok: step.ok, sessionRef: step.sessionRef, costUsd: step.costUsd, durationMs: step.durationMs, versions: { harnessCli: step.harnessVersion } });
+      if (!step.ok) return { ok: false, reason: "step-failed", problems: [step.error ?? "planner step failed"], attempts: attempt };
+      named = parseChangeName(step.output);
     }
-    const step = input.mode === "interactive" ? await adapter.runInteractive!(request) : await adapter.run(request);
-    log?.append({ type: "plan.step", attempt, role: "planner", ok: step.ok, sessionRef: step.sessionRef, costUsd: step.costUsd, durationMs: step.durationMs, versions: { harnessCli: step.harnessVersion } });
-    if (!step.ok) return { ok: false, reason: "step-failed", problems: [step.error ?? "planner step failed"], attempts: attempt };
 
     // GATE: the planner plans; it does not touch anything outside the plan directory.
     const changed = changedBetween(before, await snapshot(workspace));
@@ -91,7 +130,6 @@ export async function runPlanning(input: PlanningInput): Promise<PlanningResult>
     }
 
     const fresh = listChanges(workspace).filter((c) => !beforeChanges.has(c));
-    const named = parseChangeName(step.output);
     change = change ?? (named && listChanges(workspace).includes(named) ? named : fresh.length === 1 ? fresh[0] : undefined);
     if (!change) {
       lastProblems = ["no new change was created; create exactly one change"];

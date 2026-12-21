@@ -27,6 +27,7 @@ interface ChatInput {
   adapter: HarnessAdapter;
   request: StepRequest;
   io: ChatIO;
+  onTurn?: (turn: number, step?: StepResult) => void;
 }
 
 type ChatResult = { turns: number; sessionRef: SessionRef | null } &
@@ -38,13 +39,13 @@ function writeMetadata(io: ChatIO, { tokens, costUsd }: StepResult): void {
   if (tokens?.output !== undefined) counts.push(`${tokens.output.toLocaleString("en-US")} out`);
   const parts = [];
   if (counts.length) parts.push(counts.join(" / "));
-  if (costUsd !== null) parts.push(`$${costUsd}`);
+  if (typeof costUsd === "number") parts.push(`$${costUsd}`);
   if (parts.length === 0) return;
   const line = `· ${parts.join(" · ")}`;
   io.write(io.isTTY ? `\x1b[2m${line}\x1b[0m\n` : `${line}\n`);
 }
 
-export async function runChat({ adapter, request, io }: ChatInput): Promise<ChatResult> {
+export async function runChat({ adapter, request, io, onTurn }: ChatInput): Promise<ChatResult> {
   let turns = 0;
   let sessionRef: SessionRef | null = null;
   const fail = (error: string): ChatResult => {
@@ -69,7 +70,10 @@ export async function runChat({ adapter, request, io }: ChatInput): Promise<Chat
     turns++;
     let step: StepResult;
     try {
-      step = await adapter.chatTurn({ ...request, prompt, resumeSessionId, signal }, (text) => {
+      step = await adapter.chatTurn({ ...request, prompt, resumeSessionId, signal, onSession: (ref) => {
+        sessionRef = ref;
+        request.onSession?.(ref);
+      } }, (text) => {
         if (!text || signal.aborted) return;
         clearWorking();
         io.write(text);
@@ -78,11 +82,13 @@ export async function runChat({ adapter, request, io }: ChatInput): Promise<Chat
     } catch (error) {
       clearWorking();
       if (needsNewline) io.write("\n");
+      onTurn?.(turns);
       return fail(signal.aborted ? "Planning chat interrupted" : error instanceof Error ? error.message : String(error));
     }
     clearWorking();
     if (needsNewline) io.write("\n");
     sessionRef = step.sessionRef ?? sessionRef;
+    onTurn?.(turns, step);
     writeMetadata(io, step);
     if (signal.aborted) return fail("Planning chat interrupted");
     if (step.timedOut) return fail(step.error ?? `${adapter.name} timed out`);
