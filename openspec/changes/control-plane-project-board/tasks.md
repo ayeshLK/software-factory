@@ -65,4 +65,4 @@
 
 ## 4. Docs and final check
 
-- [ ] 4.1 Update "What the dashboard shows" in `docs/control-plane.md` to describe the board columns, cards, filter, summary strip, detail panel and copy buttons, and keep the read-only note. Then run `npm run ci` and `openspec validate --specs --strict`, and check by hand in a browser (`software-factory serve`, dark and light themes, a narrow window, keyboard only) that the board, filter and panel behave as specified. Verified by both commands passing and the manual check being recorded in the PR description. (depends: 3.2)
+- [x] 4.1 Update "What the dashboard shows" in `docs/control-plane.md` to describe the board columns, cards, filter, summary strip, detail panel and copy buttons, and keep the read-only note. Then run `npm run ci` and `openspec validate --specs --strict`, and check by hand in a browser (`software-factory serve`, dark and light themes, a narrow window, keyboard only) that the board, filter and panel behave as specified. Verified by both commands passing and the manual check being recorded in the PR description. (depends: 3.2)
