@@ -86,8 +86,15 @@ After the gates pass, the reviewer SHALL review the diff for quality, security a
 - **WHEN** the reviewer approves and all gates pass
 - **THEN** the task is marked done by the factory
 
-### Requirement: Final traceability reads only the run's test files
-The final traceability check SHALL read scenario claims only from test files the run changed or added, compared with the commit the run started from, and SHALL NOT read test files the run left untouched.
+### Requirement: Unknown claims name their files
+A traceability failure for claimed ids that are not in the plan SHALL name the test files that make each claim.
+
+#### Scenario: Typo in a claim
+- **WHEN** two test files claim ids that are not in the plan
+- **THEN** the failure lists each unknown id with the files that claim it
+
+### Requirement: Final traceability judges unknown claims in the run's test files
+The final traceability check SHALL count a plan scenario as claimed when any test file in the working tree claims it, and SHALL report a claimed id that is not in the plan only when a test file the run changed or added, compared with the commit the run started from, makes the claim.
 
 #### Scenario: Unchanged file contains claim-like text
 - **WHEN** a test file the run did not touch contains `scenario: <id>` text that is not in the plan, such as fixture data for a parser
@@ -97,13 +104,18 @@ The final traceability check SHALL read scenario claims only from test files the
 - **WHEN** a test file the run changed claims an id that is not in the plan
 - **THEN** the final check fails and lists the id
 
-#### Scenario: Claim in an earlier file does not satisfy a scenario
-- **WHEN** a plan scenario is claimed only by a test file the run did not touch
-- **THEN** the final check reports the scenario as unclaimed
+#### Scenario: Existing test already claims a retained scenario
+- **GIVEN** a plan that carries forward a scenario already claimed by a test file the run did not touch
+- **WHEN** the final check runs
+- **THEN** the scenario counts as claimed and the run is not blocked
 
-### Requirement: Unknown claims name their files
-A traceability failure for claimed ids that are not in the plan SHALL name the test files that make each claim.
+#### Scenario: Scenario claimed nowhere
+- **WHEN** no test file in the working tree claims a plan scenario
+- **THEN** the final check fails and lists the scenario as unclaimed
 
-#### Scenario: Typo in a claim
-- **WHEN** two test files claim ids that are not in the plan
-- **THEN** the failure lists each unknown id with the files that claim it
+### Requirement: Scenarios covered only by existing tests are recorded
+When the final check passes with plan scenarios claimed only by test files the run did not change, the factory SHALL record those scenario ids in the trace.
+
+#### Scenario: Retained scenario relied on
+- **WHEN** a plan scenario is claimed only by an unchanged test file and the final check passes
+- **THEN** the final-traceability event lists that scenario id
