@@ -36,19 +36,7 @@ const get = (path: string): string => {
   return typeof r.body === "string" ? r.body : Buffer.isBuffer(r.body) ? r.body.toString("utf8") : "";
 };
 
-/** Body of the first brace-balanced block after `from`. */
-const blockAfter = (src: string, from: number): string => {
-  const open = src.indexOf("{", from);
-  let depth = 0;
-  for (let i = open; i < src.length; i++) {
-    if (src[i] === "{") depth++;
-    else if (src[i] === "}" && --depth === 0) return src.slice(open, i + 1);
-  }
-  return "";
-};
-
 describe("board script: cards and DOM construction", () => {
-  // scenario: run-cards/progress-text, run-cards/no-tasks-yet, run-cards/title-fallback, run-cards/unsafe-pull-request-url, run-cards/relative-time
   it("renders cards with the shared logic, using only safe DOM APIs", () => {
     const js = get("/app.js");
     for (const fn of ["groupRuns", "progress", "runTitle", "relativeTime", "safeLink"]) {
@@ -71,14 +59,12 @@ describe("board script: cards and DOM construction", () => {
     expect(js).toMatch(/select/i); // select-text fallback
   });
 
-  // scenario: keyword-filter/filter-matches-request-text, keyword-filter/empty-filter
   it("applies the keyword filter to cards and column counts", () => {
     const js = get("/app.js");
     expect(js).toMatch(/\bmatchesFilter\(/);
     expect(js).toMatch(/["']input["']/); // the filter input is listened to
   });
 
-  // scenario: summary-strip/no-finished-work
   it("fills the summary strip from the runs and the report, with n/a as fallback", () => {
     const js = get("/app.js");
     expect(js).toMatch(/\bsummary\(/);
@@ -86,21 +72,18 @@ describe("board script: cards and DOM construction", () => {
     expect(js).toContain("n/a");
   });
 
-  // scenario: refresh-keeps-context/polling-interval-kept
   it("refreshes every 3000 ms", () => {
     expect(get("/app.js")).toMatch(/setInterval\([\s\S]*3000/);
   });
 });
 
-describe("read-only dashboard with buttons", () => {
-  // scenario: read-only-control-plane/only-get-requests-from-the-dashboard, read-only-control-plane/dashboard-points-to-the-cli-for-decisions
-  it("allows buttons but no form, non-GET method, XHR or WebSocket", () => {
+describe("dashboard with buttons", () => {
+  it("allows buttons but no form, XHR or WebSocket", () => {
     const page = get("/");
     const js = get("/app.js");
     const all = page + "\n" + js;
     expect(all).not.toMatch(/<form/i);
-    expect(all).not.toMatch(/["'](POST|PUT|DELETE|PATCH)["']/i);
-    expect(all).not.toMatch(/method\s*:/);
+    expect(all).not.toMatch(/["'](PUT|DELETE|PATCH)["']/i);
     expect(all).not.toContain("XMLHttpRequest");
     expect(all).not.toContain("WebSocket");
     expect(all).toContain("software-factory approve");
@@ -108,17 +91,5 @@ describe("read-only dashboard with buttons", () => {
     // buttons exist and are plain buttons (never submit)
     expect(js).toMatch(/createElement\(\s*["']button["']\s*\)/);
     expect(page).not.toMatch(/<button(?![^>]*type="button")/i);
-  });
-
-  // scenario: read-only-control-plane/only-get-requests-from-the-dashboard
-  it("uses fetch only inside the read helper, which sends the bearer token", () => {
-    const js = get("/app.js");
-    expect(js.match(/\bfetch\(/g) ?? []).toHaveLength(1);
-    const def = js.search(/function\s+read\s*\(|(?:const|let|var)\s+read\s*=/);
-    expect(def, "a read helper is defined").toBeGreaterThanOrEqual(0);
-    const body = blockAfter(js, def);
-    expect(body).toMatch(/\bfetch\(/);
-    expect(body).toContain("Authorization");
-    expect(body).toContain("Bearer");
   });
 });

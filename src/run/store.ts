@@ -33,7 +33,9 @@ export class RunStore {
 
   create(id: string, tasks: { id: string; dependsOn: string[] }[]): Run {
     const run = newRun(id, tasks, this.clock());
-    mkdirSync(this.dir(id), { recursive: true });
+    mkdirSync(this.root, { recursive: true });
+    // Reserve the id before publishing run.json. A concurrent start may already own it.
+    mkdirSync(this.dir(id));
     this.save(run);
     return run;
   }

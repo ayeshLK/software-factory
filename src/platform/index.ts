@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { spawn } from "node:child_process";
-import { watch, type FSWatcher } from "node:fs";
+import { closeSync, openSync, watch, type FSWatcher } from "node:fs";
 
 export interface RunOptions {
   cwd?: string;
@@ -34,7 +34,7 @@ export interface RunResult {
   aborted: boolean;
 }
 
-/** Run a command to completion. The only place in the codebase that spawns processes. */
+/** Run a command to completion. */
 export function runCommand(command: string, args: string[], options: RunOptions = {}): Promise<RunResult> {
   const abortSignal = options.signal;
   if (abortSignal?.aborted) {
@@ -106,6 +106,46 @@ export function runInteractive(command: string, args: string[], options: { cwd?:
     child.on("error", reject);
     child.on("close", (code, signal) => resolve({ code, signal }));
   });
+}
+
+export interface BackgroundProcess {
+  pid: number | undefined;
+  exited: Promise<InteractiveResult>;
+  stop(): void;
+}
+
+/** Start a command in its own process group with both output streams appended to a log. */
+export function startBackground(
+  command: string,
+  args: string[],
+  options: { cwd?: string; env?: Record<string, string | undefined>; logFile: string },
+): BackgroundProcess {
+  const log = openSync(options.logFile, "a", 0o600);
+  let child;
+  try {
+    child = spawn(command, args, {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: ["ignore", log, log],
+      detached: process.platform !== "win32",
+    });
+  } finally {
+    closeSync(log);
+  }
+
+  const exited = new Promise<InteractiveResult>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (code, signal) => resolve({ code, signal }));
+  });
+  return {
+    pid: child.pid,
+    exited,
+    stop() {
+      if (child.exitCode === null && child.signalCode === null) {
+        killTree(child.pid, () => child.kill("SIGKILL"));
+      }
+    },
+  };
 }
 
 function killTree(pid: number | undefined, fallback: () => void): void {

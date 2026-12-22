@@ -18,6 +18,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startControlPlane } from "../src/control-plane/server.js";
+import { startBackground } from "../src/platform/index.js";
+import { isRunDriven } from "../src/run/lock.js";
 import { RunStore } from "../src/run/store.js";
 import { EventLog } from "../src/trace/log.js";
 import { runFiles } from "../src/trace/paths.js";
@@ -77,7 +79,7 @@ afterEach(async () => {
 });
 
 describe("startControlPlane over a real loopback socket", () => {
-  // scenario: loopback-only/bound-address, serve-command/server-starts-and-prints-its-address
+  // existing behaviour: bound address and serve output
   it("returns a 127.0.0.1 url with the token in the fragment and answers requests", async () => {
     const cp = await start();
     expect(cp.port).toBeGreaterThan(0);
@@ -87,7 +89,7 @@ describe("startControlPlane over a real loopback socket", () => {
     expect(r.status).toBe(200);
   });
 
-  // scenario: access-token/missing-token, access-token/wrong-token, access-token/token-in-the-query-string-is-not-accepted
+  // existing behaviour: token checks
   it("rejects missing, wrong and query-string tokens and accepts the bearer token", async () => {
     const cp = await start();
     const host = `127.0.0.1:${cp.port}`;
@@ -101,7 +103,7 @@ describe("startControlPlane over a real loopback socket", () => {
     expect(JSON.parse(ok.text).map((r: { id: string }) => r.id)).toEqual(["run-a"]);
   });
 
-  // scenario: access-token/token-differs-between-starts
+  // existing behaviour: token differs between starts
   it("uses a different token for each start", async () => {
     const a = await start();
     const b = await start();
@@ -125,7 +127,7 @@ describe("startControlPlane over a real loopback socket", () => {
     expect(cors.headers["access-control-allow-origin"]).toBeUndefined();
   });
 
-  // scenario: run-list-api/runs-listed, run-detail-api/run-events, metadata-only/evidence-is-not-served
+  // scenario: run-list-api/runs-listed, metadata-only/evidence-is-not-served
   it("serves run list, detail, events and refuses evidence", async () => {
     const cp = await start();
     const h = { host: `127.0.0.1:${cp.port}`, authorization: `Bearer ${cp.token}` };
@@ -140,7 +142,7 @@ describe("startControlPlane over a real loopback socket", () => {
     expect(ev.text).not.toContain("EVIDENCE-SECRET");
   });
 
-  // scenario: read-only-control-plane/serving-changes-nothing
+  // existing behaviour: serving changes nothing
   it("leaves every file in the run store unchanged after hitting every endpoint", async () => {
     const cp = await start();
     const h = { host: `localhost:${cp.port}`, authorization: `Bearer ${cp.token}` };
@@ -152,10 +154,43 @@ describe("startControlPlane over a real loopback socket", () => {
     expect(snapshot(root)).toEqual(before);
   });
 
-  // scenario: loopback-only/bound-address
+  // existing behaviour: loopback only
   it("stops listening after close", async () => {
     const cp = await startControlPlane({ store, port: 0 });
     await cp.close();
     await expect(get(cp.port, "/", { host: `127.0.0.1:${cp.port}` })).rejects.toThrow();
+  });
+});
+
+describe("dashboard-started processes", () => {
+  it("close() stops a started child and its group // scenario: dashboard-started-processes-end-with-the-server/shutdown-stops-children", async () => {
+    let pid: number | undefined;
+    const launch = async (runId: string) => {
+      const dir = runFiles(store, runId).dir;
+      mkdirSync(dir, { recursive: true });
+      const bg = await startBackground("sh", ["-c", "sleep 60 & wait"], { logFile: join(dir, "dashboard-resume.log") });
+      pid = bg.pid;
+      return bg;
+    };
+    const cp = await startControlPlane({ store, port: 0, launch } as never);
+    closers.push(() => cp.close());
+    const port = Number(new URL(cp.url).port);
+    const token = new URL(cp.url).hash.replace("#token=", "");
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = request(
+        { host: "127.0.0.1", port, path: "/api/runs/run-a/approve", method: "POST", headers: { authorization: `Bearer ${token}`, origin: `http://127.0.0.1:${port}`, "content-type": "application/json" } },
+        (r) => { r.resume(); r.on("end", () => resolve(r.statusCode ?? 0)); },
+      );
+      req.on("error", reject);
+      req.end(JSON.stringify({ name: "Ada" }));
+    });
+    expect(status).toBe(200);
+    expect(pid).toBeGreaterThan(0);
+    const alive = (p: number) => { try { process.kill(p, 0); return true; } catch { return false; } };
+    expect(alive(pid!)).toBe(true);
+    await cp.close();
+    for (let i = 0; i < 100 && alive(pid!); i++) await new Promise((r) => setTimeout(r, 50));
+    expect(alive(pid!)).toBe(false);
+    expect(isRunDriven(store, "run-a")).toBe(false);
   });
 });

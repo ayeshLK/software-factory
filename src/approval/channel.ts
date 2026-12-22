@@ -58,6 +58,15 @@ export interface ApprovalChannel {
   request(request: ApprovalRequest): Promise<ApprovalDecision>;
 }
 
+export class NoPromptError extends Error {}
+
+/** Leave the request open when there is no way to ask a person. */
+export class NoPromptChannel implements ApprovalChannel {
+  async request(request: ApprovalRequest): Promise<ApprovalDecision> {
+    throw new NoPromptError(`run ${request.runId} is waiting for ${request.kind} approval`);
+  }
+}
+
 export interface CliChannelOptions {
   input: Readable;
   output: Writable;

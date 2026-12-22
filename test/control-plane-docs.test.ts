@@ -25,7 +25,7 @@ function section(): string {
 }
 
 describe("docs/control-plane.md: What the dashboard shows", () => {
-  it("names the seven board columns in lifecycle order // scenario: board-columns-by-run-state/columns-in-lifecycle-order", () => {
+  it("names the seven board columns in lifecycle order", () => {
     const text = section();
     let at = -1;
     for (const name of ["Planning", "Plan approval", "Building", "Needs you", "Shipping", "Done", "Failed"]) {
@@ -35,7 +35,7 @@ describe("docs/control-plane.md: What the dashboard shows", () => {
     }
   });
 
-  it("describes cards, filter, summary strip, detail panel and copy buttons // scenario: board-columns-by-run-state/columns-in-lifecycle-order", () => {
+  it("describes cards, filter, summary strip, detail panel and copy buttons", () => {
     const text = section();
     expect(text).toMatch(/card/i);
     expect(text).toMatch(/filter/i);
@@ -45,11 +45,59 @@ describe("docs/control-plane.md: What the dashboard shows", () => {
     expect(text).toContain("/api/report");
   });
 
-  it("keeps the read-only note and the CLI decision commands // scenario: read-only-control-plane/dashboard-points-to-the-cli-for-decisions", () => {
+  it("keeps the CLI decision commands", () => {
     const doc = readFileSync("docs/control-plane.md", "utf8");
-    expect(doc).toMatch(/read-only/i);
     expect(doc).toContain("software-factory approve");
     expect(doc).toContain("software-factory reject");
     expect(section()).toMatch(/Needs you/);
+  });
+});
+
+/** The section that explains deciding from the dashboard: the one naming both buttons. */
+function decisionSection(): string {
+  const doc = readFileSync("docs/control-plane.md", "utf8");
+  const found = doc.split(/\n(?=## )/).find((s) => /\bApprove\b/.test(s) && /\bReject\b/.test(s));
+  expect(found, "a section naming the Approve and Reject buttons").toBeDefined();
+  return found!;
+}
+
+describe("docs/control-plane.md: deciding from the dashboard", () => {
+  // scenario: decision-buttons/buttons-for-a-waiting-run
+  it("describes the Approve and Reject buttons", () => {
+    const text = decisionSection();
+    expect(text).toMatch(/button/i);
+    expect(text).toMatch(/Needs you/);
+  });
+
+  // scenario: decision-dialog/blank-name-not-sent, decision-dialog/reason-too-long
+  it("describes the name field and the reject reason", () => {
+    const text = decisionSection();
+    expect(text).toMatch(/your name|name field/i);
+    expect(text).toMatch(/reason/i);
+  });
+
+  // scenario: plan-approval-left-to-the-terminal/plan-approval-command, decision-refusals/ship-approval-stays-in-the-terminal
+  it("says plan and ship approvals are answered with resume in a terminal", () => {
+    const text = decisionSection();
+    expect(text).toContain("resume <run>");
+    expect(text).toMatch(/\bplan\b/i);
+    expect(text).toMatch(/\bship/i);
+    expect(text).toMatch(/terminal/i);
+  });
+
+  // scenario: dashboard-started-processes-end-with-the-server/shutdown-stops-children
+  it("describes the log file and what happens to started processes on shutdown", () => {
+    const text = decisionSection();
+    expect(text).toContain("dashboard-resume.log");
+    expect(text).toMatch(/stop|shut/i);
+    expect(text).toMatch(/server|serve|Ctrl\+C/i);
+    expect(text).toContain("resume <run>");
+  });
+
+  // scenario: decision-endpoints/approve-continues-the-run, decision-endpoints/reject-from-the-dashboard
+  it("no longer says the dashboard is read-only or that decisions stay in the CLI", () => {
+    const doc = readFileSync("docs/control-plane.md", "utf8");
+    expect(doc).not.toMatch(/read[- ]only/i);
+    expect(doc).not.toContain("Decisions stay in the CLI");
   });
 });

@@ -15,8 +15,8 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { planGate } from "../approval/plan-gate.js";
-import { shipGate, type ShipGateResult } from "../approval/ship-gate.js";
-import type { ApprovalChannel } from "../approval/channel.js";
+import { shipGate } from "../approval/ship-gate.js";
+import { NoPromptChannel, NoPromptError, type ApprovalChannel } from "../approval/channel.js";
 import type { HarnessAdapter } from "../harness/types.js";
 import { preflight, type AdapterSet } from "../harness/preflight.js";
 import { recordSessionExistence } from "../harness/session.js";
@@ -28,6 +28,7 @@ import { type Planner, type PlanningMode } from "../planning/planner.js";
 import { runPlanning } from "../planning/run.js";
 import { selectPlanner, type PlannerChoice } from "../planning/select.js";
 import { loadPromptSet, type PromptSet } from "../prompts/load.js";
+import { acquireRunLock } from "../run/lock.js";
 import { allDone, blockedTasks, eligibleTasks } from "../run/tasks.js";
 import type { RunStore } from "../run/store.js";
 import { publisherBinding, type Config } from "../schemas/config.js";
@@ -72,6 +73,7 @@ export interface StartOptions {
 }
 
 export class StartError extends Error {}
+export class ApprovalRefusedError extends Error {}
 
 const stamp = (d: Date) => d.toISOString().replace(/[-:T]/g, "").slice(0, 14);
 
@@ -89,16 +91,21 @@ export async function startRun(deps: DriveDeps, idea: string, options: StartOpti
   // Load prompts first: a bad prompt file stops the run before anything is created.
   loadPrompts(deps);
   store.create(runId, []);
-  const ws = await createWorkspace(deps.repo, runId, { baseBranch: options.baseBranch ?? config.baseBranch });
-  store.setWorkspace(runId, ws);
-  store.patch(runId, {
-    idea, planningMode: options.mode ?? config.planning.mode,
-    planningUi: options.planningUi ?? config.planning.ui,
-  });
-  const kind = (await selectPlanner(deps.repo, { override: options.planner, openspecBin: deps.openspecBin })).name;
-  store.patch(runId, { plannerKind: kind });
-  deps.out?.(`run ${runId}: branch ${ws.branch} from ${ws.baseBranch}, ${kind} planner`);
-  return drive(deps, runId);
+  const release = acquireRunLock(store, runId, "cli");
+  try {
+    const ws = await createWorkspace(deps.repo, runId, { baseBranch: options.baseBranch ?? config.baseBranch });
+    store.setWorkspace(runId, ws);
+    store.patch(runId, {
+      idea, planningMode: options.mode ?? config.planning.mode,
+      planningUi: options.planningUi ?? config.planning.ui,
+    });
+    const kind = (await selectPlanner(deps.repo, { override: options.planner, openspecBin: deps.openspecBin })).name;
+    store.patch(runId, { plannerKind: kind });
+    deps.out?.(`run ${runId}: branch ${ws.branch} from ${ws.baseBranch}, ${kind} planner`);
+    return await drive(deps, runId);
+  } finally {
+    release();
+  }
 }
 
 function loadPrompts(deps: DriveDeps): PromptSet {
@@ -163,7 +170,11 @@ export async function drive(deps: DriveDeps, runId: string): Promise<Run> {
       case "awaiting_plan_approval": {
         const r = await planGate({
           store, runId, workspace: ws, change: run.change!, channel: deps.channel, log, notes: prompts.describeCustomizations(), loosened: deps.loosened,
+        }).catch((error: unknown) => {
+          if (!(error instanceof NoPromptError)) throw error;
+          out(`Answer the plan approval in a terminal with \`software-factory resume ${runId}\`.`);
         });
+        if (!r) return run;
         if (!r.approved) {
           // Keep the human's reason for the next planning attempt, and start it from a clean plan directory.
           writeFileSync(join(files.dir, FEEDBACK), `The plan was rejected by ${r.decision.by}${r.decision.comment ? `: ${r.decision.comment}` : "."}`);
@@ -239,6 +250,22 @@ function finish(deps: DriveDeps, runId: string, log: EventLog): Run {
 
 const BLOCKED_HINT = "Fix the problems on the run's branch and commit them, then approve; or approve without a change to run the checks again (useful after upgrading the factory or repairing the environment); or reject the run.";
 
+export interface HumanDecider {
+  by: string;
+  via: "cli" | "dashboard";
+}
+
+function recordHumanDecision(store: RunStore, runId: string, decider: HumanDecider, approved: boolean, now: Date): void {
+  const log = new EventLog(runFiles(store, runId).events, runId, { factory: FACTORY_VERSION }, () => now);
+  log.append({
+    type: "approval",
+    gate: "human",
+    role: "approver",
+    ok: approved,
+    data: { by: decider.by, via: decider.via, at: now.toISOString(), automated: false },
+  });
+}
+
 /** The publisher's harness and model: its own binding, or the reviewer's. */
 function publisherAgent(deps: DriveDeps): { adapter: HarnessAdapter; model: string } {
   const b = publisherBinding(deps.config.roles);
@@ -246,10 +273,14 @@ function publisherAgent(deps: DriveDeps): { adapter: HarnessAdapter; model: stri
 }
 
 async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullable<Run["workspace"]>, log: EventLog, prompts: PromptSet): Promise<Run | undefined> {
-  const result: ShipGateResult = await shipGate({
+  const result = await shipGate({
     store: deps.store, runId, workspace: ws, plan, policy: deps.config.policy, riskConfig: deps.config.risk, channel: deps.channel, log,
-    client: deps.prClient, publisher: { agent: publisherAgent(deps), budgets: deps.config.budgets, titlePattern: deps.config.pullRequest.titlePattern, prompts, stepTimeoutMs: deps.stepTimeoutMs }, evidenceDir: runFiles(deps.store, runId).evidence, verifyTimeoutMs: deps.verifyTimeoutMs, clock: deps.clock,
+    client: deps.prClient, publisher: { agent: publisherAgent(deps), budgets: deps.config.budgets, titlePattern: deps.config.pullRequest.titlePattern, prompts, stepTimeoutMs: deps.stepTimeoutMs },
+    evidenceDir: runFiles(deps.store, runId).evidence, verifyTimeoutMs: deps.verifyTimeoutMs, clock: deps.clock,
+  }).catch((error: unknown) => {
+    if (!(error instanceof NoPromptError)) throw error;
   });
+  if (!result) return stopForShipApproval(deps, deps.store.load(runId));
   const out = deps.out ?? (() => {});
   switch (result.status) {
     case "pr_opened":
@@ -267,25 +298,40 @@ async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullab
   }
 }
 
+function stopForShipApproval(deps: DriveDeps, run: Run): Run {
+  deps.out?.(`Answer the ship approval in a terminal with \`software-factory approve ${run.id}\`.`);
+  return run;
+}
+
 /**
  * A person has looked at a run that stopped for them and wants it to go on. Tasks that ran out of retries get a
- * fresh allowance, because the decision to continue is theirs. Then the run is driven again.
+ * fresh allowance, because the decision to continue is theirs. The caller holds the driver lock.
  */
-export async function approveAndContinue(deps: DriveDeps, runId: string): Promise<Run> {
-  const run = deps.store.load(runId);
-  if (run.state !== "awaiting_human" || !run.resumeTo) throw new Error(`run ${runId} is ${run.state}; nothing is waiting for a person`);
-  const restarting = run.tasks.filter((t) => t.status !== "done");
-  if (restarting.length === 0 && run.workspace && (await unchangedSinceBlocked(deps, run))) {
+export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock">, runId: string, decider: HumanDecider): Promise<Run> {
+  const { store } = deps;
+  const run = store.load(runId);
+  if (run.state !== "awaiting_human" || !run.resumeTo) throw new ApprovalRefusedError(`run ${runId} is ${run.state}; nothing is waiting for a person`);
+  const restarting = run.tasks.some((t) => t.status !== "done");
+  if (!restarting && run.workspace && (await unchangedSinceBlocked(deps, run))) {
     deps.out?.("nothing on the run's branch has changed since the final checks blocked it, so they will run again; they only pass if the cause was outside the branch (for example an older factory version or the environment)");
   }
-  // Unfinished tasks start again from the last commit. Work a failed attempt left behind is stashed, not deleted; fixes a
-  // person committed on the run's branch are kept. When every task is done (the run stopped at shipping), nothing is touched.
-  if (restarting.length > 0 && run.workspace && (await stashInterrupted(await reuseWorkspace(run.workspace), `before approval of ${runId}`))) {
+  // Stash unfinished work so retries start from the last commit, preserving any committed fixes.
+  if (restarting && run.workspace && (await stashInterrupted(await reuseWorkspace(run.workspace), `before approval of ${runId}`))) {
     deps.out?.("uncommitted changes in the worktree were stashed (git stash list); commit fixes on the run's branch to keep them");
   }
-  deps.store.save({ ...run, tasks: run.tasks.map((t) => (t.status === "done" ? t : { ...t, status: "pending" as const, attempts: 0 })) });
-  deps.store.resolveHuman(runId);
-  return drive(deps, runId);
+  store.save({ ...run, tasks: run.tasks.map((t) => (t.status === "done" ? t : { ...t, status: "pending" as const, attempts: 0 })) });
+  recordHumanDecision(store, runId, decider, true, deps.clock?.() ?? new Date());
+  return store.resolveHuman(runId);
+}
+
+export async function approveAndContinue(deps: DriveDeps, runId: string, decider: HumanDecider): Promise<Run> {
+  const release = acquireRunLock(deps.store, runId, "cli");
+  try {
+    await approveRun(deps, runId, decider);
+    return await drive(deps, runId);
+  } finally {
+    release();
+  }
 }
 
 /** True when the last final check blocked the run and the branch still matches what was checked. */
@@ -298,19 +344,27 @@ export async function unchangedSinceBlocked(deps: Pick<DriveDeps, "store">, run:
   return ws !== undefined && (await branchFingerprint(ws.path)) === recorded;
 }
 
-/** A person gives up on a run that stopped for them. The branch and the trace stay in place. */
-export function rejectRun(store: RunStore, runId: string, reason: string, now: Date = new Date()): Run {
+/** A person gives up on a run that stopped for them. The caller holds the driver lock. */
+export function rejectRun(store: RunStore, runId: string, reason: string, decider: HumanDecider, now: Date = new Date()): Run {
   const run = store.load(runId);
   if (run.state !== "awaiting_human") throw new Error(`run ${runId} is ${run.state}; only a run waiting for a person can be rejected`);
-  return store.save({ ...run, state: "failed", reason: `rejected by a person: ${reason}`, resumeTo: undefined, updatedAt: now.toISOString() });
+  const rejected = store.move(runId, "failed", { reason: `rejected by a person: ${reason}` });
+  recordHumanDecision(store, runId, decider, false, now);
+  return rejected;
 }
 
 /** Continue a run that stopped for a reason that is not a person's decision, such as an interrupted process. */
 export async function resumeRun(deps: DriveDeps, runId: string): Promise<Run> {
-  const run = deps.store.load(runId);
-  if (run.state === "awaiting_human") {
-    throw new Error(`run ${runId} is waiting for a person (${run.reason ?? "no reason recorded"}); use approve or reject`);
+  const release = acquireRunLock(deps.store, runId, "cli");
+  try {
+    const run = deps.store.load(runId);
+    if (run.state === "awaiting_human") {
+      if (run.resumeTo === "shipping" && deps.channel instanceof NoPromptChannel) return stopForShipApproval(deps, run);
+      throw new Error(`run ${runId} is waiting for a person (${run.reason ?? "no reason recorded"}); use approve or reject`);
+    }
+    await resumeInWorkspace(deps.store, runId); // stashes an interrupted attempt's partial changes, then resets it
+    return await drive(deps, runId);
+  } finally {
+    release();
   }
-  await resumeInWorkspace(deps.store, runId); // stashes an interrupted attempt's partial changes, then resets it
-  return drive(deps, runId);
 }
