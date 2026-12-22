@@ -155,7 +155,7 @@ describe("shipping", () => {
     expect(result).toEqual({ status: "pr_opened", url: "https://example.test/pr/1" });
     expect(await sh(bare, ["branch", "--list", "factory/run1"])).toContain("factory/run1");
     const req = client.requests[0]!;
-    expect(req).toMatchObject({ head: "factory/run1", base: "main", title: "factory: slug-tools" });
+    expect(req).toMatchObject({ head: "factory/run1", base: "main", title: "chore: slug-tools" }); // no drafted text: the fallback title
     expect(req.body).toContain("**Effective risk:** medium (planner declared low)");
     expect(req.body).toContain("1 requirement(s), 2 scenario(s)");
     expect(req.body).toContain("- PASS test");

@@ -17,6 +17,7 @@ request --> plan --> [ tests first --> build --> verify --> review ] per task --
 - **It stops at a pull request.** The last step is an opened pull request. Merging is always yours.
 - **Tests come first.** For each task, a reviewer writes acceptance tests from the task's scenarios without reading the implementation. They must fail before the coder starts and pass after. The coder cannot change them, and nothing can change the plan once you have approved it.
 - **The author does not review itself.** A separate reviewer role checks the diff. Approval comes from your policy and people, never from a model, and riskier changes (including any change to a prompt) need more human approval.
+- **A model only drafts the pull request text.** A read-only publisher proposes the title and description from your repository's own conventions; the factory validates it, shows it to whoever approves shipping, and alone pushes and opens the pull request, with verification results and risk that it writes itself.
 - **A run cannot loosen its own rules.** The safety core of every prompt cannot be overridden, prompt files cannot change limits or budgets, and where a project's configuration is less strict than yours, the plan gate says so.
 - **You can see what happened.** Every run leaves an append-only trace of events (metadata, not content) with a report of gates, failures and cost, and agents are given only an allow-listed set of environment variables, so secrets stay out.
 

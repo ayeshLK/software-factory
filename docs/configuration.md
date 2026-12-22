@@ -76,7 +76,7 @@ Two things have no default and must be set: the three role bindings and the appr
 
 ## Role binding
 
-Each of `planner`, `coder` and `reviewer` is bound to a harness (`claude` or `codex`) and a model. The model is passed to the harness CLI as given. Any role can use either harness.
+Each of `planner`, `coder` and `reviewer` is bound to a harness (`claude` or `codex`) and a model. The model is passed to the harness CLI as given. Any role can use either harness. The optional `publisher` (below, under [Pull request text](#pull-request-text)) uses the reviewer's binding unless you bind it.
 
 Use model IDs from the harnesses' own documentation, and check a binding works with a tiny call before a long run (`run --probe` does this for every binding). On a ChatGPT-account Codex login, for example, `gpt-6.2-sol` works and the bare name `sol` does not. Claude Code accepts the aliases `opus`, `sonnet` and `haiku`.
 
@@ -105,6 +105,32 @@ The approver is not a role you bind: approval is made by policy and people (belo
 Every task in a plan goes through the same pipeline: the reviewer writes tests that must fail, then the coder makes them pass. A task that changes nothing, such as "run the project's checks and confirm they pass", has nothing to test, so the pipeline cannot finish it. Plans should not contain such tasks, because the factory runs the pinned verification commands itself before it asks anyone to approve a pull request, and the planner is told so.
 
 For the rare task that truly changes nothing, end its line in `tasks.md` with `(verify-only)`, for example `- [ ] 3.1 Confirm the generated docs match the checked-in copy (verify-only)`. The factory then runs no reviewer or coder step for it: the pinned commands decide, a failure waits for a person straight away (no agent could repair it), and the commands may not leave any file changed. The plan summary you approve marks these tasks. The marker does not excuse a task from tests: every scenario in the plan must still be claimed by a test before anything ships. A plan that is already approved cannot be edited, so a run stuck on such a task needs a new plan.
+
+## Pull request text
+
+The title and description of the pull request a run opens are drafted by the **publisher**, a read-only role. It reads the repository's own conventions (`AGENTS.md`, `CONTRIBUTING.md`, `.github/pull_request_template.md`, when they exist), so a repository that wants conventional commit titles gets them without any setting here. It has no credentials and no write access: it replies with a title and a description, and nothing else.
+
+The factory does everything that acts. It checks the draft with fixed rules: the title is one line, at most 100 characters, with no surrounding spaces; neither the title nor the description declares a breaking change (`!` before the colon, or `BREAKING CHANGE`), because only a person may; the description is at most 4000 characters. A draft that fails is sent back once with the problem named. The person who approves shipping sees the proposed title and the start of the description. The factory then pushes the branch and opens the pull request itself. The description it opens starts with the publisher's words, followed by the verification results, risk and tasks, which the factory writes and the publisher cannot change.
+
+If the publisher fails, runs out of call budget, or cannot produce a valid draft twice, shipping goes on: the pull request opens as `chore: <plan name>` with a note that the text was not drafted, and the run's output says so. `chore` never causes a release by accident; rename the pull request when you want one. The archive pull request is never drafted: its title is always `docs(openspec): archive <change>`.
+
+```json
+{
+  "roles": {
+    "planner": { "harness": "claude", "model": "opus" },
+    "coder": { "harness": "codex", "model": "gpt-6.2-sol" },
+    "reviewer": { "harness": "claude", "model": "sonnet" },
+    "publisher": { "harness": "claude", "model": "haiku" }
+  },
+  "policy": { "low": "auto", "medium": "human", "high": "human_plus_reviewer" },
+  "pullRequest": { "titlePattern": "^(feat|fix|docs|chore)(\\([a-z0-9-]+\\))?: .+" }
+}
+```
+
+- `roles.publisher`: optional; without it the publisher runs on the reviewer's harness and model.
+- `pullRequest.titlePattern`: optional regular expression the drafted title must match, for repositories that want the rule enforced and not just described. A title that does not match is sent back once, then replaced by the fallback.
+
+With the `auto` policy nobody reads the text before the pull request opens; it is cosmetic, and a person always merges, so a wrong title can be corrected then (squash merges use the title as the commit message).
 
 ## Approval policy
 
@@ -229,7 +255,7 @@ software-factory prompts show reviewer.review --harness codex
 | User | `~/.software-factory/prompts` (`$SOFTWARE_FACTORY_HOME/prompts` when set) |
 | Project | `.software-factory/prompts` (set with `risk.promptDir`) |
 
-A file is named after the prompt it adds to: `planner.openspec.md`, `planner.builtin.md`, `coder.md`, `reviewer.verify.md`, `reviewer.review.md`. Add `.claude` or `.codex` before `.md` for a variant that applies only when the role runs on that harness (`coder.codex.md`); with no variant, the plain file applies. A file with any other name is rejected, so a typo is not silently ignored.
+A file is named after the prompt it adds to: `planner.openspec.md`, `planner.builtin.md`, `coder.md`, `reviewer.verify.md`, `reviewer.review.md`, `publisher.md`. Add `.claude` or `.codex` before `.md` for a variant that applies only when the role runs on that harness (`coder.codex.md`); with no variant, the plain file applies. A file with any other name is rejected, so a typo is not silently ignored.
 
 Files are markdown. By default they are appended to the built-in role guidance, user files first and project files last, so the project has the last word. The project directory is high risk: a pull request that changes it shows the diff to the person approving.
 

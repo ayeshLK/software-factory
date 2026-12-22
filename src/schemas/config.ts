@@ -24,11 +24,19 @@ export const RoleBindingSchema = z.object({
 });
 export type RoleBinding = z.infer<typeof RoleBindingSchema>;
 
-export const AgentRole = z.enum(["planner", "coder", "reviewer"]);
+export const AgentRole = z.enum(["planner", "coder", "reviewer", "publisher"]);
 export type AgentRole = z.infer<typeof AgentRole>;
 
 export const ApprovalAction = z.enum(["auto", "human", "human_plus_reviewer"]);
 export type ApprovalAction = z.infer<typeof ApprovalAction>;
+
+export const PullRequestConfigSchema = z.object({
+  /** A regular expression the drafted pull request title must match, for repositories that want the title rule enforced. */
+  titlePattern: z.string().min(1).refine((p) => {
+    try { new RegExp(p); return true; } catch { return false; }
+  }, "not a valid regular expression").optional(),
+});
+export type PullRequestConfig = z.infer<typeof PullRequestConfigSchema>;
 
 export const BudgetsSchema = z.object({
   maxCalls: z.number().int().positive().default(60),
@@ -107,7 +115,10 @@ export const ConfigSchema = z.object({
     planner: RoleBindingSchema,
     coder: RoleBindingSchema,
     reviewer: RoleBindingSchema,
+    /** Drafts the pull request text. The reviewer's binding is used when this is not set. */
+    publisher: RoleBindingSchema.optional(),
   }),
+  pullRequest: PullRequestConfigSchema.default(() => PullRequestConfigSchema.parse({})),
   budgets: BudgetsSchema.default(() => BudgetsSchema.parse({})),
   /** Fresh session or resume the previous one when a role is retried. */
   retrySession: z.partialRecord(AgentRole, z.enum(["fresh", "resume"])).default({}),
@@ -119,3 +130,8 @@ export const ConfigSchema = z.object({
   } satisfies Record<RiskLevel, typeof ApprovalAction>),
 });
 export type Config = z.infer<typeof ConfigSchema>;
+
+/** The publisher's harness and model: its own binding when the project sets one, the reviewer's otherwise. */
+export function publisherBinding(roles: Config["roles"]): RoleBinding {
+  return roles.publisher ?? roles.reviewer;
+}

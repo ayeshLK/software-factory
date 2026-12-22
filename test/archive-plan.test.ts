@@ -15,6 +15,7 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { checkTitle } from "../scripts/check-pr-title.js";
 import { describe, expect, it } from "vitest";
 import { COMMANDS, main } from "../src/cli.js";
 import { openspecAvailable } from "../src/planning/select.js";
@@ -70,7 +71,10 @@ describe.skipIf(!HAS_OPENSPEC)("archive-plan: archive the plan once its pull req
     expect(w.stdout()).toContain("archive pull request opened (low risk, auto)");
     expect(w.prs).toHaveLength(2);
     expect(w.prs[1]).toMatchObject({ head: `factory/${id}-archive`, base: "main" });
-    expect(w.prs[1]!.title).toContain("archive plan add-slugify");
+    // scenario: workspace-shipping/archive-title
+    expect(w.prs[1]!.title).toBe("docs(openspec): archive add-slugify");
+    expect(checkTitle(w.prs[1]!.title)).toBeNull(); // the repository's own title check accepts it
+    expect(w.calls.publish).toBe(1); // only the run's pull request had text drafted, never the archive's
     expect(w.asked).toEqual([]); // low risk is mapped to auto: nobody was asked
 
     // The branch holds exactly one commit on top of the merged base: no commits of the original run.

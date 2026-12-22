@@ -62,6 +62,8 @@ export function defaultRegistry(): RoleRegistry {
     privileges: { default: "workspace-write", verify: "workspace-write", review: "read-only" },
     writes: "tests",
   });
+  // The publisher drafts the pull request text and nothing else: it cannot write, and the factory alone pushes and opens the PR.
+  reg.register({ name: "publisher", agent: true, privileges: { default: "read-only" }, writes: "nothing" });
   reg.register({ name: "approver", agent: false, privileges: {}, writes: "nothing" });
   return reg;
 }

@@ -60,6 +60,10 @@ describe("run: request to pull request", () => {
     expect(w.prs).toHaveLength(1);
     expect(w.prs[0]).toMatchObject({ head: `factory/${id}`, base: "main" });
     expect(w.prs[0]!.body).toContain("PASS test");
+    // scenario: workspace-shipping/draft-follows-the-repository, workspace-shipping/facts-are-not-the-models
+    expect(w.calls.publish).toBe(1);
+    expect(w.prs[0]!.title).toBe("feat(slug): add slugify");
+    expect(w.prs[0]!.body).toMatch(/^Adds a slugify helper\.\n\n---\n/);
     expect(await sh(w.bare, ["rev-parse", `factory/${id}`])).toBe(await sh(run.workspace!.path, ["rev-parse", "HEAD"]));
     expect(await sh(w.repo, ["rev-parse", "main"])).toBe(run.workspace!.baseCommit); // nothing merged
     expect(await sh(w.repo, ["status", "--porcelain"])).toBe("?? .software-factory/"); // the user's checkout is untouched (only the config the test wrote)
@@ -71,7 +75,7 @@ describe("run: request to pull request", () => {
 
     // The trace.
     const events = readFileSync(runFiles(store, id).events, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
-    expect(events.filter((e) => e.type === "step").length).toBe(9);
+    expect(events.filter((e) => e.type === "step").length).toBe(10); // nine task steps and the publisher's
     expect(events.filter((e) => e.gate === "red").every((e) => e.ok)).toBe(true);
     expect(events.some((e) => e.gate === "final-verification" && e.ok)).toBe(true);
     expect(events.filter((e) => e.type === "session.check")).not.toHaveLength(0);
