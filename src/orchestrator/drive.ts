@@ -237,7 +237,7 @@ function finish(deps: DriveDeps, runId: string, log: EventLog): Run {
   return run;
 }
 
-const BLOCKED_HINT = "Approving alone will not help: the same checks would run again. Fix the problems on the run's branch and commit them, then approve; or reject the run.";
+const BLOCKED_HINT = "Fix the problems on the run's branch and commit them, then approve; or approve without a change to run the checks again (useful after upgrading the factory or repairing the environment); or reject the run.";
 
 /** The publisher's harness and model: its own binding, or the reviewer's. */
 function publisherAgent(deps: DriveDeps): { adapter: HarnessAdapter; model: string } {
@@ -276,7 +276,7 @@ export async function approveAndContinue(deps: DriveDeps, runId: string): Promis
   if (run.state !== "awaiting_human" || !run.resumeTo) throw new Error(`run ${runId} is ${run.state}; nothing is waiting for a person`);
   const restarting = run.tasks.filter((t) => t.status !== "done");
   if (restarting.length === 0 && run.workspace && (await unchangedSinceBlocked(deps, run))) {
-    throw new Error(`run ${runId} is blocked by the final checks and its branch has not changed since, so approving would repeat the failure. ${BLOCKED_HINT}`);
+    deps.out?.("nothing on the run's branch has changed since the final checks blocked it, so they will run again; they only pass if the cause was outside the branch (for example an older factory version or the environment)");
   }
   // Unfinished tasks start again from the last commit. Work a failed attempt left behind is stashed, not deleted; fixes a
   // person committed on the run's branch are kept. When every task is done (the run stopped at shipping), nothing is touched.
