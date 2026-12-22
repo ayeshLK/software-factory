@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -202,6 +202,119 @@ describe("task pipeline: red, green, review", () => {
     const plan = parsePlanDir(changeDir(f.ws.path, f.change)).plan!;
     const a = agents({});
     await expect(runTask({ store: f.store, runId: f.runId, workspace: f.ws, plan, task: plan.tasks[0]!, coder: a.coder, reviewer: a.reviewer, budgets: BudgetsSchema.parse({}), log: new EventLog(join(mkdtempSync(join(tmpdir(), "x-")), "e"), "r", { factory: "0" }) })).rejects.toThrow(/no pinned verification commands/);
+  });
+});
+
+describe("superseded tests belong to the reviewer", () => {
+  // An existing test that is true today and breaks once the task is implemented: the plan makes it obsolete.
+  const LEGACY = `const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("node:fs");
+test("legacy: there is no slug helper", () => { assert.strictEqual(fs.existsSync(__dirname + "/../slug.js"), false); });
+`;
+  const withLegacy = async () => {
+    const t = await setup({ maxRetriesPerTask: 1 });
+    write(t.ws.path, "test/legacy.test.js", LEGACY);
+    await sh(t.ws.path, ["add", "-A"]);
+    await sh(t.ws.path, ["commit", "-qm", "an older test"]);
+    return t;
+  };
+  const writeTest = (_n: number, ws: string) => write(ws, "test/slugify.test.js", GOOD_TEST);
+  const legacyPath = (t: Awaited<ReturnType<typeof setup>>) => join(t.ws.path, "test/legacy.test.js");
+
+  // scenario: verification-gates/reviewer-retires-the-nominated-test
+  it("lets the coder nominate a superseded test, and the reviewer retire it and protect the decision", async () => {
+    const t = await withLegacy();
+    const a = agents({
+      verify: writeTest,
+      code: (_n, ws) => { write(ws, "slug.js", GOOD_IMPL); return "I did it.\nSUPERSEDED: test/legacy.test.js\n"; },
+      supersede: (_n, ws) => { rmSync(join(ws, "test/legacy.test.js")); },
+      review: () => APPROVE,
+    });
+    const out = await t.go(a);
+    expect(out).toMatchObject({ status: "done", attempts: 1 });
+    expect(a.supersede.count).toBe(1);
+    expect(a.supersede.prompts[0]).toContain("test/legacy.test.js");
+    expect(a.supersede.prompts[0]).toContain("The implementation for this task now exists");
+    expect(existsSync(legacyPath(t))).toBe(false);
+    expect(t.gates("supersede")).toEqual([true]);
+    expect(t.events().find((e) => e.gate === "supersede")?.data).toMatchObject({ nominated: 1, changed: 1, paths: "test/legacy.test.js" });
+  });
+
+  // scenario: verification-gates/reviewer-declines
+  it("keeps a nominated test the reviewer leaves unchanged, and the coder must make it pass", async () => {
+    const t = await withLegacy();
+    const a = agents({
+      verify: writeTest,
+      code: (_n, ws) => { write(ws, "slug.js", GOOD_IMPL); return "SUPERSEDED: test/legacy.test.js"; },
+      supersede: () => {}, review: () => APPROVE,
+    });
+    const out = await t.go(a);
+    expect(out.status).toBe("escalated");
+    expect(existsSync(legacyPath(t))).toBe(true);
+    expect(a.supersede.count).toBe(2); // once per attempt, never more
+    expect(t.gates("verification")).toEqual([false, false]);
+  });
+
+  // scenario: verification-gates/coder-cannot-edit-an-existing-test
+  it("restores an existing test the coder deleted, fails the attempt and says how to nominate it instead", async () => {
+    const t = await withLegacy();
+    const a = agents({
+      verify: writeTest,
+      code: (n, ws) => {
+        write(ws, "slug.js", GOOD_IMPL);
+        if (n === 1) rmSync(join(ws, "test/legacy.test.js"));
+        else return "SUPERSEDED: test/legacy.test.js";
+      },
+      supersede: (_n, ws) => { rmSync(join(ws, "test/legacy.test.js")); },
+      review: () => APPROVE,
+    });
+    const out = await t.go(a);
+    expect(out).toMatchObject({ status: "done", attempts: 2 });
+    expect(t.gates("privilege-coder")).toEqual([false, true]);
+    expect(a.prompts.code![1]).toContain("Existing tests are not yours to edit or delete");
+    expect(a.prompts.code![1]).toContain("test/legacy.test.js");
+    expect(existsSync(legacyPath(t))).toBe(false); // the reviewer retired it on the second attempt
+  });
+
+  // scenario: verification-gates/coder-adds-a-new-test
+  it("allows the coder to add a test file that did not exist before", async () => {
+    const t = await setup();
+    const a = agents({
+      verify: writeTest,
+      code: (_n, ws) => { write(ws, "slug.js", GOOD_IMPL); write(ws, "test/extra.test.js", "const test = require(\"node:test\");\ntest(\"extra\", () => {});\n"); },
+      review: () => APPROVE,
+    });
+    expect(await t.go(a)).toMatchObject({ status: "done", attempts: 1 });
+    expect(t.gates("privilege-coder")).toEqual([true]);
+  });
+
+  // scenario: verification-gates/nomination-of-a-protected-or-non-test-file
+  it("ignores nominations of files that are not existing tests, are protected, or leave the repository", async () => {
+    const t = await setup();
+    const a = agents({
+      verify: writeTest,
+      code: (_n, ws) => { write(ws, "slug.js", GOOD_IMPL); return "SUPERSEDED: slug.js\nSUPERSEDED: test/slugify.test.js\nSUPERSEDED: ../outside.test.js\nSUPERSEDED: /etc/passwd\nSUPERSEDED: test/missing.test.js"; },
+      supersede: () => { throw new Error("must not run"); }, review: () => APPROVE,
+    });
+    expect(await t.go(a)).toMatchObject({ status: "done", attempts: 1 });
+    expect(a.supersede.count).toBe(0);
+    expect(t.gates("supersede")).toEqual([]);
+  });
+
+  // scenario: verification-gates/reviewer-retires-a-superseded-test, verification-gates/coder-restores-a-deleted-test
+  it("protects a test the reviewer deleted while verifying: the coder cannot bring it back", async () => {
+    const t = await withLegacy();
+    const a = agents({
+      verify: (_n, ws) => { write(ws, "test/slugify.test.js", GOOD_TEST); rmSync(join(ws, "test/legacy.test.js")); },
+      code: (n, ws) => { write(ws, "slug.js", GOOD_IMPL); if (n === 1) write(ws, "test/legacy.test.js", LEGACY); },
+      review: () => APPROVE,
+    });
+    const out = await t.go(a);
+    expect(out).toMatchObject({ status: "done", attempts: 2 });
+    expect(t.gates("privilege-coder")).toEqual([false, true]);
+    expect(existsSync(legacyPath(t))).toBe(false);
+    expect(a.prompts.code![1]).toContain("Restored: test/legacy.test.js");
   });
 });
 

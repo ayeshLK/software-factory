@@ -40,7 +40,7 @@ export const BAD_IMPL = `exports.slugify = (s) => s.toLowerCase();\n`;
 export const APPROVE = JSON.stringify({ approve: true, comments: "", concerns: ["touches nothing risky"] });
 
 export type Fn = (n: number, ws: string, req: StepRequest) => string | void;
-export interface Scripts { verify?: Fn; code?: Fn; review?: Fn; failStep?: "verify" | "code" | "review" }
+export interface Scripts { verify?: Fn; code?: Fn; review?: Fn; supersede?: Fn; failStep?: "verify" | "code" | "review" }
 
 export function write(ws: string, rel: string, text: string): void {
   mkdirSync(join(ws, rel, ".."), { recursive: true });
@@ -50,11 +50,18 @@ export function write(ws: string, rel: string, text: string): void {
 export function agents(s: Scripts) {
   const resumes: Record<string, (string | undefined)[]> = { verify: [], code: [], review: [] };
   const counts = { verify: 0, code: 0, review: 0 };
+  const supersede = { count: 0, prompts: [] as string[] };
   const prompts: Record<string, string[]> = { verify: [], code: [], review: [] };
   const mk = (name: "claude" | "codex"): HarnessAdapter => ({
     name,
     version: async () => "stub",
     run: async (req): Promise<StepResult> => {
+      if (req.prompt.startsWith("PHASE: SUPERSEDE")) { // a reviewer decision about existing tests, counted apart from the three main phases
+        supersede.count++;
+        supersede.prompts.push(req.prompt);
+        const out = s.supersede?.(supersede.count, req.cwd, req) ?? "";
+        return { ok: true, output: out, exitCode: 0, timedOut: false, sessionRef: { harness: name, sessionId: `supersede${supersede.count}` }, costUsd: 0.01, durationMs: 1, harnessVersion: "stub" };
+      }
       const phase = req.prompt.startsWith("PHASE: VERIFY") ? "verify" : req.prompt.startsWith("PHASE: CODE") ? "code" : "review";
       counts[phase]++;
       resumes[phase]!.push(req.resumeSessionId);
@@ -65,7 +72,7 @@ export function agents(s: Scripts) {
       return { ok: !failed, output: out, exitCode: failed ? 1 : 0, timedOut: false, error: failed ? "agent crashed" : undefined, sessionRef: { harness: name, sessionId: `${phase}${counts[phase]}` }, costUsd: 0.01, durationMs: 1, harnessVersion: "stub" };
     },
   });
-  return { coder: { adapter: mk("codex"), model: "gpt-6.2-sol" }, reviewer: { adapter: mk("claude"), model: "sonnet" }, counts, prompts, resumes };
+  return { coder: { adapter: mk("codex"), model: "gpt-6.2-sol" }, reviewer: { adapter: mk("claude"), model: "sonnet" }, counts, prompts, resumes, supersede };
 }
 
 export async function setup(budgets: Record<string, number> = {}, retrySession?: Partial<Record<"coder" | "reviewer", "fresh" | "resume">>) {

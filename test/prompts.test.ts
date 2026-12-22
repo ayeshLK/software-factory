@@ -90,6 +90,17 @@ describe("layered assembly", () => {
     expect(assemble(s, "planner.builtin", { runInput: "", mode: "interactive" }).layers[0]!.text).toContain("one focused question at a time");
   });
 
+  it("keeps who owns superseded tests in the core, where files cannot remove it", () => {
+    const s = builtInPromptSet();
+    const reviewer = assemble(s, "reviewer.verify", { runInput: "" }).layers[0]!.text;
+    expect(reviewer).toContain("REQUIREMENTS THIS PLAN REMOVES");
+    expect(reviewer).toContain("they are yours");
+    expect(reviewer).toContain("Never weaken or delete a test that still describes behavior the plan keeps");
+    const coder = assemble(s, "coder", { runInput: "" }).layers[0]!.text;
+    expect(coder).toContain("Existing tests are not yours to edit or delete");
+    expect(coder).toContain("SUPERSEDED: <path>");
+  });
+
   it("hashes each layer, so a prompt change is visible in the trace", () => {
     const a = coder().promptHashes;
     const b = coder(load({ projectDir: files(dir(), { "coder.md": "More." }) })).promptHashes;
