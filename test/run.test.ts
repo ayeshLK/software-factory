@@ -16,11 +16,12 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { canRetry, escalateRetries, evaluateBudgets, recordCall, stopOnBreach } from "../src/run/budgets.js";
+import { canRetry, escalateRetries, evaluateBudgets, recordCall, stopOnBreach, workedMs } from "../src/run/budgets.js";
 import { InvalidTransitionError, transition } from "../src/run/state.js";
 import { RunStore, TerminalRunError } from "../src/run/store.js";
 import { abandonTask, blockedTasks, completeTask, eligibleTasks, startAttempt } from "../src/run/tasks.js";
 import { BudgetsSchema } from "../src/schemas/config.js";
+import { RunSchema } from "../src/schemas/run.js";
 
 const tasks = [
   { id: "T1", dependsOn: [] },
@@ -116,5 +117,68 @@ describe("task dependencies", () => {
     run = abandonTask(run, "T1");
     expect(blockedTasks(run).map((t) => t.id)).toEqual(["T3"]);
     expect(eligibleTasks(run).map((t) => t.id)).toEqual(["T2"]);
+  });
+});
+
+describe("the elapsed-time budget counts working time only", () => {
+  const HOUR = 3600 * 1000;
+  const twoHours = BudgetsSchema.parse({ maxElapsedMs: 2 * HOUR });
+  // created at hour 0 and building straight away; the tests move it around from there
+  const building = () => {
+    let run = new RunStore(mkdtempSync(join(tmpdir(), "b-"))).create("r1", tasks);
+    run = { ...run, createdAt: at(0).toISOString(), updatedAt: at(0).toISOString() };
+    return transition(transition(run, "awaiting_plan_approval", at(0)), "building", at(0));
+  };
+
+  // scenario: run-lifecycle/run-waits-for-a-person-for-hours
+  it("does not count the hours a run waited for a person", () => {
+    const waiting = transition(building(), "awaiting_human", at(1 * HOUR), { resumeTo: "building", reason: "needs a person" });
+    const resumed = transition(waiting, "building", at(4 * HOUR));
+    expect(resumed.waitedMs).toBe(3 * HOUR);
+    expect(workedMs(resumed, at(4 * HOUR + 60_000))).toBe(1 * HOUR + 60_000);
+    expect(evaluateBudgets({ ...resumed, calls: 0 }, twoHours, at(4 * HOUR + 60_000))).toBeNull();
+  });
+
+  // scenario: run-lifecycle/run-waits-for-a-person-for-hours
+  it("does not count a wait that is still going on", () => {
+    const waiting = transition(building(), "awaiting_human", at(1 * HOUR), { resumeTo: "building", reason: "needs a person" });
+    expect(waiting.waitingSince).toBe(at(1 * HOUR).toISOString());
+    expect(workedMs(waiting, at(9 * HOUR))).toBe(1 * HOUR);
+    expect(evaluateBudgets({ ...waiting, calls: 0 }, twoHours, at(9 * HOUR))).toBeNull();
+  });
+
+  // scenario: run-lifecycle/working-time-exceeds-the-allowance
+  it("still stops a run whose working time exceeds the allowance, and says so", () => {
+    const waiting = transition(building(), "awaiting_human", at(1 * HOUR), { resumeTo: "building", reason: "needs a person" });
+    const resumed = transition(waiting, "building", at(2 * HOUR)); // waited one hour, worked one hour so far
+    expect(evaluateBudgets({ ...resumed, calls: 0 }, twoHours, at(2 * HOUR + 30 * 60_000))).toBeNull();
+    const breach = evaluateBudgets({ ...resumed, calls: 0 }, twoHours, at(3 * HOUR + 60_000));
+    expect(breach?.kind).toBe("time");
+    expect(breach?.message).toContain("working time");
+    expect(breach?.message).toContain(String(2 * HOUR + 60_000));
+  });
+
+  it("counts the wait for plan approval as waiting too", () => {
+    let run = new RunStore(mkdtempSync(join(tmpdir(), "b-"))).create("r1", tasks);
+    run = { ...run, createdAt: at(0).toISOString(), updatedAt: at(0).toISOString() };
+    const awaiting = transition(run, "awaiting_plan_approval", at(1 * HOUR));
+    const approved = transition(awaiting, "building", at(5 * HOUR));
+    expect(approved.waitedMs).toBe(4 * HOUR);
+    expect(workedMs(approved, at(5 * HOUR))).toBe(1 * HOUR);
+  });
+
+  // scenario: run-lifecycle/run-already-waiting-before-this-rule
+  it("uses the last update as the start of a wait recorded before waiting time was kept, and still loads such a run", () => {
+    const waiting = transition(building(), "awaiting_human", at(1 * HOUR), { resumeTo: "building", reason: "needs a person" });
+    const legacy = RunSchema.parse(JSON.parse(JSON.stringify({ ...waiting, waitedMs: undefined, waitingSince: undefined })));
+    expect(legacy.waitedMs).toBe(0);
+    expect(legacy.waitingSince).toBeUndefined();
+    const resumed = transition(legacy, "building", at(4 * HOUR));
+    expect(resumed.waitedMs).toBe(3 * HOUR);
+  });
+
+  // scenario: run-lifecycle/default-allowance
+  it("allows four hours of working time by default", () => {
+    expect(BudgetsSchema.parse({}).maxElapsedMs).toBe(4 * HOUR);
   });
 });
