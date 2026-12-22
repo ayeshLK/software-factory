@@ -22,7 +22,7 @@ import { openspecAvailable } from "../src/planning/select.js";
 import { RunStore } from "../src/run/store.js";
 import { runFiles } from "../src/trace/paths.js";
 import { factoryDir } from "../src/workspace/git.js";
-import { sh } from "./support/git.js";
+import { put, sh } from "./support/git.js";
 import { words, world, type World } from "./support/e2e.js";
 
 const covered = new Set<string>();
@@ -156,6 +156,36 @@ describe("run: request to pull request", () => {
     expect(w.prs).toHaveLength(1);
     expect(w.stdout()).toContain("uncommitted changes in the worktree were stashed");
     expect(await sh(store.load(id).workspace!.path, ["stash", "list"])).toContain("before approval of");
+  });
+
+  // scenario: run-lifecycle/time-budget-stop-reopened, run-lifecycle/call-budget-stop-reopened, run-lifecycle/run-that-is-not-failed
+  it("reopens a run that the call budget stopped, and approve takes it on to a pull request", async () => {
+    const w = await world({ config: { ...JSON.parse(JSON.stringify(configOf())), budgets: { maxCalls: 4, maxRetriesPerTask: 3 } } });
+    expect(await main(["run", "add a slugify helper"], w.env())).toBe(1);
+    const store = await storeOf(w);
+    const id = await lastRun(w);
+    expect(store.load(id)).toMatchObject({ state: "failed", reason: expect.stringContaining("agent call budget exhausted") });
+    expect(w.prs).toHaveLength(0);
+
+    w.clearOutput();
+    expect(await main(["status", id], w.env())).toBe(0);
+    expect(w.stdout()).toContain(`reopen ${id}`); // the status says a budget, not the work, stopped it
+
+    w.clearOutput();
+    expect(await example(w, "reopen", id)).toBe(0);
+    expect(w.stdout()).toContain(`approve ${id}`);
+    expect(store.load(id)).toMatchObject({ state: "awaiting_human", resumeTo: "building" });
+
+    // The person raises the limit in the project's configuration, then approves.
+    put(w.repo, ".software-factory/config.json", JSON.stringify({ ...JSON.parse(JSON.stringify(configOf())), budgets: { maxCalls: 60, maxRetriesPerTask: 3 } }));
+    w.clearOutput();
+    expect(await main(["approve", id], w.env())).toBe(0);
+    expect(store.load(id).state).toBe("done");
+    expect(w.prs).toHaveLength(1);
+
+    w.clearOutput();
+    expect(await main(["reopen", id], w.env())).toBe(1); // a finished run cannot be reopened
+    expect(w.stderr()).toContain("only a failed run can be reopened");
   });
 
   it("explains a blocked final check, warns and re-checks an unchanged branch, and ships once the branch is fixed", async () => {

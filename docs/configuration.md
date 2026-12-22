@@ -215,6 +215,12 @@ Risk rises when: a changed path matches `sensitivePaths` (high; the defaults cov
 - `maxRetriesPerTask`: retries after the first attempt (default 3). Exhausting it does not stop the run: it waits for a person (`approve` renews the allowance, `reject` gives up).
 - `retrySession`: per role, `fresh` (default) starts a retry with a clean session; `resume` continues the previous session of that step, so the agent remembers what it tried. Fresh is cheaper and avoids compounding a wrong turn; resume is better for long, context-heavy tasks.
 
+### Continuing a run that a budget stopped
+
+Running out of calls or working time ends the run as `failed`, but the work is not lost: the branch, the approved plan and the trace are intact, and the run stopped only because a limit was reached. `software-factory reopen <run>` lets such a run continue. It moves the run to the state of one waiting for a person, with a fresh allowance: calls and working time are counted from the moment you reopen it, the time it sat failed is not counted as work, and the totals the report shows stay as they were. Then `approve <run>` continues it as usual, from its last commit (unfinished work is stashed, as with any approval). If the limit was simply too low for the project, raise it in your configuration first.
+
+Only a budget stop can be reopened. The factory decides this from the run's recorded stop reason together with a matching stop event in its trace, so a run that you rejected, one stopped because an agent changed the approved plan, and any other failure are refused, with the reason. Reopening does not touch the plan, the acceptance tests or the branch, and it ships nothing: it only makes the run approvable. Each reopening is recorded in the trace (the budget kind, no text). `status` points to `reopen` for a run that a budget stopped.
+
 ## Base branch
 
 ```json

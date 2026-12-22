@@ -35,16 +35,22 @@ export function canRetry(task: TaskRecord, budgets: Budgets): boolean {
   return task.attempts - 1 < budgets.maxRetriesPerTask;
 }
 
+/** Working time counted against the time budget: all of it, less what was already used when the run was last reopened. */
+export function budgetWorkedMs(run: Run, now: Date): number {
+  return Math.max(0, workedMs(run, now) - run.workedBaselineMs);
+}
+
 export function recordCall(run: Run): Run {
   return { ...run, calls: run.calls + 1 };
 }
 
 /** Pure check of every budget. Returns the first breach, or null. */
 export function evaluateBudgets(run: Run, budgets: Budgets, now: Date): BudgetBreach | null {
-  if (run.calls > budgets.maxCalls) {
-    return { kind: "calls", message: `agent call budget exhausted (${run.calls} > ${budgets.maxCalls})` };
+  const calls = run.calls - run.callsBaseline;
+  if (calls > budgets.maxCalls) {
+    return { kind: "calls", message: `agent call budget exhausted (${calls} > ${budgets.maxCalls})` };
   }
-  const worked = workedMs(run, now);
+  const worked = budgetWorkedMs(run, now);
   if (worked > budgets.maxElapsedMs) {
     return { kind: "time", message: `time budget exhausted (${worked}ms of working time > ${budgets.maxElapsedMs}ms)` };
   }
