@@ -155,6 +155,61 @@ describe("planning loop", () => {
   });
 });
 
+/** Replace the installed plan's task list. */
+function setTasks(ws: string, name: string, ...lines: string[]): void {
+  writeFileSync(join(ws, "openspec/changes", name, "tasks.md"), `# Tasks\n\n${lines.join("\n")}\n`);
+}
+
+describe("planner validation of scenario coverage", () => {
+  const GIVEN = "greet-by-name/name-given";
+  const UNNAMED = "greet-by-name/no-name-given";
+
+  async function validate(...lines: string[]) {
+    const { ws } = await base();
+    install(ws, BUILTIN, "add-greeter");
+    setTasks(ws, "add-greeter", ...lines);
+    return new BuiltinPlanner().validate(ws, "add-greeter");
+  }
+
+  // scenario: every-scenario-has-an-owner/scenario-without-an-owner
+  it("returns the id of a scenario no task covers to the planner, which can then fix it", async () => {
+    const { ws, log } = await base();
+    const { adapter, requests } = scripted((_req, call) => {
+      if (call === 1) {
+        install(ws, BUILTIN, "add-greeter");
+        setTasks(ws, "add-greeter", `- [ ] 1 Add the handler (covers: ${GIVEN})`);
+      } else setTasks(ws, "add-greeter", "- [ ] 1 Add the handler (covers: greet-by-name)");
+    });
+    const r = await runPlanning({ idea: "a greeter", workspace: ws, planner: new BuiltinPlanner(), adapter, model: "m", mode: "headless", log });
+    expect(r).toMatchObject({ ok: true, attempts: 2 });
+    expect(requests[1]!.prompt).toContain(UNNAMED);
+    expect(log.read().filter((e) => e.gate === "plan-valid").map((e) => e.ok)).toEqual([false, true]);
+  });
+
+  // scenario: every-scenario-has-an-owner/unknown-id-in-the-marker
+  it("names the task and the id when a covers marker lists an id that is not in the plan", async () => {
+    const v = await validate("- [ ] 7.3 Add the handler (covers: greet-by-name, greet-by-name/shouted)");
+    const problem = v.structural.find((p) => p.includes("greet-by-name/shouted"));
+    expect(problem).toBeDefined();
+    expect(problem).toContain("7.3");
+  });
+
+  // scenario: every-scenario-has-an-owner/verification-only-task-with-the-marker
+  it("names a verification-only task that has a covers marker", async () => {
+    const v = await validate("- [ ] 7.3 Add the handler (covers: greet-by-name)", `- [ ] 8.4 Run the checks (covers: ${GIVEN}) (verify-only)`);
+    expect(v.structural.join("\n")).toContain("8.4");
+    expect(v.structural.join("\n")).not.toContain("7.3");
+  });
+
+  // scenario: every-scenario-has-an-owner/fully-covered-plan, every-scenario-has-an-owner/scenario-without-an-owner
+  it("accepts full coverage with a shared scenario and an unmarked task, and refuses once an owner is dropped", async () => {
+    const full = await validate("- [ ] 1 Handler (covers: greet-by-name)", `- [ ] 2 Name (covers: ${GIVEN})`, "- [ ] 3 Docs");
+    expect([...full.structural, ...full.purpose]).toEqual([]);
+    const partial = await validate(`- [ ] 2 Name (covers: ${GIVEN})`, "- [ ] 3 Docs");
+    expect(partial.structural.join("\n")).toContain(UNNAMED);
+  });
+});
+
 describe("planner selection", () => {
   it("uses the built-in planner when the OpenSpec CLI is not installed", async () => {
     const repo = await initRepo();
@@ -197,6 +252,15 @@ describe.skipIf(!HAS_OPENSPEC)("OpenSpec planner (real CLI)", () => {
     const r = await runPlanning({ idea: "slugs", workspace: ws, planner: new OpenSpecPlanner(), adapter, model: "m", mode: "headless" });
     expect(r).toMatchObject({ ok: true, change: "add-slugify" });
     assertConformsToPlanContract(changeDir(ws, "add-slugify"));
+  });
+
+  // scenario: every-scenario-has-an-owner/scenario-without-an-owner
+  it("rejects a plan with a scenario no task covers", async () => {
+    const ws = await project();
+    install(ws, OPENSPEC, "add-slugify");
+    setTasks(ws, "add-slugify", "- [ ] 1.1 Implement slugify (covers: slugify-text)");
+    const v = await new OpenSpecPlanner().validate(ws, "add-slugify");
+    expect(v.structural.join("\n")).toContain("truncate-by-words/invalid-limit");
   });
 
   it("requires a Purpose on a new capability", async () => {

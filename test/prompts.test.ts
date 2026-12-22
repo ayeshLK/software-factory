@@ -90,6 +90,21 @@ describe("layered assembly", () => {
     expect(assemble(s, "planner.builtin", { runInput: "", mode: "interactive" }).layers[0]!.text).toContain("one focused question at a time");
   });
 
+  // scenario: planners-are-told-to-cover-every-scenario/coverage-guidance-in-the-core-layer
+  it("tells both planners, in either mode, to cover every scenario with the covers marker", () => {
+    for (const role of ["planner.openspec", "planner.builtin"] as const) {
+      for (const mode of ["interactive", "headless"] as const) {
+        const core = assemble(builtInPromptSet(), role, { runInput: "", mode }).layers[0]!.text;
+        const at = `${role}/${mode}`;
+        expect(core, at).toContain("(covers:");
+        expect(core, at).toMatch(/requirement id/i); // the shorthand
+        expect(core, at).toMatch(/lower[- ]?case/i); // how ids are formed
+        expect(core, at).toMatch(/(uncovered|not covered|no task|every scenario)[\s\S]{0,300}reject|reject[\s\S]{0,300}(uncovered|not covered|no task|every scenario)/i);
+        expect(core, at).toMatch(/restate|modified|existing requirement/i);
+      }
+    }
+  });
+
   it("keeps who owns superseded tests in the core, where files cannot remove it", () => {
     const s = builtInPromptSet();
     const reviewer = assemble(s, "reviewer.verify", { runInput: "" }).layers[0]!.text;

@@ -16,6 +16,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { runCommand } from "../platform/index.js";
 import type { Plan } from "../schemas/plan.js";
+import { coverageProblems } from "./coverage.js";
 import { parsePlanDir } from "./format.js";
 import { changeDir, PLAN_DIR, type PlanValidation, type Planner } from "./planner.js";
 import { builtInPromptSet, type PromptSet } from "../prompts/load.js";
@@ -58,7 +59,9 @@ export class OpenSpecPlanner implements Planner {
     const structural: string[] = [];
     const v = await runCommand(this.bin, ["--no-color", "validate", change, "--strict"], { cwd: workspace, timeoutMs: 120_000 });
     if (v.code !== 0) structural.push(`openspec validate --strict failed:\n${(v.stdout + v.stderr).trim()}`);
-    structural.push(...parsePlanDir(changeDir(workspace, change)).problems);
+    const { plan, problems } = parsePlanDir(changeDir(workspace, change));
+    structural.push(...problems);
+    if (plan) structural.push(...coverageProblems(plan));
     const missing = capabilitiesMissingPurpose(workspace, change);
     const purpose = missing.map((c) => `specs/${c}/spec.md: a new capability needs a "## Purpose" section of at least ${MIN_PURPOSE} characters`);
     return { structural, purpose };

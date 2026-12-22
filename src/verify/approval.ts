@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { existsSync } from "node:fs";
+import { coverageProblems } from "../planning/coverage.js";
 import { parsePlanDir, planContentHash } from "../planning/format.js";
 import { changeDir } from "../planning/planner.js";
 import type { RunStore } from "../run/store.js";
@@ -39,6 +40,8 @@ export async function approvePlan(
   const dir = changeDir(workspace.path, change);
   const { plan, problems } = parsePlanDir(dir);
   if (!plan) throw new ApprovalError(`the plan is not valid:\n${problems.join("\n")}`);
+  const coverage = coverageProblems(plan);
+  if (coverage.length > 0) throw new ApprovalError(`the plan is not valid:\n${coverage.join("\n")}`);
   const commands = options.commands ?? plan.verificationCommands;
   if (commands.length === 0) throw new ApprovalError("at least one verification command must be pinned");
 

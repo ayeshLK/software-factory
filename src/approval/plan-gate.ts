@@ -14,7 +14,7 @@
 
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { coveredScenarios } from "../planning/coverage.js";
+import { coverageProblems, coveredScenarios } from "../planning/coverage.js";
 import { parsePlanDir } from "../planning/format.js";
 import { changeDir } from "../planning/planner.js";
 import { runCommand } from "../platform/index.js";
@@ -112,6 +112,8 @@ export async function planGate(input: {
   snapshotPlanDraft(store.dir(runId), dir);
   const shown = parsePlanDir(dir);
   if (!shown.plan) throw new PlanGateError(`the plan is not valid:\n${shown.problems.join("\n")}`);
+  const coverage = coverageProblems(shown.plan);
+  if (coverage.length > 0) throw new PlanGateError(`the plan is not valid:\n${coverage.join("\n")}`);
 
   const loosened = input.loosened ?? [];
   if (loosened.length) log.append({ type: "config.loosened", data: { count: loosened.length, settings: loosened.join("; ") } });

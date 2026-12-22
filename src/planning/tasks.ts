@@ -20,6 +20,7 @@ export interface ParsedTask {
   done: boolean;
   dependsOn: string[];
   covers: string[];
+  hasCoversMarker?: true;
   /** Marked `(verify-only)`: changes nothing, and is judged by the pinned commands alone. */
   verifyOnly: boolean;
   /** 1-based line in tasks.md. */
@@ -45,12 +46,14 @@ export function parseTasks(text: string): ParsedTask[] {
     let description = m[3]!.trim();
     let dependsOn: string[] | undefined;
     let covers: string[] = [];
+    let hasCoversMarker = false;
     let verifyOnly = false;
     for (;;) {
       const v = VERIFY_ONLY.exec(description);
       if (v) { description = description.slice(0, v.index).trim(); verifyOnly = true; continue; }
       const c = COVERS.exec(description);
       if (c) {
+        hasCoversMarker = true;
         description = description.slice(0, c.index).trim();
         const list = c[1]!.trim();
         covers = /^none$/i.test(list) ? [] : list.split(/[,\s]+/).filter(Boolean);
@@ -68,6 +71,7 @@ export function parseTasks(text: string): ParsedTask[] {
       done: m[1] !== " ",
       dependsOn: dependsOn ?? (tasks.length > 0 ? [tasks[tasks.length - 1]!.id] : []),
       covers,
+      ...(hasCoversMarker ? { hasCoversMarker: true } : {}),
       verifyOnly,
       line: i + 1,
     });

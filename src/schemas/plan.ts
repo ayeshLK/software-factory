@@ -44,6 +44,8 @@ export const PlanTaskSchema = z.object({
   description: z.string().min(1),
   dependsOn: z.array(Id).default([]),
   covers: z.array(Id).default([]),
+  /** Retains marker presence even when it lists no ids. */
+  hasCoversMarker: z.literal(true).optional(),
   /** Changes nothing; judged by the pinned commands alone, with no agent steps. */
   verifyOnly: z.boolean().default(false),
 });

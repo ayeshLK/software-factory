@@ -106,6 +106,10 @@ Add `(covers: <id>, ...)` at the end of a task line in `tasks.md` to declare the
 
 For example, `- [ ] 1.1 Implement slugify (covers: slugify-text) (depends: none)` covers all scenarios for “Slugify text”. The `covers` and `depends` markers can appear in either order. Omitting `covers` leaves the task with no declared coverage. The plan summary lists the expanded scenario IDs under each task that covers them.
 
+Both planners reject plans with uncovered scenarios, unknown `covers` IDs, or any `covers` marker on a `(verify-only)` task. The factory checks coverage before showing the plan for approval and again before approving the current files. Each error names the scenario, ID, or task to fix.
+
+If you upgrade while a run is awaiting plan approval, use `software-factory status <run>` to find its worktree, add the missing `covers` markers to the plan's `tasks.md`, and run `software-factory resume <run>` to return to the plan gate. Runs with already approved plans can continue with their original task lists.
+
 ### Tasks that only verify
 
 Every task in a plan goes through the same pipeline: the reviewer writes tests that must fail, then the coder makes them pass. A task that changes nothing, such as "run the project's checks and confirm they pass", has nothing to test, so the pipeline cannot finish it. Plans should not contain such tasks, because the factory runs the pinned verification commands itself before it asks anyone to approve a pull request, and the planner is told so.

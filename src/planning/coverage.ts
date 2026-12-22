@@ -24,3 +24,29 @@ export function coveredScenarios(plan: Plan, task: PlanTask): string[] {
       .map((scenario) => scenario.id);
   });
 }
+
+/** Check scenario ownership before a plan is approved. */
+export function coverageProblems(plan: Plan): string[] {
+  const problems: string[] = [];
+  const scenarios = plan.requirements.flatMap((requirement) => requirement.scenarios.map((scenario) => scenario.id));
+  const knownIds = new Set([...plan.requirements.map((requirement) => requirement.id), ...scenarios]);
+  const owned = new Set<string>();
+
+  for (const task of plan.tasks) {
+    for (const id of new Set(task.covers)) {
+      if (!knownIds.has(id)) problems.push(`task ${task.id} has unknown covers id "${id}"`);
+    }
+    if (task.verifyOnly) {
+      if (task.hasCoversMarker || task.covers.length > 0) {
+        problems.push(`verification-only task ${task.id} must remove its (covers: ...) marker`);
+      }
+      continue;
+    }
+    for (const id of coveredScenarios(plan, task)) owned.add(id);
+  }
+
+  for (const id of scenarios) {
+    if (!owned.has(id)) problems.push(`scenario "${id}" has no owner. Add it to an ordinary task's (covers: ...) marker.`);
+  }
+  return problems;
+}

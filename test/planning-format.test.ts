@@ -19,7 +19,7 @@ import { describe, expect, it } from "vitest";
 import { summarizePlan } from "../src/approval/plan-gate.js";
 import { planContext } from "../src/pipeline/prompts.js";
 import { coreLayer } from "../src/prompts/core.js";
-import { coveredScenarios } from "../src/planning/coverage.js";
+import { coverageProblems, coveredScenarios } from "../src/planning/coverage.js";
 import { parsePlanDir, planContentHash, slug } from "../src/planning/format.js";
 import { changedTaskStates, markTaskDone, parseTasks, readTasks, taskStates } from "../src/planning/tasks.js";
 import { assertConformsToPlanContract } from "./support/conformance.js";
@@ -214,6 +214,16 @@ describe("scenario coverage", () => {
     );
     expect(covered(plan, 0)).toEqual(SLUGIFY);
     expect(covered(plan, 1)).toEqual([...SLUGIFY, ...TRUNCATE]);
+  });
+
+  // scenario: every-scenario-has-an-owner/fully-covered-plan
+  it("reports no coverage problem when every scenario has an owner, even one with two, beside a task with no marker", () => {
+    const plan = planWith(
+      "- [ ] 1 First (covers: slugify-text)",
+      `- [ ] 2 Second (covers: ${SLUGIFY[0]}, truncate-by-words)`,
+      "- [ ] 3 No marker",
+    );
+    expect(coverageProblems(plan)).toEqual([]);
   });
 
   // scenario: tasks-declare-the-scenarios-they-cover/task-without-the-marker
