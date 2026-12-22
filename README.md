@@ -74,6 +74,7 @@ Use `--planning-ui native` to open the harness's own interactive app for one run
 | `run "<request>" [--interactive\|--headless] [--planning-ui chat\|native]` | Plan, build, verify, review and open a pull request |
 | `status [<run>]` | Show one run, or list all runs |
 | `approve <run>` / `reject <run>` | Let a run that stopped for a person continue, or give up on it |
+| `reopen <run>` | Let a run that a call or time budget stopped continue with a fresh budget, then `approve` it |
 | `resume <run>` | Continue an interrupted run |
 | `report [<run>] [--all] [--suggest]` | A run's timeline, or first-pass rate, failures per gate and cost across runs, with optional [tuning suggestions](docs/configuration.md#suggestions) |
 | `serve [--port <n>]` | Serve a local, read-only dashboard for the repository's runs. See the [control-plane guide](docs/control-plane.md) |

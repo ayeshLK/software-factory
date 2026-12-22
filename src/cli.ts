@@ -27,9 +27,11 @@ import { openTerminalChat } from "./planning/terminal-chat.js";
 import { HARNESS_VARIANTS } from "./prompts/core.js";
 import { loadPromptSet, PromptError, type Harness } from "./prompts/load.js";
 import { showPrompt } from "./prompts/show.js";
+import { reopenRun, budgetStopKind } from "./run/reopen.js";
 import { RunStore } from "./run/store.js";
 import type { Config } from "./schemas/config.js";
 import { readEvents, summarizeRun } from "./trace/events.js";
+import { EventLog } from "./trace/log.js";
 import { archiveRun, exportRun, sessionStatus } from "./trace/export.js";
 import { runFiles } from "./trace/paths.js";
 import { aggregate, renderAggregate, runTimeline, type RunData } from "./trace/report.js";
@@ -55,6 +57,7 @@ export const COMMANDS: Command[] = [
   { name: "resume", usage: "resume <run>", summary: "Continue a run that was interrupted.", example: "resume <run>" },
   { name: "status", usage: "status [<run>]", summary: "Show one run, or list all runs.", example: "status" },
   { name: "approve", usage: "approve <run>", summary: "Let a run that stopped for a person continue (retries are renewed).", example: "approve <run>" },
+  { name: "reopen", usage: "reopen <run>", summary: "Let a run that a call or time budget stopped continue, with a fresh budget (then approve it).", example: "reopen <run>" },
   { name: "reject", usage: "reject <run> [--reason <text>]", summary: "Give up on a run that stopped for a person. The branch and trace stay.", example: "reject <run> --reason \"not needed\"" },
   { name: "prompts", usage: "prompts show <role> [--harness claude|codex] [--planning-ui chat|native]", summary: "Print the assembled prompt for a role, layer by layer.", example: "prompts show coder" },
   { name: "export", usage: "export <run> --out <dir> [--include-sessions]", summary: "Write a redacted copy of a run to a directory.", example: "export <run> --out ./bundle" },
@@ -207,6 +210,13 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         return summarize(await resumeRun(deps(), needRun()), out);
       case "approve":
         return summarize(await approveAndContinue(deps(), needRun()), out);
+      case "reopen": {
+        const id = needRun();
+        const files = runFiles(store, id);
+        const run = reopenRun(store, id, readEvents(files.events), new EventLog(files.events, id, { factory: FACTORY_VERSION }));
+        out(`run ${run.id} reopened: ${run.reason}. Its call and time budgets start afresh from now.\n\`approve ${run.id}\` continues it; \`reject ${run.id}\` gives up.`);
+        return 0;
+      }
       case "reject": {
         const run = rejectRun(store, needRun(), values.reason ?? "no reason given");
         out(`run ${run.id} rejected: ${run.reason}`);
@@ -333,6 +343,9 @@ function describe(store: RunStore, id: string, out: (s: string) => void): void {
   if (r.pullRequestUrl) out(`pull request: ${r.pullRequestUrl}`);
   if (r.state === "done" && r.pullRequestUrl && r.plannerKind === "openspec" && !readEvents(runFiles(store, id).events).some((e) => e.type === "archive.pr")) {
     out(`plan not archived: once the pull request is merged, run \`software-factory archive-plan ${r.id}\``);
+  }
+  if (r.state === "failed" && budgetStopKind(r, readEvents(runFiles(store, id).events))) {
+    out(`a budget stopped this run, not a failure of the work: \`software-factory reopen ${r.id}\` lets it continue with a fresh budget`);
   }
   out(`calls used: ${r.calls}`);
 }
