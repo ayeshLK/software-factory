@@ -27,6 +27,7 @@ import { type Planner, type PlanningMode } from "../planning/planner.js";
 import { runPlanning } from "../planning/run.js";
 import { selectPlanner, type PlannerChoice } from "../planning/select.js";
 import { loadPromptSet, type PromptSet } from "../prompts/load.js";
+import { acquireRunLock } from "../run/lock.js";
 import { allDone, blockedTasks, eligibleTasks } from "../run/tasks.js";
 import type { RunStore } from "../run/store.js";
 import type { Config } from "../schemas/config.js";
@@ -88,16 +89,21 @@ export async function startRun(deps: DriveDeps, idea: string, options: StartOpti
   // Load prompts first: a bad prompt file stops the run before anything is created.
   loadPrompts(deps);
   store.create(runId, []);
-  const ws = await createWorkspace(deps.repo, runId, { baseBranch: options.baseBranch ?? config.baseBranch });
-  store.setWorkspace(runId, ws);
-  store.patch(runId, {
-    idea, planningMode: options.mode ?? config.planning.mode,
-    planningUi: options.planningUi ?? config.planning.ui,
-  });
-  const kind = (await selectPlanner(deps.repo, { override: options.planner, openspecBin: deps.openspecBin })).name;
-  store.patch(runId, { plannerKind: kind });
-  deps.out?.(`run ${runId}: branch ${ws.branch} from ${ws.baseBranch}, ${kind} planner`);
-  return drive(deps, runId);
+  const release = acquireRunLock(store, runId, "cli");
+  try {
+    const ws = await createWorkspace(deps.repo, runId, { baseBranch: options.baseBranch ?? config.baseBranch });
+    store.setWorkspace(runId, ws);
+    store.patch(runId, {
+      idea, planningMode: options.mode ?? config.planning.mode,
+      planningUi: options.planningUi ?? config.planning.ui,
+    });
+    const kind = (await selectPlanner(deps.repo, { override: options.planner, openspecBin: deps.openspecBin })).name;
+    store.patch(runId, { plannerKind: kind });
+    deps.out?.(`run ${runId}: branch ${ws.branch} from ${ws.baseBranch}, ${kind} planner`);
+    return await drive(deps, runId);
+  } finally {
+    release();
+  }
 }
 
 function loadPrompts(deps: DriveDeps): PromptSet {
@@ -265,20 +271,25 @@ async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullab
  * fresh allowance, because the decision to continue is theirs. Then the run is driven again.
  */
 export async function approveAndContinue(deps: DriveDeps, runId: string): Promise<Run> {
-  const run = deps.store.load(runId);
-  if (run.state !== "awaiting_human" || !run.resumeTo) throw new Error(`run ${runId} is ${run.state}; nothing is waiting for a person`);
-  const restarting = run.tasks.filter((t) => t.status !== "done");
-  if (restarting.length === 0 && run.workspace && (await unchangedSinceBlocked(deps, run))) {
-    throw new Error(`run ${runId} is blocked by the final checks and its branch has not changed since, so approving would repeat the failure. ${BLOCKED_HINT}`);
+  const release = acquireRunLock(deps.store, runId, "cli");
+  try {
+    const run = deps.store.load(runId);
+    if (run.state !== "awaiting_human" || !run.resumeTo) throw new Error(`run ${runId} is ${run.state}; nothing is waiting for a person`);
+    const restarting = run.tasks.filter((t) => t.status !== "done");
+    if (restarting.length === 0 && run.workspace && (await unchangedSinceBlocked(deps, run))) {
+      throw new Error(`run ${runId} is blocked by the final checks and its branch has not changed since, so approving would repeat the failure. ${BLOCKED_HINT}`);
+    }
+    // Unfinished tasks start again from the last commit. Work a failed attempt left behind is stashed, not deleted; fixes a
+    // person committed on the run's branch are kept. When every task is done (the run stopped at shipping), nothing is touched.
+    if (restarting.length > 0 && run.workspace && (await stashInterrupted(await reuseWorkspace(run.workspace), `before approval of ${runId}`))) {
+      deps.out?.("uncommitted changes in the worktree were stashed (git stash list); commit fixes on the run's branch to keep them");
+    }
+    deps.store.save({ ...run, tasks: run.tasks.map((t) => (t.status === "done" ? t : { ...t, status: "pending" as const, attempts: 0 })) });
+    deps.store.resolveHuman(runId);
+    return await drive(deps, runId);
+  } finally {
+    release();
   }
-  // Unfinished tasks start again from the last commit. Work a failed attempt left behind is stashed, not deleted; fixes a
-  // person committed on the run's branch are kept. When every task is done (the run stopped at shipping), nothing is touched.
-  if (restarting.length > 0 && run.workspace && (await stashInterrupted(await reuseWorkspace(run.workspace), `before approval of ${runId}`))) {
-    deps.out?.("uncommitted changes in the worktree were stashed (git stash list); commit fixes on the run's branch to keep them");
-  }
-  deps.store.save({ ...run, tasks: run.tasks.map((t) => (t.status === "done" ? t : { ...t, status: "pending" as const, attempts: 0 })) });
-  deps.store.resolveHuman(runId);
-  return drive(deps, runId);
 }
 
 /** True when the last final check blocked the run and the branch still matches what was checked. */
@@ -300,10 +311,15 @@ export function rejectRun(store: RunStore, runId: string, reason: string, now: D
 
 /** Continue a run that stopped for a reason that is not a person's decision, such as an interrupted process. */
 export async function resumeRun(deps: DriveDeps, runId: string): Promise<Run> {
-  const run = deps.store.load(runId);
-  if (run.state === "awaiting_human") {
-    throw new Error(`run ${runId} is waiting for a person (${run.reason ?? "no reason recorded"}); use approve or reject`);
+  const release = acquireRunLock(deps.store, runId, "cli");
+  try {
+    const run = deps.store.load(runId);
+    if (run.state === "awaiting_human") {
+      throw new Error(`run ${runId} is waiting for a person (${run.reason ?? "no reason recorded"}); use approve or reject`);
+    }
+    await resumeInWorkspace(deps.store, runId); // stashes an interrupted attempt's partial changes, then resets it
+    return await drive(deps, runId);
+  } finally {
+    release();
   }
-  await resumeInWorkspace(deps.store, runId); // stashes an interrupted attempt's partial changes, then resets it
-  return drive(deps, runId);
 }

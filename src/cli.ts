@@ -27,6 +27,7 @@ import { openTerminalChat } from "./planning/terminal-chat.js";
 import { HARNESS_VARIANTS } from "./prompts/core.js";
 import { loadPromptSet, PromptError, type Harness } from "./prompts/load.js";
 import { showPrompt } from "./prompts/show.js";
+import { RunBusyError } from "./run/lock.js";
 import { RunStore } from "./run/store.js";
 import type { Config } from "./schemas/config.js";
 import { readEvents, summarizeRun } from "./trace/events.js";
@@ -277,7 +278,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       env.stderr.write(`${e.message}\n`);
       return 2;
     }
-    if (e instanceof UsageError || e instanceof ConfigError || e instanceof PromptError || e instanceof StartError) {
+    if (e instanceof UsageError || e instanceof ConfigError || e instanceof PromptError || e instanceof StartError || e instanceof RunBusyError) {
       env.stderr.write(`${e.message}\n`);
       return e instanceof UsageError ? 2 : 1;
     }
