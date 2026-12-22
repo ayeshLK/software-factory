@@ -191,7 +191,7 @@ export function parsePlanDir(changeDir: string): ParsedPlan {
   const parsed = PlanSchema.safeParse({
     version: 1, name, purpose, requirements, removed, risk, verificationCommands, assumptions,
     ...(brief === undefined ? {} : { brief }),
-    tasks: tasks.map((t) => ({ id: t.id, description: t.description, dependsOn: t.dependsOn, verifyOnly: t.verifyOnly })),
+    tasks: tasks.map(({ id, description, dependsOn, covers, verifyOnly }) => ({ id, description, dependsOn, covers, verifyOnly })),
   });
   if (!parsed.success) {
     return { problems: parsed.error.issues.map((i) => `${i.path.join(".") || "plan"}: ${i.message}`) };

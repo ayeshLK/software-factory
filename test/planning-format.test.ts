@@ -19,6 +19,7 @@ import { describe, expect, it } from "vitest";
 import { summarizePlan } from "../src/approval/plan-gate.js";
 import { planContext } from "../src/pipeline/prompts.js";
 import { coreLayer } from "../src/prompts/core.js";
+import { coveredScenarios } from "../src/planning/coverage.js";
 import { parsePlanDir, planContentHash, slug } from "../src/planning/format.js";
 import { changedTaskStates, markTaskDone, parseTasks, readTasks, taskStates } from "../src/planning/tasks.js";
 import { assertConformsToPlanContract } from "./support/conformance.js";
@@ -130,7 +131,6 @@ describe("tasks", () => {
     }
   });
 
-  // scenario: planning/plan-removes-a-requirement, planning/plan-removes-nothing, planning/roles-see-what-is-removed
   it("keeps the requirements a plan removes, and shows them to the roles only when there are some", () => {
     const withRemoved = parsePlanDir(OPENSPEC).plan!;
     expect(withRemoved.removed).toEqual([{ name: "Legacy slug helper", reason: "Replaced by slugify." }]);
@@ -168,6 +168,83 @@ describe("tasks", () => {
     expect(planContentHash(dir)).toBe(h);
     edit(dir, "design.md", (t) => t.replace("low - ", "high - "));
     expect(planContentHash(dir)).not.toBe(h);
+  });
+});
+
+describe("scenario coverage", () => {
+  const SLUGIFY = ["slugify-text/punctuation-and-case", "slugify-text/surrounding-separators"];
+  const TRUNCATE = ["truncate-by-words/text-longer-than-the-limit", "truncate-by-words/invalid-limit"];
+
+  /** The fixture plan with its tasks replaced. */
+  function planWith(...lines: string[]) {
+    const dir = copy(OPENSPEC);
+    edit(dir, "tasks.md", () => `# Tasks\n\n${lines.join("\n")}\n`);
+    const { plan, problems } = parsePlanDir(dir);
+    expect(problems).toEqual([]);
+    return plan!;
+  }
+  /** Ids of the scenarios a task covers, whether returned as ids or as scenarios. */
+  function covered(plan: ReturnType<typeof planWith>, index: number): string[] {
+    const found: readonly (string | { id: string })[] = coveredScenarios(plan, plan.tasks[index]!);
+    return found.map((s) => (typeof s === "string" ? s : s.id));
+  }
+
+  // scenario: tasks-declare-the-scenarios-they-cover/scenario-ids-in-the-marker
+  it("records the scenario ids of a covers marker, before or after a depends marker", () => {
+    const marker = `(covers: ${SLUGIFY[0]}, ${TRUNCATE[1]})`;
+    const plan = planWith(
+      "- [ ] 1 First thing",
+      "- [ ] 2 Second thing",
+      `- [ ] 3 Covers first ${marker} (depends: 1)`,
+      `- [ ] 4 Covers last (depends: 1, 2) ${marker}`,
+    );
+    for (const i of [2, 3]) {
+      expect(plan.tasks[i]!.covers).toEqual([SLUGIFY[0], TRUNCATE[1]]);
+      expect(covered(plan, i)).toEqual([SLUGIFY[0], TRUNCATE[1]]);
+    }
+    expect(plan.tasks.slice(2).map((t) => t.description)).toEqual(["Covers first", "Covers last"]);
+    expect(plan.tasks.slice(2).map((t) => t.dependsOn)).toEqual([["1"], ["1", "2"]]);
+  });
+
+  // scenario: tasks-declare-the-scenarios-they-cover/requirement-id-in-the-marker
+  it("takes a requirement id to stand for all its scenarios, each once", () => {
+    const plan = planWith(
+      "- [ ] 1 One requirement (covers: slugify-text)",
+      `- [ ] 2 Overlapping ids (covers: slugify-text, ${SLUGIFY[0]}, truncate-by-words, slugify-text)`,
+    );
+    expect(covered(plan, 0)).toEqual(SLUGIFY);
+    expect(covered(plan, 1)).toEqual([...SLUGIFY, ...TRUNCATE]);
+  });
+
+  // scenario: tasks-declare-the-scenarios-they-cover/task-without-the-marker
+  it("loads a plan whose task has no covers marker and records nothing for it", () => {
+    const plan = planWith("- [ ] 1 No marker here", "- [ ] 2 Has one (covers: slugify-text)", "- [ ] 3 Nor here (depends: 1)");
+    for (const i of [0, 2]) {
+      expect(plan.tasks[i]!.covers).toEqual([]);
+      expect(covered(plan, i)).toEqual([]);
+    }
+    expect(plan.tasks.map((t) => t.description)).toEqual(["No marker here", "Has one", "Nor here"]);
+  });
+
+  // scenario: coverage-is-visible-at-the-plan-gate/summary-lists-coverage
+  it("shows each task's covered scenario ids with that task in the plan gate summary", () => {
+    const lines = summarizePlan(parsePlanDir(OPENSPEC).plan!).split("\n");
+    const at = (text: string) => {
+      const i = lines.findIndex((l) => l.includes(text));
+      expect(i, text).toBeGreaterThanOrEqual(0);
+      return i;
+    };
+    const [first, second, third] = [at("Implement slugify"), at("Implement truncate_words"), at("Add a README usage section")];
+    const firstTask = lines.slice(first, second).join("\n");
+    const secondTask = lines.slice(second, third).join("\n");
+    for (const id of SLUGIFY) {
+      expect(firstTask).toContain(id);
+      expect(secondTask).not.toContain(id);
+    }
+    for (const id of TRUNCATE) {
+      expect(secondTask).toContain(id);
+      expect(firstTask).not.toContain(id);
+    }
   });
 });
 

@@ -19,6 +19,7 @@ export interface ParsedTask {
   description: string;
   done: boolean;
   dependsOn: string[];
+  covers: string[];
   /** Marked `(verify-only)`: changes nothing, and is judged by the pinned commands alone. */
   verifyOnly: boolean;
   /** 1-based line in tasks.md. */
@@ -27,13 +28,14 @@ export interface ParsedTask {
 
 const TASK_LINE = /^- \[( |x|X)\] (\S+) (.*)$/;
 const DEPENDS = /\s*\(depends:\s*([^)]*)\)\s*$/i;
+const COVERS = /\s*\(covers:\s*([^)]*)\)\s*$/i;
 const VERIFY_ONLY = /\s*\(verify-only\)\s*$/i;
 
 /**
  * Parse tasks.md checkbox lines (`- [ ] 1.1 description`). A task depends on the one before it unless the line
  * ends with `(depends: 1.1, 1.2)` or `(depends: none)`, which is how independent tasks are declared. A trailing
- * `(verify-only)`, before or after the depends marker, declares a task that changes nothing and only needs the pinned
- * commands to pass.
+ * `(verify-only)` declares a task that only needs the pinned commands to pass. A trailing `(covers: ...)` lists
+ * requirement or scenario ids. Trailing markers can appear in any order.
  */
 export function parseTasks(text: string): ParsedTask[] {
   const tasks: ParsedTask[] = [];
@@ -42,10 +44,18 @@ export function parseTasks(text: string): ParsedTask[] {
     if (!m) return;
     let description = m[3]!.trim();
     let dependsOn: string[] | undefined;
+    let covers: string[] = [];
     let verifyOnly = false;
-    for (;;) { // the trailing markers may come in either order
+    for (;;) {
       const v = VERIFY_ONLY.exec(description);
       if (v) { description = description.slice(0, v.index).trim(); verifyOnly = true; continue; }
+      const c = COVERS.exec(description);
+      if (c) {
+        description = description.slice(0, c.index).trim();
+        const list = c[1]!.trim();
+        covers = /^none$/i.test(list) ? [] : list.split(/[,\s]+/).filter(Boolean);
+        continue;
+      }
       const d = DEPENDS.exec(description);
       if (!d) break;
       description = description.slice(0, d.index).trim();
@@ -57,6 +67,7 @@ export function parseTasks(text: string): ParsedTask[] {
       description,
       done: m[1] !== " ",
       dependsOn: dependsOn ?? (tasks.length > 0 ? [tasks[tasks.length - 1]!.id] : []),
+      covers,
       verifyOnly,
       line: i + 1,
     });

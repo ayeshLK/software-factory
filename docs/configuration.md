@@ -100,6 +100,12 @@ The approver is not a role you bind: approval is made by policy and people (belo
 }
 ```
 
+### Task scenario coverage
+
+Add `(covers: <id>, ...)` at the end of a task line in `tasks.md` to declare the scenarios the task covers. Use a scenario ID such as `slugify-text/punctuation-and-case`, or use a requirement ID such as `slugify-text` to cover all its scenarios. A requirement ID comes from its heading, lowercased, with runs of characters outside `a-z` and `0-9` replaced by hyphens and leading and trailing hyphens removed. A scenario ID joins the requirement ID and the scenario heading slug with a slash.
+
+For example, `- [ ] 1.1 Implement slugify (covers: slugify-text) (depends: none)` covers all scenarios for “Slugify text”. The `covers` and `depends` markers can appear in either order. Omitting `covers` leaves the task with no declared coverage. The plan summary lists the expanded scenario IDs under each task that covers them.
+
 ### Tasks that only verify
 
 Every task in a plan goes through the same pipeline: the reviewer writes tests that must fail, then the coder makes them pass. A task that changes nothing, such as "run the project's checks and confirm they pass", has nothing to test, so the pipeline cannot finish it. Plans should not contain such tasks, because the factory runs the pinned verification commands itself before it asks anyone to approve a pull request, and the planner is told so.

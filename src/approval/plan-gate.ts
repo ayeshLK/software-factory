@@ -14,6 +14,7 @@
 
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { coveredScenarios } from "../planning/coverage.js";
 import { parsePlanDir } from "../planning/format.js";
 import { changeDir } from "../planning/planner.js";
 import { runCommand } from "../platform/index.js";
@@ -71,7 +72,10 @@ export function summarizePlan(runPlan: ReturnType<typeof parsePlanDir>["plan"] &
     `Declared risk: ${runPlan.risk}`,
     `${runPlan.requirements.length} requirement(s), ${scenarios} scenario(s)`,
     "Tasks:",
-    ...runPlan.tasks.map((t) => `  ${t.id}  ${t.description}${t.dependsOn.length ? `  (after ${t.dependsOn.join(", ")})` : "  (independent)"}${t.verifyOnly ? "  [verify-only: no tests, judged by the pinned commands]" : ""}`),
+    ...runPlan.tasks.flatMap((t) => [
+      `  ${t.id}  ${t.description}${t.dependsOn.length ? `  (after ${t.dependsOn.join(", ")})` : "  (independent)"}${t.verifyOnly ? "  [verify-only: no tests, judged by the pinned commands]" : ""}`,
+      ...coveredScenarios(runPlan, t).map((id) => `    Covers ${id}`),
+    ]),
     "Verification commands the factory will run (and trust only by exit status):",
     ...runPlan.verificationCommands.map((c) => `  ${c.name}: ${c.command}`),
     ...(runPlan.assumptions.length ? ["Assumptions:", ...runPlan.assumptions.map((a) => `  - ${a}`)] : []),
