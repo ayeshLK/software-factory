@@ -11,7 +11,7 @@
 
 ## 3. A clearer block at the ship gate
 
-- [ ] 3.1 Return the unclaimed ids from a blocked `shipGate` and print the advice and claim lines in `shipNow` in `src/orchestrator/drive.ts` (design D6), and update "When the final checks block a run" in `docs/configuration.md`. Verify with end-to-end tests in `test/cli.test.ts` that claim `a-block-on-unclaimed-scenarios-explains-the-fix/unclaimed-scenario-at-the-ship-gate` and `a-block-on-unclaimed-scenarios-explains-the-fix/blocked-for-another-reason`. Build the expected claim line in the test by concatenation, so the file does not itself claim a fixture scenario. `test/docs.test.ts` must pass. (depends: none)
+- [x] 3.1 Return the unclaimed ids from a blocked `shipGate` and print the advice and claim lines in `shipNow` in `src/orchestrator/drive.ts` (design D6), and update "When the final checks block a run" in `docs/configuration.md`. Verify with end-to-end tests in `test/cli.test.ts` that claim `a-block-on-unclaimed-scenarios-explains-the-fix/unclaimed-scenario-at-the-ship-gate` and `a-block-on-unclaimed-scenarios-explains-the-fix/blocked-for-another-reason`. Build the expected claim line in the test by concatenation, so the file does not itself claim a fixture scenario. `test/docs.test.ts` must pass. (depends: none)
 
 ## Workflow follow-up
 

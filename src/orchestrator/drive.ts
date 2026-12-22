@@ -258,9 +258,20 @@ async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullab
     case "no_remote":
       out(`${result.message}`);
       return finish(deps, runId, log);
-    case "blocked":
-      out(`the final checks failed, so nothing was shipped:\n${result.problems.map((p) => `  - ${p}`).join("\n")}\n${BLOCKED_HINT}`);
+    case "blocked": {
+      const advice = result.unclaimed.length > 0 ? [
+        "Commit a test for each unclaimed scenario on the run's branch, then approve the run.",
+        "Add these claims to the tests using your test language's comment syntax.",
+        ...result.unclaimed.map((id) => `  // scenario: ${id}`),
+      ] : [];
+      out([
+        "the final checks failed, so nothing was shipped:",
+        ...result.problems.map((p) => `  - ${p}`),
+        ...advice,
+        BLOCKED_HINT,
+      ].join("\n"));
       return deps.store.load(runId);
+    }
     case "rejected":
       out(`not shipped: rejected by ${result.by}${result.comment ? `: ${result.comment}` : ""}`);
       return deps.store.load(runId);

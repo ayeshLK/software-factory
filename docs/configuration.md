@@ -179,6 +179,8 @@ Before it asks anyone to approve a pull request, the factory re-runs your verifi
 
 Fix the problem in the run's worktree (`software-factory status <run>` shows its path), commit it on the run's branch, then `approve <run>`; or `reject <run>` to give up. The branch and the trace stay in place either way. You can also `approve` without changing anything: the factory notices that the branch is exactly as it was when the checks failed (same head commit, no new uncommitted changes), warns you, and runs the checks again. That helps when the cause was outside the branch, such as an older factory version that you have since upgraded or a tool missing from the environment, and the run is blocked again, with the same explanation, if they still fail.
 
+If a scenario is unclaimed, the factory prints the claim line to add to its test. Use your test language's comment syntax, commit a test for each unclaimed scenario on the run's branch, then run `software-factory approve <run>`.
+
 If the problem is `scenario:` text that is not a claim, inside a test file the run changed (a parser's fixture, for example), the message names the file. Reword the text so it no longer reads as `scenario:` followed by an id, for instance `"scenario" + ": a-b/c"`, commit it, and approve.
 
 ### Computed risk
