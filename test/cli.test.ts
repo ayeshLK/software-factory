@@ -158,7 +158,7 @@ describe("run: request to pull request", () => {
     expect(await sh(store.load(id).workspace!.path, ["stash", "list"])).toContain("before approval of");
   });
 
-  it("explains a blocked final check, refuses to approve an unchanged branch, and ships once the branch is fixed", async () => {
+  it("explains a blocked final check, warns and re-checks an unchanged branch, and ships once the branch is fixed", async () => {
     const w = await world();
     // The plan ask is answered; the ship ask then fails like a closed terminal would, leaving the run at shipping.
     w.decisions.push(
@@ -189,17 +189,25 @@ describe("run: request to pull request", () => {
     await main(["approve", id], w.env());
     expect(w.stdout()).toContain("the final checks failed, so nothing was shipped");
     expect(w.stdout()).toContain("Fix the problems on the run's branch");
+    expect(w.stdout()).toContain("approve without a change to run the checks again");
     expect(w.stdout()).toContain("or reject the run");
     expect(w.prs).toHaveLength(0);
 
+    // scenario: approval-policy/approved-without-any-fix, approval-policy/still-failing
     w.clearOutput();
-    expect(await main(["approve", id], w.env())).toBe(1); // nothing changed: the same checks would fail again
-    expect(w.stderr()).toContain("has not changed since");
+    expect(await main(["approve", id], w.env())).toBe(0); // nothing changed: it warns, runs the checks again, and they still fail
+    expect(w.stdout()).toContain("nothing on the run's branch has changed since the final checks blocked it");
+    expect(w.stdout()).toContain("the final checks failed, so nothing was shipped");
+    expect(store.load(id).state).toBe("awaiting_human");
     expect(w.prs).toHaveLength(0);
+
+    // scenario: approval-policy/approved-after-a-fix
+    w.clearOutput();
 
     await sh(ws, ["rm", "-q", "test/zz-red.test.js"]);
     await sh(ws, ["commit", "-qm", "fix the suite"]);
     expect(await main(["approve", id], w.env())).toBe(0);
+    expect(w.stdout()).not.toContain("nothing on the run's branch has changed");
     expect(store.load(id).state).toBe("done");
     expect(w.prs).toHaveLength(1);
   });
