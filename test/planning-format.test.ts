@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { summarizePlan } from "../src/approval/plan-gate.js";
+import { planContext } from "../src/pipeline/prompts.js";
 import { coreLayer } from "../src/prompts/core.js";
 import { parsePlanDir, planContentHash, slug } from "../src/planning/format.js";
 import { changedTaskStates, markTaskDone, parseTasks, readTasks, taskStates } from "../src/planning/tasks.js";
@@ -127,6 +128,19 @@ describe("tasks", () => {
       expect(coreLayer(role)).toContain("(verify-only)");
       expect(coreLayer(role)).toContain("Do not add a final task that only runs the project's checks");
     }
+  });
+
+  // scenario: planning/plan-removes-a-requirement, planning/plan-removes-nothing, planning/roles-see-what-is-removed
+  it("keeps the requirements a plan removes, and shows them to the roles only when there are some", () => {
+    const withRemoved = parsePlanDir(OPENSPEC).plan!;
+    expect(withRemoved.removed).toEqual([{ name: "Legacy slug helper", reason: "Replaced by slugify." }]);
+    const context = planContext(withRemoved, withRemoved.tasks[0]!);
+    expect(context).toContain("REQUIREMENTS THIS PLAN REMOVES");
+    expect(context).toContain("- Legacy slug helper: Replaced by slugify.");
+    expect(context.indexOf("REQUIREMENTS THIS PLAN REMOVES")).toBeGreaterThan(context.indexOf("REQUIREMENTS AND SCENARIOS"));
+    const none = parsePlanDir(BUILTIN).plan!;
+    expect(none.removed).toEqual([]);
+    expect(planContext(none, none.tasks[0]!)).not.toContain("REMOVES");
   });
 
   it("lets only the factory tick a task, and refuses a task that is not pending", () => {

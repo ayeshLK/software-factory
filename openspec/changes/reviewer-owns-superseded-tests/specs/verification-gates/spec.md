@@ -8,8 +8,12 @@ A test that checks behavior the plan removes or changes SHALL be updated or dele
 - **THEN** the change counts as an acceptance test change and the coder cannot undo it
 
 #### Scenario: Coder cannot edit an existing test
-- **WHEN** the coder changes or deletes an existing test that is not one of the protected acceptance tests
-- **THEN** the attempt fails as a privilege violation as before
+- **WHEN** the coder changes or deletes a test file that already existed when the coder's step began and is not one of the protected acceptance tests
+- **THEN** the factory restores the file, fails the attempt, and tells the coder to name the test as superseded instead
+
+#### Scenario: Coder adds a new test
+- **WHEN** the coder adds a test file that did not exist before
+- **THEN** the file is allowed
 
 ### Requirement: The coder can nominate a superseded test
 When the coder believes an existing failing test checks behavior the plan removes or changes, it MAY name that test without editing it, and the factory SHALL ask the reviewer, at most once per attempt, to decide. The reviewer MAY update or delete it. If the reviewer leaves it unchanged, the coder SHALL make it pass.

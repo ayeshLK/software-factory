@@ -233,6 +233,12 @@ A file is named after the prompt it adds to: `planner.openspec.md`, `planner.bui
 
 Files are markdown. By default they are appended to the built-in role guidance, user files first and project files last, so the project has the last word. The project directory is high risk: a pull request that changes it shows the diff to the person approving.
 
+### Tests a plan makes obsolete
+
+A plan can remove or change behavior that older tests still check. Those tests would pass until the task is built and then fail, and the coder is not allowed to edit them, so the factory gives them an owner: the reviewer. The plan keeps the requirements its change removes, and the reviewer and coder are shown them as "REQUIREMENTS THIS PLAN REMOVES". While verifying, the reviewer updates or deletes the tests the plan supersedes (and drops their `scenario:` claims for ids that are not in the plan), and does not weaken tests for behavior the plan keeps.
+
+If one is missed, the coder does not edit it. It adds a line `SUPERSEDED: <path>` to its reply, and the factory asks the reviewer, once per attempt, to decide. If the reviewer updates or deletes the test, that decision becomes a protected acceptance test; if it leaves the test alone, the coder has to make it pass. A coder that edits or deletes an existing test itself has the change undone and the attempt fails with these instructions. New test files are always allowed.
+
 ### Replacing a role prompt
 
 Replacement is off by default. To allow it:

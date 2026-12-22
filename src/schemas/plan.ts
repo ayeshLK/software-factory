@@ -33,6 +33,12 @@ export const RequirementSchema = z.object({
   scenarios: z.array(ScenarioSchema).min(1, "a requirement needs at least one scenario"),
 });
 
+/** A requirement the plan's change removes: existing behavior (and tests) that no longer hold. */
+export const RemovedRequirementSchema = z.object({
+  name: z.string().min(1),
+  reason: z.string(),
+});
+
 export const PlanTaskSchema = z.object({
   id: Id,
   description: z.string().min(1),
@@ -60,6 +66,7 @@ export const PlanSchema = z
     purpose: z.string().min(1),
     brief: z.string().optional(),
     requirements: z.array(RequirementSchema).min(1),
+    removed: z.array(RemovedRequirementSchema).default([]),
     tasks: z.array(PlanTaskSchema).min(1),
     risk: RiskLevel,
     verificationCommands: z.array(VerificationCommandSchema).min(1, "at least one verification command is required"),
