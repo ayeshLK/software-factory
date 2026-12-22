@@ -7,11 +7,11 @@ Defines the four factory roles, how each is bound to a harness and model, and th
 ## Requirements
 
 ### Requirement: Fixed roles
-The factory SHALL provide the roles planner, coder, reviewer and approver, each with a defined input, output and privilege level.
+The factory SHALL provide the roles planner, coder, reviewer, publisher and approver, each with a defined input, output and privilege level.
 
 #### Scenario: Role set
 - **WHEN** a user lists the roles of the factory
-- **THEN** planner, coder, reviewer and approver are listed with their privileges
+- **THEN** planner, coder, reviewer, publisher and approver are listed with their privileges
 
 ### Requirement: Role-to-harness binding
 The factory SHALL let the user bind each agent role to a harness (Claude Code or Codex) and a model, with the model passed to the harness as a command-line argument.
@@ -67,3 +67,18 @@ The factory SHALL define roles in a registry so a role can be added in a later r
 #### Scenario: Existing roles unaffected
 - **WHEN** a new role is registered in a later version
 - **THEN** the behavior of planner, coder, reviewer and approver is unchanged
+
+### Requirement: Publisher role
+The publisher SHALL be an agent role with read-only privilege, no credentials and no ability to push, open, edit or merge a pull request. Its only output SHALL be proposed pull request text. Unless a project binds it, it SHALL use the reviewer's harness and model.
+
+#### Scenario: Publisher cannot write
+- **WHEN** the publisher step changes any file in the workspace
+- **THEN** the change is reverted and the draft is treated as invalid
+
+#### Scenario: Default binding
+- **WHEN** no binding for the publisher is configured
+- **THEN** the publisher runs on the reviewer's harness and model
+
+#### Scenario: Project binding
+- **WHEN** a project binds the publisher to another harness or model
+- **THEN** that binding is used for the publisher only
