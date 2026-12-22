@@ -242,6 +242,19 @@ describe("metadata only", () => {
     expect(authed("/api/runs/run-a/events").text).not.toContain(EVIDENCE_SECRET);
   });
 
+  // scenario: metadata-only/process-log-is-not-served
+  it("does not serve the log of a process the dashboard started", () => {
+    const LOG_SECRET = "log-secret-4f1c";
+    writeFileSync(join(runFiles(store, "run-a").dir, "dashboard-resume.log"), `Resuming run "run-a"\n${LOG_SECRET}\n`);
+    for (const p of ["/api/runs/run-a/log", "/api/runs/run-a/dashboard-resume.log", "/api/runs/run-a/logs"]) {
+      const r = authed(p);
+      expect(r.status, p).toBe(404);
+      expect(r.text, p).not.toContain(LOG_SECRET);
+    }
+    expect(authed("/api/runs/run-a").text).not.toContain(LOG_SECRET);
+    expect(authed("/api/runs/run-a/events").text).not.toContain(LOG_SECRET);
+  });
+
   // scenario: metadata-only/unknown-api-path
   it("answers 404 for any other API path", () => {
     for (const p of ["/api/config", "/api/env", "/api", "/api/"]) expect(authed(p).status).toBe(404);
