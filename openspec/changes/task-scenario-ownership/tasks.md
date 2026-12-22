@@ -7,7 +7,7 @@
 
 ## 2. Ownership during the build
 
-- [ ] 2.1 List the covered scenarios in `verifyPrompt`, and make the `acceptance-tests-valid` gate in `src/pipeline/task.ts` require a claim for each of them anywhere in the working tree while keeping the one-valid-claim rule (design D5). Verify with tests in `test/prompts.test.ts` and `test/pipeline.test.ts` that claim `reviewer-is-given-the-task-s-scenarios/covered-scenarios-listed`, `reviewer-is-given-the-task-s-scenarios/task-that-covers-nothing`, `acceptance-tests-claim-every-covered-scenario/covered-scenario-missed` (asserting zero coder calls before the retry), `acceptance-tests-claim-every-covered-scenario/every-covered-scenario-claimed`, `acceptance-tests-claim-every-covered-scenario/covered-scenario-claimed-by-an-existing-test` and `acceptance-tests-claim-every-covered-scenario/approved-task-without-coverage`. (depends: 1.2)
+- [x] 2.1 List the covered scenarios in `verifyPrompt`, and make the `acceptance-tests-valid` gate in `src/pipeline/task.ts` require a claim for each of them anywhere in the working tree while keeping the one-valid-claim rule (design D5). Verify with tests in `test/prompts.test.ts` and `test/pipeline.test.ts` that claim `reviewer-is-given-the-task-s-scenarios/covered-scenarios-listed`, `reviewer-is-given-the-task-s-scenarios/task-that-covers-nothing`, `acceptance-tests-claim-every-covered-scenario/covered-scenario-missed` (asserting zero coder calls before the retry), `acceptance-tests-claim-every-covered-scenario/every-covered-scenario-claimed`, `acceptance-tests-claim-every-covered-scenario/covered-scenario-claimed-by-an-existing-test` and `acceptance-tests-claim-every-covered-scenario/approved-task-without-coverage`. (depends: 1.2)
 
 ## 3. A clearer block at the ship gate
 
