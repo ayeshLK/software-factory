@@ -31,7 +31,7 @@ export function workedMs(run: Run, now: Date): number {
 }
 
 /** A task may be retried while the retries already used are below the limit. attempts counts the first try. */
-export function canRetry(task: TaskRecord, budgets: Budgets): boolean {
+export function canRetry(task: Pick<TaskRecord, "attempts">, budgets: Budgets): boolean {
   return task.attempts - 1 < budgets.maxRetriesPerTask;
 }
 
@@ -66,5 +66,8 @@ export function escalateRetries(run: Run, taskId: string, evidence: string, now:
 }
 
 export function stopOnBreach(run: Run, breach: BudgetBreach, now: Date): Run {
+  if (run.followUp?.active) {
+    return transition(run, "awaiting_human", now, { reason: breach.message, resumeTo: run.state });
+  }
   return transition(run, "failed", now, { reason: breach.message });
 }

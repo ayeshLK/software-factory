@@ -59,6 +59,15 @@ export const PlanApprovalSchema = z.object({
 });
 export type PlanApproval = z.infer<typeof PlanApprovalSchema>;
 
+const FollowUpSchema = z.object({
+  rounds: z.number().int().nonnegative(),
+  active: z.object({
+    stage: z.enum(["sync", "merge", "triage", "build", "ship", "reply"]),
+    attempts: z.number().int().nonnegative().default(0),
+    roundLimit: z.literal(true).optional(),
+  }).optional(),
+});
+
 export const RunSchema = z.object({
   version: z.literal(1),
   id: z.string().min(1),
@@ -82,6 +91,7 @@ export const RunSchema = z.object({
   change: z.string().optional(),
   /** Set when the run ends by opening a pull request. The factory never merges it. */
   pullRequestUrl: z.string().optional(),
+  followUp: FollowUpSchema.optional(),
   tasks: z.array(TaskRecordSchema),
   calls: z.number().int().nonnegative(),
   /** Time spent waiting for a person (awaiting_human, awaiting_plan_approval), which the elapsed-time budget does not count. */

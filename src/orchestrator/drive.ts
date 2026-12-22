@@ -28,8 +28,12 @@ import { type Planner, type PlanningMode } from "../planning/planner.js";
 import { runPlanning } from "../planning/run.js";
 import { selectPlanner, type PlannerChoice } from "../planning/select.js";
 import { loadPromptSet, type PromptSet } from "../prompts/load.js";
+import { evaluateBudgets, stopOnBreach } from "../run/budgets.js";
+import { approveFollowUp } from "../run/follow-up.js";
+import { lockRun } from "../run/lock.js";
+import { transition } from "../run/state.js";
 import { allDone, blockedTasks, eligibleTasks } from "../run/tasks.js";
-import type { RunStore } from "../run/store.js";
+import { TerminalRunError, type RunStore } from "../run/store.js";
 import { publisherBinding, type Config } from "../schemas/config.js";
 import type { Plan } from "../schemas/plan.js";
 import type { Run } from "../schemas/run.js";
@@ -89,16 +93,21 @@ export async function startRun(deps: DriveDeps, idea: string, options: StartOpti
   // Load prompts first: a bad prompt file stops the run before anything is created.
   loadPrompts(deps);
   store.create(runId, []);
-  const ws = await createWorkspace(deps.repo, runId, { baseBranch: options.baseBranch ?? config.baseBranch });
-  store.setWorkspace(runId, ws);
-  store.patch(runId, {
-    idea, planningMode: options.mode ?? config.planning.mode,
-    planningUi: options.planningUi ?? config.planning.ui,
-  });
-  const kind = (await selectPlanner(deps.repo, { override: options.planner, openspecBin: deps.openspecBin })).name;
-  store.patch(runId, { plannerKind: kind });
-  deps.out?.(`run ${runId}: branch ${ws.branch} from ${ws.baseBranch}, ${kind} planner`);
-  return drive(deps, runId);
+  const lock = lockRun(store, runId);
+  try {
+    const ws = await createWorkspace(deps.repo, runId, { baseBranch: options.baseBranch ?? config.baseBranch });
+    store.setWorkspace(runId, ws);
+    store.patch(runId, {
+      idea, planningMode: options.mode ?? config.planning.mode,
+      planningUi: options.planningUi ?? config.planning.ui,
+    });
+    const kind = (await selectPlanner(deps.repo, { override: options.planner, openspecBin: deps.openspecBin })).name;
+    store.patch(runId, { plannerKind: kind });
+    deps.out?.(`run ${runId}: branch ${ws.branch} from ${ws.baseBranch}, ${kind} planner`);
+    return await driveLocked(deps, runId);
+  } finally {
+    lock.release();
+  }
 }
 
 function loadPrompts(deps: DriveDeps): PromptSet {
@@ -116,6 +125,15 @@ const FEEDBACK = "plan-feedback.txt";
  * Safe to call again after any interruption: everything it needs is on disk.
  */
 export async function drive(deps: DriveDeps, runId: string): Promise<Run> {
+  const lock = lockRun(deps.store, runId);
+  try {
+    return await driveLocked(deps, runId);
+  } finally {
+    lock.release();
+  }
+}
+
+async function driveLocked(deps: DriveDeps, runId: string): Promise<Run> {
   const { store, config } = deps;
   const out = deps.out ?? (() => {});
   const clock = deps.clock ?? (() => new Date());
@@ -127,6 +145,11 @@ export async function drive(deps: DriveDeps, runId: string): Promise<Run> {
 
   for (;;) {
     const run = store.load(runId);
+    if (run.followUp?.active && (run.state === "building" || run.state === "shipping")) {
+      const stopped = advanceRound(store, run, config.budgets, log, clock());
+      if (stopped) return stopped;
+      continue;
+    }
     switch (run.state) {
       case "planning": {
         const planner = makePlanner(run.plannerKind ?? "builtin", prompts, deps.openspecBin);
@@ -221,6 +244,32 @@ export async function drive(deps: DriveDeps, runId: string): Promise<Run> {
   }
 }
 
+const NEXT_ROUND_STAGE = {
+  sync: "merge",
+  merge: "triage",
+  triage: "build",
+  build: "ship",
+  ship: "reply",
+} as const;
+
+/** Checkpoint the empty round. Each stage's work is added at its own checkpoint. */
+function advanceRound(store: RunStore, run: Run, budgets: Config["budgets"], log: EventLog, now: Date): Run | undefined {
+  const followUp = run.followUp!;
+  const active = followUp.active!;
+  const breach = evaluateBudgets(run, budgets, now);
+  if (breach) {
+    const stopped = store.save(stopOnBreach(run, breach, now));
+    log.append({ type: "follow-up.waiting", data: { budget: breach.kind } });
+    return stopped;
+  }
+  if (active.stage === "reply") {
+    return store.save({ ...transition(run, "done", now), followUp: { ...followUp, active: undefined } });
+  }
+  const stage = NEXT_ROUND_STAGE[active.stage];
+  const next = stage === "ship" ? transition(run, "shipping", now) : run;
+  store.save({ ...next, followUp: { ...followUp, active: { ...active, stage } } });
+}
+
 function requireWorkspace(run: Run): NonNullable<Run["workspace"]> {
   if (!run.workspace) throw new Error(`run ${run.id} has no workspace`);
   return run.workspace;
@@ -272,8 +321,26 @@ async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullab
  * fresh allowance, because the decision to continue is theirs. Then the run is driven again.
  */
 export async function approveAndContinue(deps: DriveDeps, runId: string): Promise<Run> {
+  const lock = lockRun(deps.store, runId);
+  try {
+    return await approveLocked(deps, runId);
+  } finally {
+    lock.release();
+  }
+}
+
+async function approveLocked(deps: DriveDeps, runId: string): Promise<Run> {
   const run = deps.store.load(runId);
   if (run.state !== "awaiting_human" || !run.resumeTo) throw new Error(`run ${runId} is ${run.state}; nothing is waiting for a person`);
+  if (run.followUp?.active) {
+    const clock = deps.clock ?? (() => new Date());
+    const next = deps.store.save(approveFollowUp(run, clock()));
+    if (run.followUp.active.roundLimit) {
+      const log = new EventLog(runFiles(deps.store, runId).events, runId, { factory: FACTORY_VERSION }, clock);
+      log.append({ type: "follow-up.start", data: { round: next.followUp!.rounds } });
+    }
+    return driveLocked(deps, runId);
+  }
   const restarting = run.tasks.filter((t) => t.status !== "done");
   if (restarting.length === 0 && run.workspace && (await unchangedSinceBlocked(deps, run))) {
     deps.out?.("nothing on the run's branch has changed since the final checks blocked it, so they will run again; they only pass if the cause was outside the branch (for example an older factory version or the environment)");
@@ -285,7 +352,7 @@ export async function approveAndContinue(deps: DriveDeps, runId: string): Promis
   }
   deps.store.save({ ...run, tasks: run.tasks.map((t) => (t.status === "done" ? t : { ...t, status: "pending" as const, attempts: 0 })) });
   deps.store.resolveHuman(runId);
-  return drive(deps, runId);
+  return driveLocked(deps, runId);
 }
 
 /** True when the last final check blocked the run and the branch still matches what was checked. */
@@ -300,17 +367,31 @@ export async function unchangedSinceBlocked(deps: Pick<DriveDeps, "store">, run:
 
 /** A person gives up on a run that stopped for them. The branch and the trace stay in place. */
 export function rejectRun(store: RunStore, runId: string, reason: string, now: Date = new Date()): Run {
-  const run = store.load(runId);
-  if (run.state !== "awaiting_human") throw new Error(`run ${runId} is ${run.state}; only a run waiting for a person can be rejected`);
-  return store.save({ ...run, state: "failed", reason: `rejected by a person: ${reason}`, resumeTo: undefined, updatedAt: now.toISOString() });
+  const lock = lockRun(store, runId);
+  try {
+    const run = store.load(runId);
+    if (run.state !== "awaiting_human") throw new Error(`run ${runId} is ${run.state}; only a run waiting for a person can be rejected`);
+    if (run.followUp?.active) throw new Error(`run ${runId} has an active follow-up round; follow-up rejection is unavailable`);
+    return store.save({ ...run, state: "failed", reason: `rejected by a person: ${reason}`, resumeTo: undefined, updatedAt: now.toISOString() });
+  } finally {
+    lock.release();
+  }
 }
 
 /** Continue a run that stopped for a reason that is not a person's decision, such as an interrupted process. */
 export async function resumeRun(deps: DriveDeps, runId: string): Promise<Run> {
-  const run = deps.store.load(runId);
-  if (run.state === "awaiting_human") {
-    throw new Error(`run ${runId} is waiting for a person (${run.reason ?? "no reason recorded"}); use approve or reject`);
+  const lock = lockRun(deps.store, runId);
+  try {
+    const run = deps.store.load(runId);
+    if (run.state === "awaiting_human") {
+      throw new Error(`run ${runId} is waiting for a person (${run.reason ?? "no reason recorded"}); use approve or reject`);
+    }
+    if (run.state === "done" || run.state === "failed") {
+      throw new TerminalRunError(`run ${runId} is ${run.state} and cannot be resumed`);
+    }
+    if (!run.followUp?.active) await resumeInWorkspace(deps.store, runId);
+    return await driveLocked(deps, runId);
+  } finally {
+    lock.release();
   }
-  await resumeInWorkspace(deps.store, runId); // stashes an interrupted attempt's partial changes, then resets it
-  return drive(deps, runId);
 }

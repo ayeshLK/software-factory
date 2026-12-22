@@ -161,15 +161,23 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   try {
     for (;;) {
       signal?.throwIfAborted();
-      let run = store.load(runId);
-      const t = run.tasks.find((x) => x.id === id)!;
-      if (t.attempts > 0 && !canRetry(t, budgets)) {
-        run = store.save(escalateRetries(run, id, lastFailure || "no attempt succeeded", clock()));
-        log.append({ type: "escalated", ok: false, taskId: id, parent: lastFailureSeq, data: { reason: lastFailure.slice(0, 300) } });
-        return { status: "escalated", reason: run.reason ?? lastFailure, attempts: t.attempts };
+      const run = store.load(runId);
+      const followUp = run.followUp;
+      const active = followUp?.active;
+      const work = active ?? run.tasks.find((x) => x.id === id);
+      if (!work) throw new Error(`unknown task ${id}`);
+      if (work.attempts > 0 && !canRetry(work, budgets)) {
+        const evidence = lastFailure || "no attempt succeeded";
+        const stopped = store.save(active
+          ? transition(run, "awaiting_human", clock(), { reason: `follow-up retry limit reached: ${evidence}`, resumeTo: run.state })
+          : escalateRetries(run, id, evidence, clock()));
+        log.append({ type: "escalated", ok: false, taskId: id, parent: lastFailureSeq, data: active ? undefined : { reason: lastFailure.slice(0, 300) } });
+        return { status: "escalated", reason: stopped.reason ?? lastFailure, attempts: work.attempts };
       }
-      run = store.save(startAttempt(run, id));
-      const attempt = t.attempts + 1;
+      const attempt = work.attempts + 1;
+      store.save(active && followUp
+        ? { ...run, followUp: { ...followUp, active: { ...active, attempts: attempt } } }
+        : startAttempt(run, id));
       log.append({ type: "attempt", taskId: id, attempt, parent: lastFailureSeq });
 
       // ── VERIFY: the reviewer writes acceptance tests that must fail before any implementation exists ──
