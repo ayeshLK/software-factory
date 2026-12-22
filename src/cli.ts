@@ -14,17 +14,18 @@
 // limitations under the License.
 
 import { once } from "node:events";
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { CliChannel, NoPromptChannel, type ApprovalChannel } from "./approval/channel.js";
 import { ConfigError, factoryHome, PROJECT_DIR, resolveConfig, type ResolveOptions } from "./config/load.js";
 import { startControlPlane } from "./control-plane/server.js";
 import { defaultAdapters, type AdapterSet } from "./harness/preflight.js";
 import { approveAndContinue, rejectRun, resumeRun, startRun, StartError, type DriveDeps } from "./orchestrator/drive.js";
 import { openTerminalChat } from "./planning/terminal-chat.js";
+import { startBackground } from "./platform/index.js";
 import { HARNESS_VARIANTS } from "./prompts/core.js";
 import { loadPromptSet, PromptError, type Harness } from "./prompts/load.js";
 import { showPrompt } from "./prompts/show.js";
@@ -63,7 +64,7 @@ export const COMMANDS: Command[] = [
   { name: "archive-plan", usage: "archive-plan <run>", summary: "After the run's pull request has merged, archive its OpenSpec plan on a fresh branch and open a pull request for it.", example: "archive-plan <run>" },
   { name: "archive", usage: "archive <run> [--include-sessions]", summary: "Keep a redacted copy of a finished run under the factory directory.", example: "archive <run>" },
   { name: "report", usage: "report [<run>] [--all] [--suggest]", summary: "A run's timeline, or first-pass rate, failures per gate and cost across runs with optional tuning suggestions.", example: "report --all" },
-  { name: "serve", usage: "serve [--port <n>]", summary: "Serve a read-only dashboard on loopback (default port 7420).", example: "serve --port 0" },
+  { name: "serve", usage: "serve [--port <n>]", summary: "Serve a dashboard on loopback (default port 7420).", example: "serve --port 0" },
 ];
 
 export function helpText(): string {
@@ -136,7 +137,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       if (!/^\d+$/.test(port) || Number(port) > 65535) throw new UsageError("--port must be an integer from 0 to 65535");
       const repo = await repoRoot(resolve(env.cwd, values.repo ?? "."));
       const store = new RunStore(join(await factoryDir(repo), "runs"));
-      await serve(store, Number(port), out, env.signal);
+      await serve(repo, store, Number(port), out, env.signal);
       return 0;
     }
     const { values, positionals } = parseArgs({
@@ -301,7 +302,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
   }
 }
 
-async function serve(store: RunStore, port: number, out: (s: string) => void, signal?: AbortSignal): Promise<void> {
+async function serve(repo: string, store: RunStore, port: number, out: (s: string) => void, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return;
   const shutdown = new AbortController();
   const stopped = once(shutdown.signal, "abort");
@@ -310,10 +311,18 @@ async function serve(store: RunStore, port: number, out: (s: string) => void, si
   process.on("SIGTERM", stop);
   signal?.addEventListener("abort", stop, { once: true });
   try {
-    const server = await startControlPlane({ store, port });
+    const server = await startControlPlane({
+      store,
+      port,
+      launch: (runId) => {
+        const logFile = join(runFiles(store, runId).dir, "dashboard-resume.log");
+        appendFileSync(logFile, `\n${new Date().toISOString()} Resuming run ${JSON.stringify(runId)}\n`, { mode: 0o600 });
+        return startBackground(process.execPath, [fileURLToPath(import.meta.url), "resume", "--no-prompt", "--repo", repo, "--", runId], { cwd: repo, logFile });
+      },
+    });
     try {
       out(server.url);
-      out("Read-only dashboard. Use the CLI to approve or reject runs.");
+      out("Dashboard can approve or reject runs waiting for you. Answer plan and ship approvals in the terminal.");
       await stopped;
     } finally {
       await server.close();

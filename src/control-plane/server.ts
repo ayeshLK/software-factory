@@ -14,7 +14,8 @@
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { userInfo } from "node:os";
-import { rejectRun } from "../orchestrator/drive.js";
+import { ApprovalRefusedError, approveRun, rejectRun } from "../orchestrator/drive.js";
+import type { BackgroundProcess } from "../platform/index.js";
 import { listen } from "../platform/http.js";
 import { acquireRunLock, isRunDriven, RunBusyError } from "../run/lock.js";
 import type { RunStore } from "../run/store.js";
@@ -31,10 +32,13 @@ interface Request {
   body?: string | Buffer | AsyncIterable<Buffer>;
 }
 
+type Launch = (runId: string) => BackgroundProcess | Promise<BackgroundProcess>;
+
 interface Context {
   store: RunStore;
   token: string;
   port: number;
+  launch?: Launch;
 }
 
 interface Response {
@@ -45,9 +49,30 @@ interface Response {
 
 const maxBodyBytes = 4096;
 
-export async function startControlPlane({ store, port }: { store: RunStore; port: number }) {
+export async function startControlPlane({ store, port, launch }: { store: RunStore; port: number; launch?: Launch }) {
   const token = randomBytes(32).toString("hex");
-  const context = { store, token, port };
+  const children = new Set<BackgroundProcess>();
+  const launching = new Set<Promise<BackgroundProcess>>();
+  let closing: Promise<void> | undefined;
+  const context: Context = { store, token, port };
+  if (launch) {
+    context.launch = async (runId) => {
+      if (closing) throw new Error("Dashboard is shutting down");
+      const started = Promise.resolve(launch(runId)).then((child) => {
+        children.add(child);
+        const forget = () => { children.delete(child); };
+        void child.exited.then(forget, forget);
+        if (closing) child.stop();
+        return child;
+      });
+      launching.add(started);
+      try {
+        return await started;
+      } finally {
+        launching.delete(started);
+      }
+    };
+  }
   const listener = await listen({
     port,
     handler: async (request, response) => {
@@ -67,7 +92,15 @@ export async function startControlPlane({ store, port }: { store: RunStore; port
     },
   });
   context.port = listener.port;
-  return { ...listener, token, url: `http://127.0.0.1:${listener.port}/#token=${token}` };
+  async function shutdown() {
+    const stoppedListening = listener.close();
+    for (const child of children) child.stop();
+    // A launcher can still be resolving even if its HTTP client disconnected.
+    await Promise.allSettled(launching);
+    await stoppedListening;
+    await Promise.allSettled([...children].map((child) => child.exited));
+  }
+  return { ...listener, close: () => closing ??= shutdown(), token, url: `http://127.0.0.1:${listener.port}/#token=${token}` };
 }
 
 function authorized(header: string | string[] | undefined, token: string): boolean {
@@ -107,7 +140,7 @@ function knownRun(store: RunStore, encodedId: string): string | undefined {
 }
 
 // Decision requests may await their body. Read requests also support existing synchronous callers.
-export function handle({ method, path: target, headers, body }: Request, { store, token, port }: Context): Response | Promise<Response> {
+export function handle({ method, path: target, headers, body }: Request, { store, token, port, launch }: Context): Response | Promise<Response> {
   const respond = (status: number, contentType: string, body: string, extraHeaders?: Record<string, string>): Response => ({
     status,
     headers: {
@@ -203,22 +236,26 @@ export function handle({ method, path: target, headers, body }: Request, { store
     if (isRunDriven(store, id)) return json(409, { error: `run ${id} is already running` });
     const refusal = conflict(store.load(id));
     if (refusal) return json(409, { error: refusal });
-    if (!rejecting) return json(501, { error: "Dashboard approval is not available yet" });
+    if (!rejecting && !launch) return json(501, { error: "Dashboard approval is not available yet" });
 
-    let rejected: Run;
+    let updated: Run;
     try {
       const release = acquireRunLock(store, id, "dashboard");
       try {
         const refusal = conflict(store.load(id));
         if (refusal) return json(409, { error: refusal });
-        rejected = rejectRun(store, id, typeof reason === "string" ? reason : "no reason given", { by: name, via: "dashboard" });
+        const decider = { by: name, via: "dashboard" } as const;
+        updated = rejecting
+          ? rejectRun(store, id, typeof reason === "string" ? reason : "no reason given", decider)
+          : await approveRun({ store }, id, decider);
       } finally {
         release();
       }
     } catch (error) {
-      if (error instanceof RunBusyError) return json(409, { error: error.message });
+      if (error instanceof RunBusyError || error instanceof ApprovalRefusedError) return json(409, { error: error.message });
       throw error;
     }
-    return json(200, runSummary(store, rejected));
+    if (!rejecting) await launch?.(id);
+    return json(200, runSummary(store, updated));
   }
 }

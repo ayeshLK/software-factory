@@ -72,6 +72,7 @@ export interface StartOptions {
 }
 
 export class StartError extends Error {}
+export class ApprovalRefusedError extends Error {}
 
 const stamp = (d: Date) => d.toISOString().replace(/[-:T]/g, "").slice(0, 14);
 
@@ -301,10 +302,10 @@ function stopForShipApproval(deps: DriveDeps, run: Run): Run {
 export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock">, runId: string, decider: HumanDecider): Promise<Run> {
   const { store } = deps;
   const run = store.load(runId);
-  if (run.state !== "awaiting_human" || !run.resumeTo) throw new Error(`run ${runId} is ${run.state}; nothing is waiting for a person`);
+  if (run.state !== "awaiting_human" || !run.resumeTo) throw new ApprovalRefusedError(`run ${runId} is ${run.state}; nothing is waiting for a person`);
   const restarting = run.tasks.some((t) => t.status !== "done");
   if (!restarting && run.workspace && (await unchangedSinceBlocked(deps, run))) {
-    throw new Error(`run ${runId} is blocked by the final checks and its branch has not changed since, so approving would repeat the failure. ${BLOCKED_HINT}`);
+    throw new ApprovalRefusedError(`run ${runId} is blocked by the final checks and its branch has not changed since, so approving would repeat the failure. ${BLOCKED_HINT}`);
   }
   // Stash unfinished work so retries start from the last commit, preserving any committed fixes.
   if (restarting && run.workspace && (await stashInterrupted(await reuseWorkspace(run.workspace), `before approval of ${runId}`))) {
