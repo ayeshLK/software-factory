@@ -19,7 +19,7 @@ import { userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
-import { CliChannel, type ApprovalChannel } from "./approval/channel.js";
+import { CliChannel, NoPromptChannel, type ApprovalChannel } from "./approval/channel.js";
 import { ConfigError, factoryHome, PROJECT_DIR, resolveConfig, type ResolveOptions } from "./config/load.js";
 import { startControlPlane } from "./control-plane/server.js";
 import { defaultAdapters, type AdapterSet } from "./harness/preflight.js";
@@ -54,7 +54,7 @@ interface Command {
 export const COMMANDS: Command[] = [
   { name: "init", usage: "init [--user]", summary: "Write a starter .software-factory/config.json, or with --user ~/.software-factory/config.json (never overwrites).", example: "init" },
   { name: "run", usage: "run \"<request>\" [--interactive|--headless] [--planning-ui chat|native] [--planner openspec|builtin] [--base <branch>] [--probe]", summary: "Plan, build, verify, review and open a pull request for a request.", example: "run \"add a slugify helper\"" },
-  { name: "resume", usage: "resume <run>", summary: "Continue a run that was interrupted.", example: "resume <run>" },
+  { name: "resume", usage: "resume <run> [--no-prompt]", summary: "Continue an interrupted run. With --no-prompt, stop at human approval gates.", example: "resume <run>" },
   { name: "status", usage: "status [<run>]", summary: "Show one run, or list all runs.", example: "status" },
   { name: "approve", usage: "approve <run>", summary: "Let a run that stopped for a person continue (retries are renewed).", example: "approve <run>" },
   { name: "reject", usage: "reject <run> [--reason <text>]", summary: "Give up on a run that stopped for a person. The branch and trace stay.", example: "reject <run> --reason \"not needed\"" },
@@ -147,6 +147,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         "planning-ui": { type: "string" },
         probe: { type: "boolean" }, reason: { type: "string" }, out: { type: "string" }, "include-sessions": { type: "boolean" }, all: { type: "boolean" },
         ...(command === "report" ? { suggest: { type: "boolean" } as const } : {}),
+        ...(command === "resume" ? { "no-prompt": { type: "boolean" } as const } : {}),
         harness: { type: "string" }, "project-dir": { type: "string" }, "user-dir": { type: "string" }, user: { type: "boolean" },
       },
     });
@@ -205,8 +206,14 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         });
         return summarize(run, out);
       }
-      case "resume":
-        return summarize(await resumeRun(deps(), needRun()), out);
+      case "resume": {
+        const runDeps = deps();
+        if (values["no-prompt"]) {
+          runDeps.channel = new NoPromptChannel();
+          runDeps.terminal = false;
+        }
+        return summarize(await resumeRun(runDeps, needRun()), out);
+      }
       case "approve":
         return summarize(await approveAndContinue(deps(), needRun(), { by: userInfo().username, via: "cli" }), out);
       case "reject": {

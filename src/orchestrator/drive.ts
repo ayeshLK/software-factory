@@ -15,8 +15,8 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { planGate } from "../approval/plan-gate.js";
-import { shipGate, type ShipGateResult } from "../approval/ship-gate.js";
-import type { ApprovalChannel } from "../approval/channel.js";
+import { shipGate } from "../approval/ship-gate.js";
+import { NoPromptChannel, NoPromptError, type ApprovalChannel } from "../approval/channel.js";
 import { preflight, type AdapterSet } from "../harness/preflight.js";
 import { recordSessionExistence } from "../harness/session.js";
 import { runTask } from "../pipeline/task.js";
@@ -168,7 +168,11 @@ export async function drive(deps: DriveDeps, runId: string): Promise<Run> {
       case "awaiting_plan_approval": {
         const r = await planGate({
           store, runId, workspace: ws, change: run.change!, channel: deps.channel, log, notes: prompts.describeCustomizations(), loosened: deps.loosened,
+        }).catch((error: unknown) => {
+          if (!(error instanceof NoPromptError)) throw error;
+          out(`Answer the plan approval in a terminal with \`software-factory resume ${runId}\`.`);
         });
+        if (!r) return run;
         if (!r.approved) {
           // Keep the human's reason for the next planning attempt, and start it from a clean plan directory.
           writeFileSync(join(files.dir, FEEDBACK), `The plan was rejected by ${r.decision.by}${r.decision.comment ? `: ${r.decision.comment}` : "."}`);
@@ -261,10 +265,13 @@ function recordHumanDecision(store: RunStore, runId: string, decider: HumanDecid
 }
 
 async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullable<Run["workspace"]>, log: EventLog): Promise<Run | undefined> {
-  const result: ShipGateResult = await shipGate({
+  const result = await shipGate({
     store: deps.store, runId, workspace: ws, plan, policy: deps.config.policy, riskConfig: deps.config.risk, channel: deps.channel, log,
     client: deps.prClient, evidenceDir: runFiles(deps.store, runId).evidence, verifyTimeoutMs: deps.verifyTimeoutMs, clock: deps.clock,
+  }).catch((error: unknown) => {
+    if (!(error instanceof NoPromptError)) throw error;
   });
+  if (!result) return stopForShipApproval(deps, deps.store.load(runId));
   const out = deps.out ?? (() => {});
   switch (result.status) {
     case "pr_opened":
@@ -280,6 +287,11 @@ async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullab
       out(`not shipped: rejected by ${result.by}${result.comment ? `: ${result.comment}` : ""}`);
       return deps.store.load(runId);
   }
+}
+
+function stopForShipApproval(deps: DriveDeps, run: Run): Run {
+  deps.out?.(`Answer the ship approval in a terminal with \`software-factory approve ${run.id}\`.`);
+  return run;
 }
 
 /**
@@ -338,6 +350,7 @@ export async function resumeRun(deps: DriveDeps, runId: string): Promise<Run> {
   try {
     const run = deps.store.load(runId);
     if (run.state === "awaiting_human") {
+      if (run.resumeTo === "shipping" && deps.channel instanceof NoPromptChannel) return stopForShipApproval(deps, run);
       throw new Error(`run ${runId} is waiting for a person (${run.reason ?? "no reason recorded"}); use approve or reject`);
     }
     await resumeInWorkspace(deps.store, runId); // stashes an interrupted attempt's partial changes, then resets it
