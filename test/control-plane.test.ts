@@ -101,7 +101,6 @@ beforeEach(() => {
 });
 
 describe("access token", () => {
-  // scenario: access-token/missing-token
   it("answers 401 without run data when no Authorization header is sent", () => {
     const r = call("GET", "/api/runs", { host: `127.0.0.1:${PORT}` });
     expect(r.status).toBe(401);
@@ -109,14 +108,12 @@ describe("access token", () => {
     expect(r.text).not.toContain("run-b");
   });
 
-  // scenario: access-token/wrong-token
   it("answers 401 for a different bearer token", () => {
     const r = call("GET", "/api/runs", { host: `127.0.0.1:${PORT}`, authorization: `Bearer ${"b".repeat(64)}` });
     expect(r.status).toBe(401);
     expect(r.text).not.toContain("run-a");
   });
 
-  // scenario: access-token/token-in-the-query-string-is-not-accepted
   it("does not accept the token in the query string", () => {
     const r = call("GET", `/api/runs?token=${TOKEN}`, { host: `127.0.0.1:${PORT}` });
     expect(r.status).toBe(401);
@@ -186,7 +183,6 @@ describe("run list API", () => {
 });
 
 describe("run detail API", () => {
-  // scenario: run-detail-api/run-detail
   it("returns the persisted run including tasks", () => {
     const r = authed("/api/runs/run-a");
     expect(r.status).toBe(200);
@@ -194,7 +190,6 @@ describe("run detail API", () => {
     expect(json(r).tasks.map((t: { id: string; status: string; attempts: number }) => [t.id, t.status, t.attempts])).toEqual([["1.1", "done", 2], ["1.2", "done", 2]]);
   });
 
-  // scenario: run-detail-api/run-events
   it("returns the trace events in order", () => {
     const r = authed("/api/runs/run-a/events");
     expect(r.status).toBe(200);
@@ -208,13 +203,11 @@ describe("run detail API", () => {
     expect(json(authed("/api/runs/run-b/events"))).toEqual([]);
   });
 
-  // scenario: run-detail-api/unknown-run
   it("answers 404 for an unknown run", () => {
     expect(authed("/api/runs/does-not-exist").status).toBe(404);
     expect(authed("/api/runs/does-not-exist/events").status).toBe(404);
   });
 
-  // scenario: run-detail-api/path-traversal
   it("answers 404 for a traversal id and serves no outside file", () => {
     const outside = join(root, "outside");
     mkdirSync(join(outside), { recursive: true });
@@ -229,7 +222,6 @@ describe("run detail API", () => {
 });
 
 describe("aggregate report API", () => {
-  // scenario: aggregate-report-api/report-matches-the-cli
   it("returns the figures that report --all computes", () => {
     const r = authed("/api/report");
     expect(r.status).toBe(200);
@@ -257,7 +249,7 @@ describe("metadata only", () => {
 });
 
 describe("read-only control plane", () => {
-  // scenario: read-only-control-plane/serving-changes-nothing
+  // scenario: requests-that-read-change-nothing/serving-changes-nothing
   it("leaves every file in the run store untouched and adds none", () => {
     const before = snapshot(store.root);
     for (const id of store.list()) {

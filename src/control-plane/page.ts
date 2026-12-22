@@ -145,6 +145,20 @@ export const dashboardPage = `<!doctype html>
     .command { display: flex; align-items: start; justify-content: space-between; gap: .5rem; }
     code { font-family: ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
     .action { font-size: .8rem; flex: none; }
+    .decision-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+    .decision-dialog {
+      width: min(calc(100% - 2rem), 28rem); color: var(--text); background: var(--surface);
+      border: 1px solid var(--border); border-radius: .7rem; padding: 1rem; overflow-wrap: anywhere;
+    }
+    .decision-dialog::backdrop { background: var(--backdrop); }
+    .decision-dialog[open] { display: grid; gap: .75rem; }
+    .decision-dialog label { display: grid; gap: .25rem; }
+    .decision-dialog input {
+      width: 100%; background: var(--card); border: 1px solid var(--border); border-radius: .4rem;
+      padding: .35rem .65rem;
+    }
+    #decision-error { color: var(--failure); }
+    #decision-error:empty { margin-top: -.75rem; }
     .backdrop { position: fixed; inset: 0; z-index: 2; background: var(--backdrop); }
     .panel {
       position: fixed; inset: 0 0 0 auto; z-index: 3; width: min(100%, 55rem);
@@ -218,12 +232,16 @@ export const dashboardPage = `<!doctype html>
       </div>
     </div>
   </aside>
-  <template id="decision-commands">
-    <div class="commands">
-      <div class="command"><code>software-factory approve </code></div>
-      <div class="command"><code>software-factory reject </code></div>
+  <dialog id="decision-dialog" class="decision-dialog" aria-labelledby="decision-title">
+    <h2 id="decision-title"></h2>
+    <label>Your name <input id="decision-name" type="text" required autofocus></label>
+    <label id="reason-field">Reason (optional) <input id="decision-reason" type="text"></label>
+    <p id="decision-error" role="alert"></p>
+    <div class="decision-actions">
+      <button id="decision-confirm" class="action" type="button">Confirm</button>
+      <button id="decision-cancel" class="action" type="button">Cancel</button>
     </div>
-  </template>
+  </dialog>
 </body>
 </html>`;
 
@@ -244,7 +262,14 @@ const detailStatus = document.querySelector("#detail-status");
 const detailContent = document.querySelector("#detail-content");
 const detailMain = document.querySelector("#detail-main");
 const metadata = document.querySelector("#detail-metadata");
-const commandTemplate = document.querySelector("#decision-commands");
+const decisionDialog = document.querySelector("#decision-dialog");
+const decisionTitle = document.querySelector("#decision-title");
+const decisionName = document.querySelector("#decision-name");
+const reasonField = document.querySelector("#reason-field");
+const decisionReason = document.querySelector("#decision-reason");
+const decisionError = document.querySelector("#decision-error");
+const decisionConfirm = document.querySelector("#decision-confirm");
+const decisionCancel = document.querySelector("#decision-cancel");
 const detailControls = "button, a[href], input[type=button], [tabindex='0']";
 const eventMarkers = new Map(Object.entries({
   gate: "M12 3l8 3v5c0 5-3 8-8 10-5-2-8-5-8-10V6z",
@@ -262,18 +287,23 @@ let cards = new Map();
 let detailRequest = 0;
 let loadingDetails = false;
 let detailScrollTop = 0;
-let refreshing = false;
+let refreshing;
+let activeDecision;
 
-async function read(path) {
+async function api(path, options) {
   const response = await ${browserFetch}(path, {
-    headers: { Authorization: "Bearer " + token },
+    ...options,
+    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
     mode: "same-origin",
+    // The page's no-referrer default would otherwise make the POST Origin null.
+    referrerPolicy: "same-origin",
     redirect: "error",
   });
   if (!response.ok) {
-    const message = response.status === 401
+    const body = await response.json().catch(() => null);
+    const message = response.status === 401 && !options
       ? "Open the dashboard address printed by the running serve command."
-      : "The server could not load this data.";
+      : body?.error || "The server could not complete this request.";
     throw Object.assign(new Error(message), { status: response.status });
   }
   return response.json();
@@ -322,19 +352,16 @@ function pullRequest(url) {
   return link;
 }
 
-function commands(id) {
-  const fragment = commandTemplate.content.cloneNode(true);
-  const lines = fragment.querySelectorAll(".command");
-  const { approve, reject } = decisionCommands(id);
-  [approve, reject].forEach((command, index) => {
-    const line = lines[index];
-    const code = line.querySelector("code");
-    code.textContent = command;
+function commands(entries) {
+  const list = element("div", "", "commands");
+  for (const [action, command] of Object.entries(entries)) {
+    const line = element("div", "", "command");
+    const code = element("code", command);
     const copy = document.createElement("button");
     copy.type = "button";
     copy.className = "action";
     copy.textContent = "Copy";
-    copy.setAttribute("aria-label", "Copy " + (index === 0 ? "approve" : "reject") + " command");
+    copy.setAttribute("aria-label", "Copy " + action + " command");
     copy.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(command);
@@ -349,9 +376,68 @@ function commands(id) {
         announce(panel.hidden ? status : detailStatus, "Command selected. Copy it using your keyboard or device.");
       }
     });
-    line.append(copy);
-  });
-  return fragment;
+    line.append(code, copy);
+    list.append(line);
+  }
+  return list;
+}
+
+function decisionActions(run) {
+  const actions = cardActions(run);
+  const group = element("div", "", "decision-actions");
+  if (actions.running) group.append(element("span", "Running…", "chip"));
+  for (const [action, label] of [["approve", "Approve"], ["reject", "Reject"]]) {
+    if (!actions[action]) continue;
+    const button = element("button", label, "action");
+    button.type = "button";
+    button.setAttribute("aria-label", label + " run");
+    button.addEventListener("click", () => openDecision(run.id, action, label));
+    group.append(button);
+  }
+  return group;
+}
+
+async function openDecision(id, action, label) {
+  const decision = { id, action };
+  activeDecision = decision;
+  decisionTitle.textContent = label + " run " + id + "?";
+  decisionName.value = decisionReason.value = "";
+  decisionError.textContent = "";
+  reasonField.hidden = action !== "reject";
+  decisionConfirm.disabled = decisionCancel.disabled = false;
+  decisionDialog.showModal();
+  try {
+    const { name } = await api("/api/whoami");
+    if (decisionDialog.open && activeDecision === decision && !decisionName.value) decisionName.value = name;
+  } catch {
+    // The person can enter their name even if whoami is unavailable.
+  }
+}
+
+async function confirmDecision() {
+  const decision = activeDecision;
+  const body = { name: decisionName.value.trim() };
+  if (decision.action === "reject" && decisionReason.value) body.reason = decisionReason.value;
+  const error = validateDecision(body);
+  decisionError.textContent = error;
+  if (error) return;
+  decisionConfirm.disabled = decisionCancel.disabled = true;
+  try {
+    await api("/api/runs/" + encodeURIComponent(decision.id) + "/" + decision.action, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  } catch (error) {
+    if (activeDecision === decision && decisionDialog.open) {
+      decisionError.textContent = error.message;
+      decisionConfirm.disabled = decisionCancel.disabled = false;
+    }
+    return;
+  }
+  if (activeDecision === decision && decisionDialog.open) decisionDialog.close();
+  await refreshing;
+  await refresh();
+  await loadDetails();
 }
 
 function card(run) {
@@ -372,7 +458,13 @@ function card(run) {
   const link = pullRequest(run.pullRequestUrl);
   if (link) footer.append(link);
   item.append(footer);
-  if (run.state === "awaiting_human") item.append(commands(run.id));
+  const actions = decisionActions(run);
+  if (actions.childElementCount) item.append(actions);
+  if (run.state === "awaiting_human") item.append(commands(decisionCommands(run.id)));
+  const planCommands = planApprovalCommands(run);
+  if (planCommands.resume) {
+    item.append(element("p", "Answer the plan approval in a terminal.", "muted"), commands(planCommands));
+  }
 
   const openCard = () => {
     openerId = run.id;
@@ -473,7 +565,12 @@ function fillDetails(run, trace) {
     section("Request", element("p", run.idea || "—", "full-text")),
     section("Reason", element("p", run.reason || "—", "full-text")),
   );
-  if (run.state === "awaiting_human") detailMain.append(section("Decision commands", commands(run.id)));
+  if (run.state === "awaiting_human") {
+    const summary = runs.find(({ id }) => id === run.id);
+    const controls = section("Decision commands", commands(decisionCommands(run.id)));
+    if (summary) controls.append(decisionActions({ ...run, driving: summary.driving }));
+    detailMain.append(controls);
+  }
   const done = run.tasks.filter((task) => task.status === "done").length;
   detailMain.append(
     section("Tasks", progressBar(done, run.tasks.length), tasks),
@@ -512,17 +609,17 @@ function fillDetails(run, trace) {
 }
 
 async function loadDetails() {
-  if (!openId || !token || loadingDetails) return;
+  if (!openId || !token || loadingDetails || decisionDialog.open) return;
   const request = detailRequest;
   loadingDetails = true;
   const path = "/api/runs/" + encodeURIComponent(openId);
   try {
-    const [run, trace] = await Promise.all([read(path), read(path + "/events")]);
-    if (request !== detailRequest) return;
+    const [run, trace] = await Promise.all([api(path), api(path + "/events")]);
+    if (request !== detailRequest || decisionDialog.open) return;
     fillDetails(run, trace);
     announce(detailStatus, "");
   } catch (error) {
-    if (request !== detailRequest) return;
+    if (request !== detailRequest || decisionDialog.open) return;
     if (error.status === 404) {
       if (!detailContent.hidden) detailScrollTop = scrollArea.scrollTop;
       if (detailContent.contains(document.activeElement)) closeButton.focus();
@@ -560,16 +657,25 @@ function showRun(id, updateFragment = true) {
   }
 }
 
-async function refresh() {
-  if (refreshing) return;
+function refresh() {
+  if (!refreshing) {
+    const currentToken = token;
+    refreshing = refreshBoard().finally(() => {
+      refreshing = undefined;
+      if (currentToken !== token) return refresh();
+    });
+  }
+  return refreshing;
+}
+
+async function refreshBoard() {
   if (!token) {
     announce(status, "Open the dashboard address printed by the running serve command (#token=…).");
     return;
   }
-  refreshing = true;
   const currentToken = token;
   try {
-    const [list, report] = await Promise.all([read("/api/runs"), read("/api/report").catch(() => null)]);
+    const [list, report] = await Promise.all([api("/api/runs"), api("/api/report").catch(() => null)]);
     if (token !== currentToken) return;
     runs = list;
     renderBoard();
@@ -579,17 +685,19 @@ async function refresh() {
     }
   } catch (error) {
     if (token === currentToken) announce(status, error.message);
-  } finally {
-    refreshing = false;
-    if (token !== currentToken) refresh();
   }
 }
 
+decisionConfirm.addEventListener("click", confirmDecision);
+decisionCancel.addEventListener("click", () => decisionDialog.close());
+decisionDialog.addEventListener("cancel", (event) => {
+  if (decisionConfirm.disabled) event.preventDefault();
+});
 filter.addEventListener("input", renderBoard);
 closeButton.addEventListener("click", () => showRun(null));
 backdrop.addEventListener("click", () => showRun(null));
 document.addEventListener("keydown", (event) => {
-  if (panel.hidden) return;
+  if (panel.hidden || decisionDialog.open) return;
   if (event.key === "Escape") {
     event.preventDefault();
     showRun(null);
@@ -614,6 +722,7 @@ window.addEventListener("hashchange", () => {
   const fragment = parseFragment(location.hash);
   const tokenChanged = token !== fragment.token;
   token = fragment.token;
+  if (decisionDialog.open && (tokenChanged || fragment.run !== openId)) decisionDialog.close();
   if (tokenChanged || fragment.run !== openId) showRun(fragment.run, false);
   if (tokenChanged) {
     runs = [];
@@ -623,9 +732,6 @@ window.addEventListener("hashchange", () => {
   }
 });
 if (initialFragment.run) showRun(initialFragment.run, false);
-refresh();
-setInterval(() => {
-  refresh();
-  loadDetails();
-}, 3000);
+refresh().then(loadDetails);
+setInterval(() => refresh().then(loadDetails), 3000);
 `;

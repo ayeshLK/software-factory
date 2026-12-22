@@ -25,7 +25,7 @@ function section(): string {
 }
 
 describe("docs/control-plane.md: What the dashboard shows", () => {
-  it("names the seven board columns in lifecycle order // scenario: board-columns-by-run-state/columns-in-lifecycle-order", () => {
+  it("names the seven board columns in lifecycle order", () => {
     const text = section();
     let at = -1;
     for (const name of ["Planning", "Plan approval", "Building", "Needs you", "Shipping", "Done", "Failed"]) {
@@ -35,7 +35,7 @@ describe("docs/control-plane.md: What the dashboard shows", () => {
     }
   });
 
-  it("describes cards, filter, summary strip, detail panel and copy buttons // scenario: board-columns-by-run-state/columns-in-lifecycle-order", () => {
+  it("describes cards, filter, summary strip, detail panel and copy buttons", () => {
     const text = section();
     expect(text).toMatch(/card/i);
     expect(text).toMatch(/filter/i);
@@ -45,7 +45,7 @@ describe("docs/control-plane.md: What the dashboard shows", () => {
     expect(text).toContain("/api/report");
   });
 
-  it("keeps the read-only note and the CLI decision commands // scenario: read-only-control-plane/dashboard-points-to-the-cli-for-decisions", () => {
+  it("keeps the read-only note and the CLI decision commands", () => {
     const doc = readFileSync("docs/control-plane.md", "utf8");
     expect(doc).toMatch(/read-only/i);
     expect(doc).toContain("software-factory approve");
