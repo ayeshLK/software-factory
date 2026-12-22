@@ -15,6 +15,7 @@
 
 import { once } from "node:events";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
@@ -27,7 +28,7 @@ import { openTerminalChat } from "./planning/terminal-chat.js";
 import { HARNESS_VARIANTS } from "./prompts/core.js";
 import { loadPromptSet, PromptError, type Harness } from "./prompts/load.js";
 import { showPrompt } from "./prompts/show.js";
-import { RunBusyError } from "./run/lock.js";
+import { acquireRunLock, RunBusyError } from "./run/lock.js";
 import { RunStore } from "./run/store.js";
 import type { Config } from "./schemas/config.js";
 import { readEvents, summarizeRun } from "./trace/events.js";
@@ -207,11 +208,17 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       case "resume":
         return summarize(await resumeRun(deps(), needRun()), out);
       case "approve":
-        return summarize(await approveAndContinue(deps(), needRun()), out);
+        return summarize(await approveAndContinue(deps(), needRun(), { by: userInfo().username, via: "cli" }), out);
       case "reject": {
-        const run = rejectRun(store, needRun(), values.reason ?? "no reason given");
-        out(`run ${run.id} rejected: ${run.reason}`);
-        return 0;
+        const runId = needRun();
+        const release = acquireRunLock(store, runId, "cli");
+        try {
+          const run = rejectRun(store, runId, values.reason ?? "no reason given", { by: userInfo().username, via: "cli" });
+          out(`run ${run.id} rejected: ${run.reason}`);
+          return 0;
+        } finally {
+          release();
+        }
       }
       case "status": {
         if (positionals[0]) return describe(store, needRun(), out), 0;

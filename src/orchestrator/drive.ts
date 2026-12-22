@@ -244,6 +244,22 @@ function finish(deps: DriveDeps, runId: string, log: EventLog): Run {
 
 const BLOCKED_HINT = "Approving alone will not help: the same checks would run again. Fix the problems on the run's branch and commit them, then approve; or reject the run.";
 
+export interface HumanDecider {
+  by: string;
+  via: "cli" | "dashboard";
+}
+
+function recordHumanDecision(store: RunStore, runId: string, decider: HumanDecider, approved: boolean, now: Date): void {
+  const log = new EventLog(runFiles(store, runId).events, runId, { factory: FACTORY_VERSION }, () => now);
+  log.append({
+    type: "approval",
+    gate: "human",
+    role: "approver",
+    ok: approved,
+    data: { by: decider.by, via: decider.via, at: now.toISOString(), automated: false },
+  });
+}
+
 async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullable<Run["workspace"]>, log: EventLog): Promise<Run | undefined> {
   const result: ShipGateResult = await shipGate({
     store: deps.store, runId, workspace: ws, plan, policy: deps.config.policy, riskConfig: deps.config.risk, channel: deps.channel, log,
@@ -268,24 +284,29 @@ async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullab
 
 /**
  * A person has looked at a run that stopped for them and wants it to go on. Tasks that ran out of retries get a
- * fresh allowance, because the decision to continue is theirs. Then the run is driven again.
+ * fresh allowance, because the decision to continue is theirs. The caller holds the driver lock.
  */
-export async function approveAndContinue(deps: DriveDeps, runId: string): Promise<Run> {
+export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock">, runId: string, decider: HumanDecider): Promise<Run> {
+  const { store } = deps;
+  const run = store.load(runId);
+  if (run.state !== "awaiting_human" || !run.resumeTo) throw new Error(`run ${runId} is ${run.state}; nothing is waiting for a person`);
+  const restarting = run.tasks.some((t) => t.status !== "done");
+  if (!restarting && run.workspace && (await unchangedSinceBlocked(deps, run))) {
+    throw new Error(`run ${runId} is blocked by the final checks and its branch has not changed since, so approving would repeat the failure. ${BLOCKED_HINT}`);
+  }
+  // Stash unfinished work so retries start from the last commit, preserving any committed fixes.
+  if (restarting && run.workspace && (await stashInterrupted(await reuseWorkspace(run.workspace), `before approval of ${runId}`))) {
+    deps.out?.("uncommitted changes in the worktree were stashed (git stash list); commit fixes on the run's branch to keep them");
+  }
+  store.save({ ...run, tasks: run.tasks.map((t) => (t.status === "done" ? t : { ...t, status: "pending" as const, attempts: 0 })) });
+  recordHumanDecision(store, runId, decider, true, deps.clock?.() ?? new Date());
+  return store.resolveHuman(runId);
+}
+
+export async function approveAndContinue(deps: DriveDeps, runId: string, decider: HumanDecider): Promise<Run> {
   const release = acquireRunLock(deps.store, runId, "cli");
   try {
-    const run = deps.store.load(runId);
-    if (run.state !== "awaiting_human" || !run.resumeTo) throw new Error(`run ${runId} is ${run.state}; nothing is waiting for a person`);
-    const restarting = run.tasks.filter((t) => t.status !== "done");
-    if (restarting.length === 0 && run.workspace && (await unchangedSinceBlocked(deps, run))) {
-      throw new Error(`run ${runId} is blocked by the final checks and its branch has not changed since, so approving would repeat the failure. ${BLOCKED_HINT}`);
-    }
-    // Unfinished tasks start again from the last commit. Work a failed attempt left behind is stashed, not deleted; fixes a
-    // person committed on the run's branch are kept. When every task is done (the run stopped at shipping), nothing is touched.
-    if (restarting.length > 0 && run.workspace && (await stashInterrupted(await reuseWorkspace(run.workspace), `before approval of ${runId}`))) {
-      deps.out?.("uncommitted changes in the worktree were stashed (git stash list); commit fixes on the run's branch to keep them");
-    }
-    deps.store.save({ ...run, tasks: run.tasks.map((t) => (t.status === "done" ? t : { ...t, status: "pending" as const, attempts: 0 })) });
-    deps.store.resolveHuman(runId);
+    await approveRun(deps, runId, decider);
     return await drive(deps, runId);
   } finally {
     release();
@@ -302,11 +323,13 @@ export async function unchangedSinceBlocked(deps: Pick<DriveDeps, "store">, run:
   return ws !== undefined && (await branchFingerprint(ws.path)) === recorded;
 }
 
-/** A person gives up on a run that stopped for them. The branch and the trace stay in place. */
-export function rejectRun(store: RunStore, runId: string, reason: string, now: Date = new Date()): Run {
+/** A person gives up on a run that stopped for them. The caller holds the driver lock. */
+export function rejectRun(store: RunStore, runId: string, reason: string, decider: HumanDecider, now: Date = new Date()): Run {
   const run = store.load(runId);
   if (run.state !== "awaiting_human") throw new Error(`run ${runId} is ${run.state}; only a run waiting for a person can be rejected`);
-  return store.save({ ...run, state: "failed", reason: `rejected by a person: ${reason}`, resumeTo: undefined, updatedAt: now.toISOString() });
+  const rejected = store.move(runId, "failed", { reason: `rejected by a person: ${reason}` });
+  recordHumanDecision(store, runId, decider, false, now);
+  return rejected;
 }
 
 /** Continue a run that stopped for a reason that is not a person's decision, such as an interrupted process. */
