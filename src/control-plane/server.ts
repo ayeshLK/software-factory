@@ -139,6 +139,15 @@ function knownRun(store: RunStore, encodedId: string): string | undefined {
   return store.list().find((knownId) => knownId === id);
 }
 
+/**
+ * JSON for a response body, with the characters that can open markup written as \u escapes. Values a person typed (a name, a
+ * reason) are stored with the run and served back, so this keeps them inert even if a client ever mishandled the content
+ * type. These characters can only occur inside JSON strings, so the result parses to the same value.
+ */
+export function safeJson(data: unknown): string {
+  return JSON.stringify(data).replace(/[<>&\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 // Decision requests may await their body. Read requests also support existing synchronous callers.
 export function handle({ method, path: target, headers, body }: Request, { store, token, port, launch }: Context): Response | Promise<Response> {
   const respond = (status: number, contentType: string, body: string, extraHeaders?: Record<string, string>): Response => ({
@@ -153,7 +162,7 @@ export function handle({ method, path: target, headers, body }: Request, { store
     body: method === "HEAD" ? "" : body,
   });
   const json = (status: number, data: unknown, extraHeaders?: Record<string, string>) =>
-    respond(status, "application/json", method === "HEAD" ? "" : JSON.stringify(data), extraHeaders);
+    respond(status, "application/json", method === "HEAD" ? "" : safeJson(data), extraHeaders);
   const notFound = () => json(404, { error: "Not found" });
 
   const requestHeaders = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));

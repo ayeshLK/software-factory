@@ -16,7 +16,7 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { handle } from "../src/control-plane/server.js";
+import { handle, safeJson } from "../src/control-plane/server.js";
 import { acquireRunLock } from "../src/run/lock.js";
 import { RunStore } from "../src/run/store.js";
 import { readEvents } from "../src/trace/events.js";
@@ -237,5 +237,27 @@ describe("whoami and summaries", () => {
     await send("GET", "/api/runs/wait/approve", GOOD);
     await post("/api/runs/busy/approve", { name: "Ada" });
     expect({ w: state("wait"), s: state("ship"), b: state("busy") }).toEqual(before);
+  });
+});
+
+describe("JSON served by the dashboard", () => {
+  const get = (path: string) => send("GET", path, { host: GOOD.host, authorization: GOOD.authorization });
+
+  it("writes markup characters as escapes in what a person posted, and the value still round-trips", async () => {
+    const reason = "<img src=x onerror=alert(1)> & </script> \u2028 \u2029";
+    const posted = await post("/api/runs/wait/reject", { name: "Ada <b>", reason });
+    expect(posted.status).toBe(200);
+    expect(posted.text).not.toMatch(/[<>&\u2028\u2029]/);
+    for (const path of ["/api/runs/wait", "/api/runs/wait/events", "/api/runs", "/api/runs/nope"]) {
+      expect((await get(path)).text, path).not.toMatch(/[<>&\u2028\u2029]/);
+    }
+    expect(JSON.parse((await get("/api/runs/wait")).text).reason).toContain(reason);
+    expect(JSON.parse((await get("/api/runs/wait/events")).text).some((e: { data?: { by?: string } }) => e.data?.by === "Ada <b>")).toBe(true);
+  });
+
+  it("changes nothing else about the JSON", () => {
+    const value = { a: [1, "x", null, true], b: { c: "plain \"quoted\" text \n" } };
+    expect(safeJson(value)).toBe(JSON.stringify(value));
+    expect(JSON.parse(safeJson({ s: "<&>\u2028" }))).toEqual({ s: "<&>\u2028" });
   });
 });
