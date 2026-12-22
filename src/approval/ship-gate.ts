@@ -97,7 +97,7 @@ export async function collectApprovals(input: {
 
 export type ShipGateResult =
   /** Verification or traceability failed again at the end; nothing was asked of a human, nothing was shipped. */
-  | { status: "blocked"; problems: string[] }
+  | { status: "blocked"; problems: string[]; unclaimed: string[] }
   | { status: "rejected"; by: string; comment?: string }
   | { status: "pr_opened"; url: string; risk: string; action: string; /** Set when the pull request text was not drafted. */ note?: string }
   | { status: "no_remote"; message: string; risk: string; action: string };
@@ -155,8 +155,11 @@ export async function shipGate(input: {
   log.append({ type: "gate", gate: "final-traceability", ok: trace.ok, ...(blocked ? { data: { fingerprint: await branchFingerprint(ws.path) } } : trace.existingOnly.length ? { data: { existingOnly: trace.existingOnly.join(", ") } } : {}) });
   if (blocked) {
     const problems = [...results.filter((r) => !r.ok).map((r) => `${r.name} failed (exit ${r.exitCode})`), ...trace.problems];
-    store.move(runId, "awaiting_human", { reason: `final checks failed: ${problems.join("; ")}`, resumeTo: "building" });
-    return { status: "blocked", problems };
+    store.move(runId, "awaiting_human", {
+      reason: `final checks failed: ${problems.join("; ")}`,
+      resumeTo: trace.unclaimed.length > 0 ? "shipping" : "building",
+    });
+    return { status: "blocked", problems, unclaimed: trace.unclaimed };
   }
 
   const computed = computeRisk(await collectRiskFacts(ws, run, countReviewerConcerns(log)), input.riskConfig);

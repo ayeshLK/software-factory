@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { coveredScenarios } from "../planning/coverage.js";
 import type { Plan, PlanTask } from "../schemas/plan.js";
 
 // The role instructions and rules live in src/prompts (core layer) and assets/prompts. These build the run input.
@@ -29,7 +30,11 @@ export function planContext(plan: Plan, task: PlanTask): string {
 const section = (title: string, body: string | undefined) => (body ? `\n\n${title}:\n${body}` : "");
 
 export function verifyPrompt(plan: Plan, task: PlanTask, feedback?: string): string {
-  return `PHASE: VERIFY\n${planContext(plan, task)}\n\nWrite the acceptance tests for this task's scenarios.${section("YOUR PREVIOUS TESTS WERE REJECTED", feedback)}`;
+  const covered = coveredScenarios(plan, task);
+  const coverage = covered.length
+    ? `Each scenario needs a test that claims it with \`scenario: <id>\`.\n${covered.map((id) => `- ${id}`).join("\n")}`
+    : undefined;
+  return `PHASE: VERIFY\n${planContext(plan, task)}\n\nWrite the acceptance tests for this task's scenarios.${section("SCENARIOS THIS TASK MUST PROVE", coverage)}${section("YOUR PREVIOUS TESTS WERE REJECTED", feedback)}`;
 }
 
 export function supersedePrompt(plan: Plan, task: PlanTask, paths: readonly string[]): string {

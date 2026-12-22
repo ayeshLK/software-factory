@@ -100,6 +100,16 @@ The approver is not a role you bind: approval is made by policy and people (belo
 }
 ```
 
+### Task scenario coverage
+
+Add `(covers: <id>, ...)` at the end of a task line in `tasks.md` to declare the scenarios the task covers. Use a scenario ID such as `slugify-text/punctuation-and-case`, or use a requirement ID such as `slugify-text` to cover all its scenarios. A requirement ID comes from its heading, lowercased, with runs of characters outside `a-z` and `0-9` replaced by hyphens and leading and trailing hyphens removed. A scenario ID joins the requirement ID and the scenario heading slug with a slash.
+
+For example, `- [ ] 1.1 Implement slugify (covers: slugify-text) (depends: none)` covers all scenarios for “Slugify text”. The `covers` and `depends` markers can appear in either order. Omitting `covers` leaves the task with no declared coverage. The plan summary lists the expanded scenario IDs under each task that covers them.
+
+Both planners reject plans with uncovered scenarios, unknown `covers` IDs, or any `covers` marker on a `(verify-only)` task. The factory checks coverage before showing the plan for approval and again before approving the current files. Each error names the scenario, ID, or task to fix.
+
+If you upgrade while a run is awaiting plan approval, use `software-factory status <run>` to find its worktree, add the missing `covers` markers to the plan's `tasks.md`, and run `software-factory resume <run>` to return to the plan gate. Runs with already approved plans can continue with their original task lists.
+
 ### Tasks that only verify
 
 Every task in a plan goes through the same pipeline: the reviewer writes tests that must fail, then the coder makes them pass. A task that changes nothing, such as "run the project's checks and confirm they pass", has nothing to test, so the pipeline cannot finish it. Plans should not contain such tasks, because the factory runs the pinned verification commands itself before it asks anyone to approve a pull request, and the planner is told so.
@@ -168,6 +178,8 @@ It works only on a run that is `done` and has a pull request. Running it again a
 Before it asks anyone to approve a pull request, the factory re-runs your verification commands and the scenario check on the run's branch. Every plan scenario must be claimed by some test, and tests you already had count, so a scenario a plan carries forward does not need a new test. Claims of ids that are not in the plan are judged only in the test files the run changed or added, compared with the commit the run started from, so claim-like text in tests you already had (a parser's fixtures, say) never blocks a run. Scenarios covered only by existing tests are listed in the trace. If a check fails, nothing is shipped: the run waits for a person and prints each problem. A claim that is not in the plan is listed with the files that make it.
 
 Fix the problem in the run's worktree (`software-factory status <run>` shows its path), commit it on the run's branch, then `approve <run>`; or `reject <run>` to give up. The branch and the trace stay in place either way. You can also `approve` without changing anything: the factory notices that the branch is exactly as it was when the checks failed (same head commit, no new uncommitted changes), warns you, and runs the checks again. That helps when the cause was outside the branch, such as an older factory version that you have since upgraded or a tool missing from the environment, and the run is blocked again, with the same explanation, if they still fail.
+
+If a scenario is unclaimed, the factory prints the claim line to add to its test. Use your test language's comment syntax, commit a test for each unclaimed scenario on the run's branch, then run `software-factory approve <run>`.
 
 If the problem is `scenario:` text that is not a claim, inside a test file the run changed (a parser's fixture, for example), the message names the file. Reword the text so it no longer reads as `scenario:` followed by an id, for instance `"scenario" + ": a-b/c"`, commit it, and approve.
 

@@ -15,6 +15,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Plan } from "../schemas/plan.js";
+import { coverageProblems } from "./coverage.js";
 import { parsePlanDir, section } from "./format.js";
 import { changeDir, type PlanValidation, type Planner } from "./planner.js";
 import { builtInPromptSet, type PromptSet } from "../prompts/load.js";
@@ -31,7 +32,8 @@ export class BuiltinPlanner implements Planner {
 
   async validate(workspace: string, change: string): Promise<PlanValidation> {
     const dir = changeDir(workspace, change);
-    const structural = parsePlanDir(dir).problems;
+    const { plan, problems: structural } = parsePlanDir(dir);
+    if (plan) structural.push(...coverageProblems(plan));
     const file = join(dir, "proposal.md");
     const why = (existsSync(file) ? section(readFileSync(file, "utf8"), "Why") : undefined) ?? "";
     const purpose = why.length >= MIN_PURPOSE ? [] : [`proposal.md: the "## Why" section must state the purpose in at least ${MIN_PURPOSE} characters`];

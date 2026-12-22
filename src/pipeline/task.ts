@@ -15,6 +15,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HarnessAdapter, Privilege, StepResult } from "../harness/types.js";
+import { coveredScenarios } from "../planning/coverage.js";
 import { changeDir } from "../planning/planner.js";
 import { markTaskDone } from "../planning/tasks.js";
 import { canRetry, escalateRetries, evaluateBudgets, recordCall, stopOnBreach } from "../run/budgets.js";
@@ -30,7 +31,7 @@ import type { EventLog } from "../trace/log.js";
 import { checkPlanImmutable, restoreApprovedPlan } from "../verify/approval.js";
 import { runCommands } from "../verify/commands.js";
 import { evaluateVerification, failureFeedback } from "../verify/evaluate.js";
-import { checkTraceability, readClaims } from "../verify/traceability.js";
+import { checkTraceability, listTestFiles, readClaims } from "../verify/traceability.js";
 import { commitTask, diffForReview, git, revertPaths } from "../workspace/git.js";
 import { assemble } from "../prompts/assemble.js";
 import type { PromptKey } from "../prompts/core.js";
@@ -99,6 +100,7 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
   const tasksFile = join(changeDir(ws.path, store.load(runId).approval!.change), "tasks.md");
 
   const taskStart = await snapshot(ws.path);
+  const covered = coveredScenarios(plan, task);
   let acceptance: Map<string, string | null> | undefined; // protected acceptance test files and their content; null means deleted
   let testFeedback: string | undefined;
   let codeFeedback: string | undefined;
@@ -205,9 +207,14 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
         const tests = changedBetween(taskStart, await snapshot(ws.path)).filter((p) => isTestFile(p, rules));
         const claims = readClaims(ws.path, tests);
         const trace = checkTraceability(plan, claims);
-        if (tests.length === 0 || !trace.ok) {
-          testFeedback = tests.length === 0 ? "No test files were written." : trace.problems.join("\n");
-          gate("acceptance-tests-valid", false, attempt, testFeedback);
+        const problems = tests.length === 0 ? ["No test files were written."] : trace.problems;
+        if (covered.length > 0) {
+          const workingTreeClaims = readClaims(ws.path, await listTestFiles(ws.path, rules));
+          const missing = covered.filter((id) => !workingTreeClaims.has(id));
+          if (missing.length > 0) problems.push(`scenarios not claimed by any test: ${missing.join(", ")}`);
+        }
+        testFeedback = problems.join("\n");
+        if (!gate("acceptance-tests-valid", problems.length === 0, attempt, testFeedback)) {
           continue;
         }
         const red = await runCommands(ws.path, pinned, { timeoutMs: input.verifyTimeoutMs });
