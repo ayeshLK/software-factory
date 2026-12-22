@@ -19,7 +19,7 @@
     "high": "human_plus_reviewer"
   },
   "budgets": {
-    "maxCalls": 60,
+    "maxCalls": 120,
     "maxRetriesPerTask": 3
   }
 }

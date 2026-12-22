@@ -28,6 +28,9 @@ export function isTerminal(state: RunState): boolean {
   return TERMINAL_STATES.includes(state);
 }
 
+/** States where nothing runs until a person acts. The elapsed-time budget does not count them. */
+export const WAITING_STATES: readonly RunState[] = ["awaiting_human", "awaiting_plan_approval"];
+
 export class InvalidTransitionError extends Error {}
 
 export interface TransitionOptions {
@@ -58,6 +61,16 @@ export function transition(run: Run, to: RunState, now: Date, options: Transitio
     throw new InvalidTransitionError("awaiting_human needs resumeTo");
   }
   const next: Run = { ...run, state: to, updatedAt: now.toISOString() };
+  // Time spent waiting for a person is not working time. A run that began waiting before this was recorded has no start
+  // time, so its last update stands in; that can only under-count the wait.
+  const wasWaiting = WAITING_STATES.includes(run.state);
+  const willWait = WAITING_STATES.includes(to);
+  if (wasWaiting && !willWait) {
+    next.waitedMs = run.waitedMs + Math.max(0, now.getTime() - new Date(run.waitingSince ?? run.updatedAt).getTime());
+    next.waitingSince = undefined;
+  } else if (!wasWaiting && willWait) {
+    next.waitingSince = now.toISOString();
+  }
   if (to === "awaiting_human") {
     next.reason = options.reason;
     next.resumeTo = options.resumeTo;

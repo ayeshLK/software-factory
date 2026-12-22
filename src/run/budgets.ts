@@ -14,7 +14,7 @@
 
 import type { Budgets } from "../schemas/config.js";
 import type { Run, TaskRecord } from "../schemas/run.js";
-import { transition } from "./state.js";
+import { transition, WAITING_STATES } from "./state.js";
 
 export type BudgetKind = "calls" | "retries" | "time";
 
@@ -22,6 +22,12 @@ export interface BudgetBreach {
   kind: BudgetKind;
   taskId?: string;
   message: string;
+}
+
+/** Time the run has been working: since it began, without the time spent waiting for a person (including a wait still going on). */
+export function workedMs(run: Run, now: Date): number {
+  const waitingNow = WAITING_STATES.includes(run.state) ? now.getTime() - new Date(run.waitingSince ?? run.updatedAt).getTime() : 0;
+  return Math.max(0, now.getTime() - new Date(run.createdAt).getTime() - run.waitedMs - Math.max(0, waitingNow));
 }
 
 /** A task may be retried while the retries already used are below the limit. attempts counts the first try. */
@@ -38,9 +44,9 @@ export function evaluateBudgets(run: Run, budgets: Budgets, now: Date): BudgetBr
   if (run.calls > budgets.maxCalls) {
     return { kind: "calls", message: `agent call budget exhausted (${run.calls} > ${budgets.maxCalls})` };
   }
-  const elapsed = now.getTime() - new Date(run.createdAt).getTime();
-  if (elapsed > budgets.maxElapsedMs) {
-    return { kind: "time", message: `time budget exhausted (${elapsed}ms > ${budgets.maxElapsedMs}ms)` };
+  const worked = workedMs(run, now);
+  if (worked > budgets.maxElapsedMs) {
+    return { kind: "time", message: `time budget exhausted (${worked}ms of working time > ${budgets.maxElapsedMs}ms)` };
   }
   return null;
 }

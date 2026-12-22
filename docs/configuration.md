@@ -185,7 +185,7 @@ Risk rises when: a changed path matches `sensitivePaths` (high; the defaults cov
 ```
 
 - `maxCalls`: agent steps in a run (default 60). Exhausting it stops the run.
-- `maxElapsedMs`: wall-clock time since the run began (default 2 hours). Exhausting it stops the run.
+- `maxElapsedMs`: working time since the run began (default 4 hours). Time the run spends waiting for a person, whether for the plan or for a decision after it stopped, is not counted, so approving a run hours later does not use up its allowance. Exhausting it stops the run.
 - `maxRetriesPerTask`: retries after the first attempt (default 3). Exhausting it does not stop the run: it waits for a person (`approve` renews the allowance, `reject` gives up).
 - `retrySession`: per role, `fresh` (default) starts a retry with a clean session; `resume` continues the previous session of that step, so the agent remembers what it tried. Fresh is cheaper and avoids compounding a wrong turn; resume is better for long, context-heavy tasks.
 

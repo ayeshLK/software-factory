@@ -33,7 +33,7 @@ export type ApprovalAction = z.infer<typeof ApprovalAction>;
 export const BudgetsSchema = z.object({
   maxCalls: z.number().int().positive().default(60),
   maxRetriesPerTask: z.number().int().nonnegative().default(3),
-  maxElapsedMs: z.number().int().positive().default(2 * 60 * 60 * 1000),
+  maxElapsedMs: z.number().int().positive().default(4 * 60 * 60 * 1000),
 });
 export type Budgets = z.infer<typeof BudgetsSchema>;
 
