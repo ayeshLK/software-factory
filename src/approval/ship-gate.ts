@@ -200,13 +200,15 @@ export async function shipGate(input: {
     store.resolveHuman(runId);
   }
 
+  const lastPushedCommit = await git(ws.path, ["rev-parse", `refs/heads/${ws.branch}`]);
   const result = await ship(
     ws,
     { plan, text: { ...drafted.text, note: drafted.note }, tasks: run.tasks.map((t) => ({ id: t.id, description: plan.tasks.find((p) => p.id === t.id)?.description ?? t.id, status: t.status })), verification: results.map((r) => ({ name: r.name, ok: r.ok })), effectiveRisk: effective.level },
     input.client,
   );
   if (result.status === "pr_opened") {
-    store.save({ ...store.load(runId), pullRequestUrl: result.url });
+    const shipped = store.load(runId);
+    store.save({ ...shipped, pullRequestUrl: result.url, followUp: { rounds: 0, ...shipped.followUp, lastPushedCommit } });
     store.move(runId, "done");
     log.append({ type: "shipped", ok: true, data: { url: result.url } });
     return { status: "pr_opened", url: result.url, risk: effective.level, action, ...(drafted.note ? { note: drafted.note } : {}) };

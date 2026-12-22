@@ -29,7 +29,7 @@ import { runPlanning } from "../planning/run.js";
 import { selectPlanner, type PlannerChoice } from "../planning/select.js";
 import { loadPromptSet, type PromptSet } from "../prompts/load.js";
 import { evaluateBudgets, stopOnBreach } from "../run/budgets.js";
-import { approveFollowUp } from "../run/follow-up.js";
+import { approveFollowUp, syncFollowUp } from "../run/follow-up.js";
 import { lockRun } from "../run/lock.js";
 import { transition } from "../run/state.js";
 import { allDone, blockedTasks, eligibleTasks } from "../run/tasks.js";
@@ -146,7 +146,7 @@ async function driveLocked(deps: DriveDeps, runId: string): Promise<Run> {
   for (;;) {
     const run = store.load(runId);
     if (run.followUp?.active && (run.state === "building" || run.state === "shipping")) {
-      const stopped = advanceRound(store, run, config.budgets, log, clock());
+      const stopped = await advanceRound(store, run, ws, config.budgets, log, clock);
       if (stopped) return stopped;
       continue;
     }
@@ -252,10 +252,11 @@ const NEXT_ROUND_STAGE = {
   ship: "reply",
 } as const;
 
-/** Checkpoint the empty round. Each stage's work is added at its own checkpoint. */
-function advanceRound(store: RunStore, run: Run, budgets: Config["budgets"], log: EventLog, now: Date): Run | undefined {
+/** Checkpoint each stage before advancing to the next one. */
+async function advanceRound(store: RunStore, run: Run, ws: NonNullable<Run["workspace"]>, budgets: Config["budgets"], log: EventLog, clock: () => Date): Promise<Run | undefined> {
   const followUp = run.followUp!;
   const active = followUp.active!;
+  const now = clock();
   const breach = evaluateBudgets(run, budgets, now);
   if (breach) {
     const stopped = store.save(stopOnBreach(run, breach, now));
@@ -264,6 +265,14 @@ function advanceRound(store: RunStore, run: Run, budgets: Config["budgets"], log
   }
   if (active.stage === "reply") {
     return store.save({ ...transition(run, "done", now), followUp: { ...followUp, active: undefined } });
+  }
+  if (active.stage === "sync") {
+    const reason = await syncFollowUp(run, ws);
+    if (reason) {
+      const stopped = store.save(transition(run, "awaiting_human", clock(), { reason, resumeTo: "building" }));
+      log.append({ type: "follow-up.waiting", data: { stage: "sync" } });
+      return stopped;
+    }
   }
   const stage = NEXT_ROUND_STAGE[active.stage];
   const next = stage === "ship" ? transition(run, "shipping", now) : run;

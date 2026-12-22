@@ -12,12 +12,46 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { Run } from "../schemas/run.js";
+import { relative } from "node:path";
+import { changeDir } from "../planning/planner.js";
+import { runCommand } from "../platform/index.js";
+import type { Run, Workspace } from "../schemas/run.js";
 import type { EventLog } from "../trace/log.js";
+import { git, GitError } from "../workspace/git.js";
 import { workedMs } from "./budgets.js";
 import { lockRun } from "./lock.js";
 import { transition } from "./state.js";
 import type { RunStore } from "./store.js";
+
+/** Integrate the pull request head locally. Return a reason if a person must intervene. */
+export async function syncFollowUp(run: Run, { path, branch }: Workspace): Promise<string | undefined> {
+  const lastPushed = run.followUp?.lastPushedCommit;
+  if (!lastPushed) return "follow-up has no record of the last pushed commit";
+  if (!run.approval) return "follow-up has no record of the approved plan";
+
+  await git(path, ["fetch", "--no-tags", "--refmap=", "origin", `refs/heads/${branch}`]);
+  const remoteHead = await git(path, ["rev-parse", "FETCH_HEAD"]);
+  const ancestry = await runCommand("git", ["merge-base", "--is-ancestor", lastPushed, remoteHead], { cwd: path });
+  if (ancestry.code === 1) return "the remote branch was rewritten and no longer contains the last pushed commit";
+  if (ancestry.code !== 0) throw new GitError("could not check the history of the remote branch");
+
+  const planPath = relative(path, changeDir(path, run.approval.change));
+  if (await git(path, ["--literal-pathspecs", "diff", "--name-only", lastPushed, remoteHead, "--", planPath])) {
+    return "commits on the remote branch changed the approved plan";
+  }
+
+  const mergeInProgress = async () => (await runCommand("git", ["rev-parse", "--verify", "-q", "MERGE_HEAD"], { cwd: path })).code === 0;
+  if (await git(path, ["status", "--porcelain"]) || await mergeInProgress()) {
+    return "the follow-up worktree is not clean";
+  }
+  try {
+    await git(path, ["merge", "--ff", "--no-edit", "--no-autostash", remoteHead]);
+  } catch (error) {
+    if (!(await mergeInProgress())) throw error;
+    await git(path, ["merge", "--abort"]);
+    return "could not merge the remote branch into the follow-up branch";
+  }
+}
 
 export function startFollowUp(
   store: RunStore,

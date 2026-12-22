@@ -61,6 +61,7 @@ export type PlanApproval = z.infer<typeof PlanApprovalSchema>;
 
 const FollowUpSchema = z.object({
   rounds: z.number().int().nonnegative(),
+  lastPushedCommit: z.string().min(1).optional(),
   active: z.object({
     stage: z.enum(["sync", "merge", "triage", "build", "ship", "reply"]),
     attempts: z.number().int().nonnegative().default(0),
