@@ -31,6 +31,12 @@ describe("docs/configuration.md", () => {
     }
   });
 
+  it("documents the followUp settings // scenario: follow-up-settings-are-configurable/defaults", () => {
+    for (const key of ["followUp", "enabled", "pollMinutes", "settleMinutes", "maxRounds", "comments", "everyone", "trusted"]) {
+      expect(doc, key).toMatch(new RegExp(`\\b${key}\\b`));
+    }
+  });
+
   it("has a layering example whose user and project files merge into a valid configuration", () => {
     const user = /```jsonc user\n([\s\S]*?)```/.exec(doc)?.[1];
     const project = /```jsonc project\n([\s\S]*?)```/.exec(doc)?.[1];
@@ -55,7 +61,7 @@ describe("docs/configuration.md", () => {
 });
 
 describe("control-plane documentation", () => {
-  it("lists every command in COMMANDS in the README command table // scenario: serve-command/listed-in-help", async () => {
+  it("lists every command in COMMANDS in the README command table", async () => {
     const { COMMANDS } = await import("../src/cli.js");
     const readme = readFileSync("README.md", "utf8");
     const rows = readme.split("\n").filter((l) => l.startsWith("|"));
@@ -67,7 +73,7 @@ describe("control-plane documentation", () => {
     }
   });
 
-  it("docs/control-plane.md covers serve, loopback, the token and read-only use // scenario: loopback-only/bound-address, access-token/missing-token, read-only-control-plane/dashboard-points-to-the-cli-for-decisions", () => {
+  it("docs/control-plane.md covers serve, loopback, the token and read-only use", () => {
     const doc = readFileSync("docs/control-plane.md", "utf8");
     expect(doc).toContain("serve");
     expect(doc).toContain("127.0.0.1");
