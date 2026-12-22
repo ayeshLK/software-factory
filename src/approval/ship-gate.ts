@@ -23,7 +23,11 @@ import { join } from "node:path";
 import { runCommands } from "../verify/commands.js";
 import { failureFeedback } from "../verify/evaluate.js";
 import { checkFinalTraceability } from "../verify/traceability.js";
+import { draftPullRequestText, type DraftOutcome } from "../workspace/pr-text.js";
 import { ship, type PullRequestClient } from "../workspace/ship.js";
+import type { RoleAgent } from "../pipeline/task.js";
+import type { PromptSet } from "../prompts/load.js";
+import type { Budgets } from "../schemas/config.js";
 import { branchFingerprint, git } from "../workspace/git.js";
 import { recordDecision, type AdvisorySummary, type ApprovalChannel, type ApprovalDecision } from "./channel.js";
 import { actionFor, humansRequired } from "./policy.js";
@@ -95,7 +99,7 @@ export type ShipGateResult =
   /** Verification or traceability failed again at the end; nothing was asked of a human, nothing was shipped. */
   | { status: "blocked"; problems: string[] }
   | { status: "rejected"; by: string; comment?: string }
-  | { status: "pr_opened"; url: string; risk: string; action: string }
+  | { status: "pr_opened"; url: string; risk: string; action: string; /** Set when the pull request text was not drafted. */ note?: string }
   | { status: "no_remote"; message: string; risk: string; action: string };
 
 /**
@@ -116,6 +120,8 @@ export async function shipGate(input: {
   rules?: PathRules;
   /** Written by an agent. Shown to the humans, recorded, and ignored by the decision. */
   advisory?: AdvisorySummary;
+  /** Drafts the pull request title and description. Without it the factory's fallback title is used and nothing is asked. */
+  publisher?: { agent: RoleAgent; budgets: Budgets; titlePattern?: string; stepTimeoutMs?: number; prompts?: PromptSet };
   /** Where failing evidence is kept, referenced from events. */
   evidenceDir?: string;
   verifyTimeoutMs?: number;
@@ -163,8 +169,16 @@ export async function shipGate(input: {
   const promptDiff = computed.reasons.some((r) => r.why.startsWith("changes the project prompts"))
     ? (await git(ws.path, ["diff", `${ws.baseCommit}..HEAD`, "--", input.riskConfig.promptDir])).slice(0, 8000)
     : "";
+  // Drafted after the final checks pass and before anyone is asked, so the person approving sees the text that will be used.
+  const drafted: DraftOutcome = input.publisher
+    ? await draftPullRequestText({ store, runId, workspace: ws, plan, log, clock: input.clock, publisher: input.publisher.agent, budgets: input.publisher.budgets, titlePattern: input.publisher.titlePattern, stepTimeoutMs: input.publisher.stepTimeoutMs, prompts: input.publisher.prompts })
+    : { text: { title: `chore: ${plan.name}`, description: "" }, drafted: false, drafts: 0 };
   const summaryText = [
     `Plan: ${plan.name}`, plan.purpose, "",
+    `Proposed pull request title: ${drafted.text.title}`,
+    ...(drafted.text.description ? [`Proposed description (start): ${drafted.text.description.slice(0, 400)}`] : []),
+    ...(drafted.note ? [drafted.note] : []),
+    "",
     `Branch ${ws.branch} into ${ws.baseBranch}; ${run.tasks.length} task(s) done.`,
     ...results.map((r) => `  PASS ${r.name}`),
     ...(promptDiff ? ["", `Changes to ${input.riskConfig.promptDir}/ (these change what agents are told):`, promptDiff] : []),
@@ -188,14 +202,14 @@ export async function shipGate(input: {
 
   const result = await ship(
     ws,
-    { plan, tasks: run.tasks.map((t) => ({ id: t.id, description: plan.tasks.find((p) => p.id === t.id)?.description ?? t.id, status: t.status })), verification: results.map((r) => ({ name: r.name, ok: r.ok })), effectiveRisk: effective.level },
+    { plan, text: { ...drafted.text, note: drafted.note }, tasks: run.tasks.map((t) => ({ id: t.id, description: plan.tasks.find((p) => p.id === t.id)?.description ?? t.id, status: t.status })), verification: results.map((r) => ({ name: r.name, ok: r.ok })), effectiveRisk: effective.level },
     input.client,
   );
   if (result.status === "pr_opened") {
     store.save({ ...store.load(runId), pullRequestUrl: result.url });
     store.move(runId, "done");
     log.append({ type: "shipped", ok: true, data: { url: result.url } });
-    return { status: "pr_opened", url: result.url, risk: effective.level, action };
+    return { status: "pr_opened", url: result.url, risk: effective.level, action, ...(drafted.note ? { note: drafted.note } : {}) };
   }
   store.move(runId, "done");
   log.append({ type: "shipped", ok: true, data: { note: "no remote; branch left in place" } });

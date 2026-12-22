@@ -137,7 +137,7 @@ export async function archivePlan(deps: DriveDeps, runId: string): Promise<Archi
   const result = await openPullRequest(
     ws,
     {
-      title: `factory: archive plan ${change}`,
+      title: `docs(openspec): archive ${change}`,
       body: [`Archives the plan \`${change}\` now that ${run.pullRequestUrl} has merged: the plan moves into the archive and its delta specs are merged into the main specs.`, "", `Effective risk: ${effective.level}.`, "", "_Opened by software-factory._"].join("\n"),
     },
     deps.prClient,

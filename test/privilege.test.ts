@@ -44,6 +44,13 @@ describe("path privileges", () => {
     expect(paths("reviewer", [planSpec, "test/a.test.ts"])).toEqual([planSpec]);
   });
 
+  // scenario: role-execution/publisher-cannot-write
+  it("lets the publisher write nothing: every change it makes is a violation", () => {
+    expect(reg.privilegeFor("publisher")).toBe("read-only");
+    expect(reg.get("publisher")).toMatchObject({ agent: true, writes: "nothing" });
+    expect(paths("publisher", ["a", "test/a.test.ts", "src/b.ts"])).toEqual(["a", "test/a.test.ts", "src/b.ts"]);
+  });
+
   it("lets the approver write nothing", () => {
     expect(paths("approver", ["a"])).toEqual(["a"]);
   });
@@ -80,8 +87,9 @@ describe("snapshots in a real git repository", () => {
 });
 
 describe("role registry", () => {
-  it("defines the four roles with phase privileges for the reviewer", () => {
-    expect(reg.list().map((r) => r.name)).toEqual(["planner", "coder", "reviewer", "approver"]);
+  // scenario: role-execution/role-set
+  it("defines the five roles with phase privileges for the reviewer", () => {
+    expect(reg.list().map((r) => r.name)).toEqual(["planner", "coder", "reviewer", "publisher", "approver"]);
     expect(reg.privilegeFor("reviewer", "verify")).toBe("workspace-write");
     expect(reg.privilegeFor("reviewer", "review")).toBe("read-only");
     expect(reg.get("approver").agent).toBe(false);
@@ -91,7 +99,7 @@ describe("role registry", () => {
     const fresh = defaultRegistry();
     const before = JSON.stringify(fresh.list());
     fresh.register({ name: "docs", agent: true, privileges: { default: "workspace-write" }, writes: "anything-but-plan" });
-    expect(JSON.stringify(fresh.list().slice(0, 4))).toBe(before);
+    expect(JSON.stringify(fresh.list().slice(0, 5))).toBe(before);
     expect(fresh.list().map((r) => r.name)).toContain("docs");
     expect(() => fresh.register({ name: "docs", agent: true, privileges: { default: "read-only" }, writes: "nothing" })).toThrow();
   });

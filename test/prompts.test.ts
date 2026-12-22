@@ -101,6 +101,18 @@ describe("layered assembly", () => {
     expect(coder).toContain("SUPERSEDED: <path>");
   });
 
+  it("keeps the publisher's limits in the core, where files cannot remove them", () => {
+    const s = builtInPromptSet();
+    const built = assemble(s, "publisher", { runInput: "PHASE: PUBLISH" });
+    const core = built.layers[0]!.text;
+    expect(core).toContain("You cannot change files");
+    expect(core).toContain('{"title"');
+    expect(core).toContain("Never mark a breaking change");
+    expect(core).toContain("Never state verification results or risk");
+    expect(built.layers[1]!.text).toContain("AGENTS.md");
+    expect(() => assemble(s, "publisher", { runInput: "" })).not.toThrow();
+  });
+
   it("hashes each layer, so a prompt change is visible in the trace", () => {
     const a = coder().promptHashes;
     const b = coder(load({ projectDir: files(dir(), { "coder.md": "More." }) })).promptHashes;

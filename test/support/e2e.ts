@@ -44,7 +44,7 @@ export interface World {
   stdout: () => string;
   stderr: () => string;
   clearOutput: () => void;
-  calls: { planner: string[]; verify: number; code: number; review: number };
+  calls: { planner: string[]; verify: number; code: number; review: number; publish: number };
   prs: PullRequestRequest[];
   asked: ApprovalRequest[];
   /** What the next approvals say. Defaults to approving as "ayesh". */
@@ -64,7 +64,7 @@ export async function world(options: { config?: unknown; withConfig?: boolean } 
   if (options.withConfig !== false) put(repo, ".software-factory/config.json", JSON.stringify(options.config ?? CONFIG, null, 2));
   let out = "";
   let err = "";
-  const calls = { planner: [] as string[], verify: 0, code: 0, review: 0 };
+  const calls = { planner: [] as string[], verify: 0, code: 0, review: 0, publish: 0 };
   const w: World = {
     repo, bare, home, calls, prs: [], prState: () => ({ state: "open" }), asked: [], decisions: [], script: {},
     stdout: () => out, stderr: () => err, clearOutput: () => ((out = ""), (err = "")),
@@ -90,6 +90,10 @@ export async function world(options: { config?: unknown; withConfig?: boolean } 
         const n = ++calls.verify;
         put(req.cwd, `test/t${n}.test.js`, `// scenario: ${SCENARIOS}\nconst test = require("node:test");\nconst assert = require("node:assert");\ntest("f${n}", () => { assert.strictEqual(require("../lib.js").f${n}(), ${n}); });\n`);
         return result("claude", "tests written", `verify${n}`);
+      }
+      if (req.role === "publisher") {
+        calls.publish++;
+        return result("claude", JSON.stringify({ title: "feat(slug): add slugify", description: "Adds a slugify helper." }), `publish${calls.publish}`);
       }
       const call = ++calls.review;
       const approve = w.script.approveReview?.(call) ?? true;
