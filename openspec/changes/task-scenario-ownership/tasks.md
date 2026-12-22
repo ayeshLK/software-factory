@@ -1,0 +1,18 @@
+# Tasks
+
+## 1. Ownership in the plan
+
+- [ ] 1.1 Parse the covers marker in `src/planning/tasks.ts`, add `covers` to `PlanTaskSchema`, carry it through `parsePlanDir`, add `coveredScenarios` in `src/planning/coverage.ts`, and show the expanded ids per task in `summarizePlan` (design D1, D2). The reviewer also adds markers to both fixture plans under `test/fixtures/plans/` so that every scenario is covered (slugify: 1.1 covers `slugify-text`, 1.2 covers `truncate-by-words`; greeter: 1 covers `greet-by-name`), because fixtures are test files the coder may not edit. Document the marker in `docs/configuration.md`. Verify with tests in `test/planning-format.test.ts` that claim `tasks-declare-the-scenarios-they-cover/scenario-ids-in-the-marker`, `tasks-declare-the-scenarios-they-cover/requirement-id-in-the-marker`, `tasks-declare-the-scenarios-they-cover/task-without-the-marker` and `coverage-is-visible-at-the-plan-gate/summary-lists-coverage`; `test/docs.test.ts` must pass. (depends: none)
+- [ ] 1.2 Add `coverageProblems` and enforce it in both planners' `validate`, in `planGate` and in `approvePlan`, but not when loading an approved plan, and add the coverage rules to `PLAN_CONTRACT` in `src/prompts/core.ts` (design D2, D3, D4). Document the rejection, and what to do with a plan awaiting approval during an upgrade, in `docs/configuration.md`. Verify with planning, approval and prompt tests that claim `every-scenario-has-an-owner/scenario-without-an-owner`, `every-scenario-has-an-owner/unknown-id-in-the-marker`, `every-scenario-has-an-owner/verification-only-task-with-the-marker`, `every-scenario-has-an-owner/fully-covered-plan`, `approved-plans-are-not-re-judged-for-coverage/run-approved-before-the-marker-existed`, `planners-are-told-to-cover-every-scenario/coverage-guidance-in-the-core-layer`, `plan-approval-re-checks-scenario-coverage/edit-removes-an-owner` and `plan-approval-re-checks-scenario-coverage/uncovered-plan-reaches-the-gate`. (depends: 1.1)
+
+## 2. Ownership during the build
+
+- [ ] 2.1 List the covered scenarios in `verifyPrompt`, and make the `acceptance-tests-valid` gate in `src/pipeline/task.ts` require a claim for each of them anywhere in the working tree while keeping the one-valid-claim rule (design D5). Verify with tests in `test/prompts.test.ts` and `test/pipeline.test.ts` that claim `reviewer-is-given-the-task-s-scenarios/covered-scenarios-listed`, `reviewer-is-given-the-task-s-scenarios/task-that-covers-nothing`, `acceptance-tests-claim-every-covered-scenario/covered-scenario-missed` (asserting zero coder calls before the retry), `acceptance-tests-claim-every-covered-scenario/every-covered-scenario-claimed`, `acceptance-tests-claim-every-covered-scenario/covered-scenario-claimed-by-an-existing-test` and `acceptance-tests-claim-every-covered-scenario/approved-task-without-coverage`. (depends: 1.2)
+
+## 3. A clearer block at the ship gate
+
+- [ ] 3.1 Return the unclaimed ids from a blocked `shipGate` and print the advice and claim lines in `shipNow` in `src/orchestrator/drive.ts` (design D6), and update "When the final checks block a run" in `docs/configuration.md`. Verify with end-to-end tests in `test/cli.test.ts` that claim `a-block-on-unclaimed-scenarios-explains-the-fix/unclaimed-scenario-at-the-ship-gate` and `a-block-on-unclaimed-scenarios-explains-the-fix/blocked-for-another-reason`. Build the expected claim line in the test by concatenation, so the file does not itself claim a fixture scenario. `test/docs.test.ts` must pass. (depends: none)
+
+## Workflow follow-up
+
+- Archive the change after the pull request is merged.
