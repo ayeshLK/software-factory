@@ -24,7 +24,8 @@ import type { PullRequestClient, PullRequestRequest } from "../../src/workspace/
 import { addBareRemote, put, sh } from "./git.js";
 import { planFixture } from "./workspace.js";
 
-export const TEST = `// scenario: slugify-text/punctuation-and-case, slugify-text/surrounding-separators, truncate-by-words/text-longer-than-the-limit, truncate-by-words/invalid-limit
+// Interpolated so that this fixture's claims, which belong to the fixture's own plan, are not read as this file's.
+export const TEST = `// scenario${":"} slugify-text/punctuation-and-case, slugify-text/surrounding-separators, truncate-by-words/text-longer-than-the-limit, truncate-by-words/invalid-limit
 const test = require("node:test");
 test("ok", () => {});
 `;
@@ -47,6 +48,10 @@ export async function finishedRun(opts: { remote?: boolean; files?: Record<strin
   const plan = parsePlanDir(changeDir(f.ws.path, f.change)).plan!;
   const mainBefore = bare ? await sh(bare, ["rev-parse", "main"]).catch(() => "") : "";
   const calls: PullRequestRequest[] = [];
-  const client: PullRequestClient = { create: async (r) => (calls.push(r), "https://example.test/pr/1"), state: async () => ({ state: "open" }) };
+  const client: PullRequestClient = { create: async (r) => (calls.push(r), "https://example.test/pr/1"), state: async () => ({ state: "open" }),
+    facts: async () => ({ state: "open", mergeable: "mergeable", threads: [], reviews: [], comments: [] }),
+    permission: async () => "write",
+    reply: async () => undefined,
+  };
   return { ...f, plan, bare, calls, client, mainBefore, log: new EventLog(join(mkdtempSync(join(tmpdir(), "alog-")), "e.jsonl"), f.runId, { factory: "0.0.0" }) };
 }

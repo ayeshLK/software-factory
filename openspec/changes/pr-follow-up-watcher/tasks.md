@@ -3,7 +3,7 @@
 ## 1. Foundations
 
 - [x] 1.1 Add the `followUp` configuration section (`enabled`, `pollMinutes`, `settleMinutes`, `maxRounds`, `comments: everyone|trusted`) with its defaults and loosening checks, and document it in `docs/configuration.md`. Verify with tests for the "Defaults" and "Project loosens a follow-up setting" scenarios, and that `test/docs.test.ts` covers the new keys.
-- [ ] 1.2 Extend `PullRequestClient` and its `gh` implementation to read mergeability, review threads, review summaries and conversation comments (paged), read a login's permission, and post replies; keep the test support client in step. Verify with tests against a stub `gh` for paging, bots, resolved threads and errors, and that the client has no way to merge or close.
+- [x] 1.2 Extend `PullRequestClient` and its `gh` implementation to read mergeability, review threads, review summaries and conversation comments (paged), read a login's permission, and post replies; keep the test support client in step. Verify with tests against a stub `gh` for paging, bots, resolved threads and errors, and that the client has no way to merge or close.
 - [ ] 1.3 Extract the build loop of `src/pipeline/task.ts` into a shared function driven by a work item (prompts, tests first or not, claims required or not, what happens on success), and allow a step to be aborted. Verify that all existing pipeline tests pass unchanged, and with new tests for a work item that has no tests-first phase, one that needs no scenario claims, and an aborted step.
 
 ## 2. The follow-up round

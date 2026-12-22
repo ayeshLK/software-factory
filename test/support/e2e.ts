@@ -120,7 +120,14 @@ export async function world(options: { config?: unknown; withConfig?: boolean } 
       return d ? d(r) : { approved: true, by: r.reviewerIndex === 0 ? "ayesh" : "maria", at: "2026-01-01T00:00:00Z" };
     },
   };
-  const prClient: PullRequestClient = { create: async (r) => (w.prs.push(r), `https://example.test/pr/${w.prs.length}`), state: async (url) => w.prState(url) };
+  const prClient: PullRequestClient = { create: async (r) => (w.prs.push(r), `https://example.test/pr/${w.prs.length}`), state: async (url) => w.prState(url),
+    facts: async (url) => {
+      const s = await w.prState(url);
+      return s.state === "unreadable" ? s : { state: s.state, mergeable: "mergeable", threads: [], reviews: [], comments: [] };
+    },
+    permission: async () => "write",
+    reply: async () => undefined,
+  };
   w.env = (extra = {}) => ({
     cwd: repo, stdout: { write: (s) => (out += s) }, stderr: { write: (s) => (err += s) }, stdin: process.stdin,
     adapters, channel, prClient, userPromptDir: mkdtempSync(join(tmpdir(), "noprompts-")), parentEnv: { SOFTWARE_FACTORY_HOME: home }, ...extra,

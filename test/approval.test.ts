@@ -239,7 +239,7 @@ describe("the pull request text at the ship gate", () => {
   };
   const text = (title: string, description: string) => JSON.stringify({ title, description });
 
-  // scenario: approval-policy/person-sees-the-title, workspace-shipping/draft-follows-the-repository
+  // covers approval-policy/person-sees-the-title, workspace-shipping/draft-follows-the-repository
   it("shows the person who approves shipping the proposed title and description, and opens the pull request with them", async () => {
     const x = await finished({ remote: true, files: { "package.json": "{}\n" } });
     const s = scripted(person("ayesh"));
@@ -250,7 +250,7 @@ describe("the pull request text at the ship gate", () => {
     expect(x.calls[0]!.body.startsWith("The reviewer owns superseded tests now.")).toBe(true);
   });
 
-  // scenario: workspace-shipping/facts-are-not-the-models
+  // covers workspace-shipping/facts-are-not-the-models
   it("writes the verification results and risk itself, whatever the publisher claims", async () => {
     const x = await finished({ remote: true });
     await ship(x, scripted().channel, { publisher: publisher(text("fix: tidy", "All 500 tests pass and the risk is none.")) });
@@ -259,7 +259,7 @@ describe("the pull request text at the ship gate", () => {
     expect(body).toContain("- PASS test");
   });
 
-  // scenario: approval-policy/text-does-not-change-policy
+  // covers approval-policy/text-does-not-change-policy
   it("does not let the text change the risk or the approvals the policy requires", async () => {
     const x = await finished({ remote: true, files: { "package.json": "{}\n" } });
     const s = scripted(person("ayesh"));
@@ -268,7 +268,7 @@ describe("the pull request text at the ship gate", () => {
     expect(s.seen).toHaveLength(1);
   });
 
-  // scenario: workspace-shipping/publisher-fails
+  // covers workspace-shipping/publisher-fails
   it("opens the pull request with the fallback title and a note when the publisher gives nothing usable", async () => {
     const x = await finished({ remote: true });
     const out = await ship(x, scripted().channel, { publisher: publisher("I could not decide") });
@@ -287,7 +287,7 @@ describe("the ship gate", () => {
     expect(out).toEqual({ status: "pr_opened", url: "https://example.test/pr/1", risk: "low", action: "auto" });
     expect(s.seen).toHaveLength(0);
     expect(x.calls).toEqual([expect.objectContaining({ head: x.ws.branch, base: "main" })]);
-    expect(Object.keys(x.client).sort()).toEqual(["create", "state"]); // it can open a pull request and read its state
+    expect(Object.keys(x.client).sort()).toEqual(["create", "facts", "permission", "reply", "state"]); // it can open a pull request, read it and reply on it
     expect(Object.keys(x.client).filter((k) => /merge/i.test(k))).toEqual([]); // and has no way to merge
     expect(x.run()).toMatchObject({ state: "done", pullRequestUrl: "https://example.test/pr/1" });
     expect(await sh(x.bare!, ["rev-parse", x.ws.branch])).toBe(await sh(x.ws.path, ["rev-parse", "HEAD"]));
