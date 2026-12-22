@@ -151,7 +151,7 @@ A decision endpoint SHALL answer 409, change nothing and start no process when t
 #### Scenario: Blocked and unchanged
 - **GIVEN** a run blocked by the final checks whose branch has not changed since
 - **WHEN** an authorised client posts a valid body to `/api/runs/<run>/approve`
-- **THEN** the response status is 409, the body contains the message `approve` prints for this case, the run is unchanged and no process is started
+- **THEN** the response status is 200, the run continues and one process is started, because `approve` re-runs the final checks on an unchanged branch instead of refusing it
 
 ### Requirement: Decision buttons
 Cards in the Needs you column, and the detail panel of such a run, SHALL show Approve and Reject buttons unless the run waits for ship approval or is being driven, in which case the CLI commands remain the way to decide and a driven run is marked as running.

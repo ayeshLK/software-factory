@@ -26,7 +26,7 @@ describe("docs/configuration.md", () => {
   });
 
   it("documents each setting the schema has", () => {
-    for (const key of ["roles", "policy", "budgets", "retrySession", "baseBranch", "risk", "prompts", "trace", "sensitivePaths", "promptDir", "allowReplace", "redactPatterns", "redactEnv", "maxCalls", "maxRetriesPerTask", "maxElapsedMs"]) {
+    for (const key of ["roles", "policy", "budgets", "retrySession", "baseBranch", "risk", "prompts", "trace", "sensitivePaths", "promptDir", "allowReplace", "redactPatterns", "redactEnv", "maxCalls", "maxRetriesPerTask", "maxElapsedMs", "publisher", "titlePattern"]) {
       expect(doc, key).toContain(key);
     }
   });
@@ -50,7 +50,7 @@ describe("docs/configuration.md", () => {
   });
 
   it("documents each prompt the factory can assemble", () => {
-    for (const p of ["planner.openspec.md", "planner.builtin.md", "coder.md", "reviewer.verify.md", "reviewer.review.md"]) expect(doc).toContain(p);
+    for (const p of ["planner.openspec.md", "planner.builtin.md", "coder.md", "reviewer.verify.md", "reviewer.review.md", "publisher.md"]) expect(doc).toContain(p);
   });
 });
 

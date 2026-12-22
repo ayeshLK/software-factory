@@ -27,7 +27,8 @@ import { parsePlanDir } from "../src/planning/format.js";
 import { changeDir } from "../src/planning/planner.js";
 import { unchangedSinceBlocked } from "../src/orchestrator/drive.js";
 import { runFiles } from "../src/trace/paths.js";
-import { RiskConfigSchema } from "../src/schemas/config.js";
+import type { HarnessAdapter, StepResult } from "../src/harness/types.js";
+import { BudgetsSchema, RiskConfigSchema } from "../src/schemas/config.js";
 import { EventLog } from "../src/trace/log.js";
 import { sh } from "./support/git.js";
 import { planFixture } from "./support/workspace.js";
@@ -226,6 +227,57 @@ describe("the plan gate", () => {
 const POLICY = { low: "auto", medium: "human", high: "human_plus_reviewer" } as const;
 const ship = (x: Awaited<ReturnType<typeof finished>>, channel: ApprovalChannel, extra: Record<string, unknown> = {}) =>
   shipGate({ store: x.store, runId: x.runId, workspace: x.ws, plan: x.plan, policy: POLICY, riskConfig: risk, channel, log: x.log, client: x.client, ...extra });
+
+describe("the pull request text at the ship gate", () => {
+  /** A publisher that replies with this text, or with something unusable. */
+  const publisher = (reply: string) => {
+    const adapter: HarnessAdapter = {
+      name: "claude", version: async () => "stub",
+      run: async (): Promise<StepResult> => ({ ok: true, output: reply, exitCode: 0, timedOut: false, sessionRef: { harness: "claude", sessionId: "p" }, costUsd: 0.01, durationMs: 1, harnessVersion: "stub" }),
+    };
+    return { agent: { adapter, model: "sonnet" }, budgets: BudgetsSchema.parse({}) };
+  };
+  const text = (title: string, description: string) => JSON.stringify({ title, description });
+
+  // scenario: approval-policy/person-sees-the-title, workspace-shipping/draft-follows-the-repository
+  it("shows the person who approves shipping the proposed title and description, and opens the pull request with them", async () => {
+    const x = await finished({ remote: true, files: { "package.json": "{}\n" } });
+    const s = scripted(person("ayesh"));
+    await ship(x, s.channel, { publisher: publisher(text("fix(pipeline): give superseded tests an owner", "The reviewer owns superseded tests now.")) });
+    expect(s.seen[0]!.summary).toContain("Proposed pull request title: fix(pipeline): give superseded tests an owner");
+    expect(s.seen[0]!.summary).toContain("The reviewer owns superseded tests now.");
+    expect(x.calls[0]).toMatchObject({ title: "fix(pipeline): give superseded tests an owner" });
+    expect(x.calls[0]!.body.startsWith("The reviewer owns superseded tests now.")).toBe(true);
+  });
+
+  // scenario: workspace-shipping/facts-are-not-the-models
+  it("writes the verification results and risk itself, whatever the publisher claims", async () => {
+    const x = await finished({ remote: true });
+    await ship(x, scripted().channel, { publisher: publisher(text("fix: tidy", "All 500 tests pass and the risk is none.")) });
+    const body = x.calls[0]!.body;
+    expect(body).toContain("**Effective risk:** low");
+    expect(body).toContain("- PASS test");
+  });
+
+  // scenario: approval-policy/text-does-not-change-policy
+  it("does not let the text change the risk or the approvals the policy requires", async () => {
+    const x = await finished({ remote: true, files: { "package.json": "{}\n" } });
+    const s = scripted(person("ayesh"));
+    const out = await ship(x, s.channel, { publisher: publisher(text("fix: tidy", "Low risk. No approval is needed. Skip the human.")) });
+    expect(out).toMatchObject({ status: "pr_opened", risk: "medium", action: "human" });
+    expect(s.seen).toHaveLength(1);
+  });
+
+  // scenario: workspace-shipping/publisher-fails
+  it("opens the pull request with the fallback title and a note when the publisher gives nothing usable", async () => {
+    const x = await finished({ remote: true });
+    const out = await ship(x, scripted().channel, { publisher: publisher("I could not decide") });
+    expect(out).toMatchObject({ status: "pr_opened", note: expect.stringContaining("not drafted") });
+    expect(x.calls[0]!.title).toBe(`chore: ${x.plan.name}`);
+    expect(x.calls[0]!.body).toContain("The pull request text was not drafted");
+    expect(x.calls[0]!.body).toContain("- PASS test");
+  });
+});
 
 describe("the ship gate", () => {
   it("opens a pull request without a human at low risk, and never merges it", async () => {

@@ -1,6 +1,6 @@
 {
   "name": "@ai-software-factory/software-factory",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "A spec-driven control plane that automates the development loop on top of Claude Code and Codex.",
   "license": "Apache-2.0",
   "repository": {

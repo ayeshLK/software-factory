@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { describe, expect, it } from "vitest";
-import { ConfigSchema } from "../src/schemas/config.js";
+import { ConfigSchema, publisherBinding } from "../src/schemas/config.js";
 import { EventSchema } from "../src/schemas/events.js";
 import { PlanSchema } from "../src/schemas/plan.js";
 import { RunSchema } from "../src/schemas/run.js";
@@ -90,6 +90,26 @@ describe("run, event and config schemas", () => {
     expect(ConfigSchema.safeParse(badHarness).success).toBe(false);
     const { high: _h, ...partial } = config().policy;
     expect(ConfigSchema.safeParse({ ...config(), policy: partial }).success).toBe(false);
+  });
+
+  // scenario: role-execution/default-binding
+  it("runs the publisher on the reviewer's harness and model when no binding is configured", () => {
+    const c = ConfigSchema.parse(config());
+    expect(c.roles.publisher).toBeUndefined();
+    expect(publisherBinding(c.roles)).toEqual({ harness: "claude", model: "sonnet" });
+  });
+
+  // scenario: role-execution/project-binding
+  it("uses a bound publisher for the publisher only", () => {
+    const c = ConfigSchema.parse({ ...config(), roles: { ...config().roles, publisher: { harness: "codex", model: "small" } } });
+    expect(publisherBinding(c.roles)).toEqual({ harness: "codex", model: "small" });
+    expect(c.roles.reviewer).toEqual({ harness: "claude", model: "sonnet" });
+  });
+
+  it("takes an optional pull request title pattern and rejects one that is not a regular expression", () => {
+    expect(ConfigSchema.parse(config()).pullRequest).toEqual({});
+    expect(ConfigSchema.parse({ ...config(), pullRequest: { titlePattern: "^(feat|fix): " } }).pullRequest.titlePattern).toBe("^(feat|fix): ");
+    expect(ConfigSchema.safeParse({ ...config(), pullRequest: { titlePattern: "(" } }).success).toBe(false);
   });
 
   it("keeps the exported factory version in sync with package.json", () => {

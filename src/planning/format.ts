@@ -104,6 +104,23 @@ function parseSpec(file: string, label: string, problems: string[]): RawRequirem
   return reqs;
 }
 
+/** The requirements a spec delta removes: each `### Requirement:` under `## REMOVED Requirements`, with its `**Reason**:` text. */
+function parseRemoved(file: string): { name: string; reason: string }[] {
+  const out: { name: string; reason: string }[] = [];
+  let removing = false;
+  let current: { name: string; reason: string } | undefined;
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    const h2 = /^## (.*)$/.exec(line);
+    if (h2) { removing = /^removed/i.test(h2[1]!.trim()); current = undefined; continue; }
+    if (!removing) continue;
+    const r = /^### Requirement:\s*(.+)$/.exec(line);
+    if (r) { current = { name: r[1]!.trim(), reason: "" }; out.push(current); continue; }
+    const reason = /^\*\*Reason\*\*:\s*(.*)$/.exec(line);
+    if (current && reason) current.reason = reason[1]!.trim();
+  }
+  return out;
+}
+
 function parseVerification(text: string | undefined): { name: string; command: string }[] {
   if (!text) return [];
   const out: { name: string; command: string }[] = [];
@@ -137,8 +154,10 @@ export function parsePlanDir(changeDir: string): ParsedPlan {
   const specRoot = join(changeDir, "specs");
   const files = specFiles(specRoot);
   if (files.length === 0) problems.push("specs/: no spec.md files found");
+  const removed: { name: string; reason: string }[] = [];
   for (const f of files) {
     const label = relative(changeDir, f);
+    removed.push(...parseRemoved(f));
     for (const raw of parseSpec(f, label, problems)) {
       const id = slug(raw.name);
       if (!raw.text) problems.push(`requirement "${raw.name}" (${label}): has no description`);
@@ -170,7 +189,7 @@ export function parsePlanDir(changeDir: string): ParsedPlan {
 
   if (problems.length > 0) return { problems };
   const parsed = PlanSchema.safeParse({
-    version: 1, name, purpose, requirements, risk, verificationCommands, assumptions,
+    version: 1, name, purpose, requirements, removed, risk, verificationCommands, assumptions,
     ...(brief === undefined ? {} : { brief }),
     tasks: tasks.map((t) => ({ id: t.id, description: t.description, dependsOn: t.dependsOn, verifyOnly: t.verifyOnly })),
   });

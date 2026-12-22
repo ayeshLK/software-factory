@@ -17,6 +17,7 @@ request --> plan --> [ tests first --> build --> verify --> review ] per task --
 - **It stops at a pull request.** The last step is an opened pull request. Merging is always yours.
 - **Tests come first.** For each task, a reviewer writes acceptance tests from the task's scenarios without reading the implementation. They must fail before the coder starts and pass after. The coder cannot change them, and nothing can change the plan once you have approved it.
 - **The author does not review itself.** A separate reviewer role checks the diff. Approval comes from your policy and people, never from a model, and riskier changes (including any change to a prompt) need more human approval.
+- **A model only drafts the pull request text.** A read-only publisher proposes the title and description from your repository's own conventions; the factory validates it, shows it to whoever approves shipping, and alone pushes and opens the pull request, with verification results and risk that it writes itself.
 - **A run cannot loosen its own rules.** The safety core of every prompt cannot be overridden, prompt files cannot change limits or budgets, and where a project's configuration is less strict than yours, the plan gate says so.
 - **You can see what happened.** Every run leaves an append-only trace of events (metadata, not content) with a report of gates, failures and cost, and agents are given only an allow-listed set of environment variables, so secrets stay out.
 
@@ -73,6 +74,7 @@ Use `--planning-ui native` to open the harness's own interactive app for one run
 | `run "<request>" [--interactive\|--headless] [--planning-ui chat\|native]` | Plan, build, verify, review and open a pull request |
 | `status [<run>]` | Show one run, or list all runs |
 | `approve <run>` / `reject <run>` | Let a run that stopped for a person continue, or give up on it |
+| `reopen <run>` | Let a run that a call or time budget stopped continue with a fresh budget, then `approve` it |
 | `resume <run>` | Continue an interrupted run |
 | `report [<run>] [--all] [--suggest]` | A run's timeline, or first-pass rate, failures per gate and cost across runs, with optional [tuning suggestions](docs/configuration.md#suggestions) |
 | `serve [--port <n>]` | Serve a local, read-only dashboard for the repository's runs. See the [control-plane guide](docs/control-plane.md) |

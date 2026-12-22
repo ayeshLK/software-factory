@@ -119,7 +119,7 @@ describe("dashboard approve", () => {
     expect(launched).toEqual([]);
   });
 
-  it("scenario: decision-refusals/blocked-and-unchanged is 409 with the CLI message", async () => {
+  it("scenario: decision-refusals/blocked-and-unchanged is approved like any other run, as `approve` does, and its checks run again", async () => {
     const repo = await initRepo();
     await sh(repo, ["checkout", "-q", "-b", "factory/blocked"]);
     store.create("blocked", [{ id: "1.1", dependsOn: [] }]);
@@ -134,11 +134,9 @@ describe("dashboard approve", () => {
     new EventLog(runFiles(store, "blocked").events, "blocked", { factory: FACTORY_VERSION }).append({
       type: "gate", gate: "final-traceability", ok: false, data: { fingerprint: await branchFingerprint(repo) },
     });
-    const before = snap("blocked");
     const r = await approve("blocked");
-    expect(r.status).toBe(409);
-    expect(r.text).toContain("has not changed since");
-    expect(snap("blocked")).toEqual(before);
-    expect(launched).toEqual([]);
+    expect(r.status).toBe(200); // since `approve` re-checks an unchanged branch instead of refusing it, so does the dashboard
+    expect(store.load("blocked").state).toBe("building");
+    expect(launched).toEqual(["blocked"]);
   });
 });

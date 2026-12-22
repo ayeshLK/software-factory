@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HarnessAdapter, Privilege, StepResult } from "../harness/types.js";
 import { changeDir } from "../planning/planner.js";
@@ -31,11 +31,11 @@ import { checkPlanImmutable, restoreApprovedPlan } from "../verify/approval.js";
 import { runCommands } from "../verify/commands.js";
 import { evaluateVerification, failureFeedback } from "../verify/evaluate.js";
 import { checkTraceability, readClaims } from "../verify/traceability.js";
-import { commitTask, diffForReview, revertPaths } from "../workspace/git.js";
+import { commitTask, diffForReview, git, revertPaths } from "../workspace/git.js";
 import { assemble } from "../prompts/assemble.js";
 import type { PromptKey } from "../prompts/core.js";
 import { builtInPromptSet, type PromptSet } from "../prompts/load.js";
-import { codePrompt, reviewPrompt, verifyPrompt } from "./prompts.js";
+import { codePrompt, reviewPrompt, supersedePrompt, verifyPrompt } from "./prompts.js";
 import { parseVerdict } from "./verdict.js";
 
 export interface RoleAgent {
@@ -99,7 +99,7 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
   const tasksFile = join(changeDir(ws.path, store.load(runId).approval!.change), "tasks.md");
 
   const taskStart = await snapshot(ws.path);
-  let acceptance: Map<string, string> | undefined; // protected acceptance test files and their content
+  let acceptance: Map<string, string | null> | undefined; // protected acceptance test files and their content; null means deleted
   let testFeedback: string | undefined;
   let codeFeedback: string | undefined;
   let lastFailure = "";
@@ -218,13 +218,13 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
           continue;
         }
         gate("red", true, attempt, "", { tests: tests.length });
-        acceptance = new Map(tests.map((p) => [p, readFileUtf8(ws.path, p)]));
+        acceptance = new Map(tests.map((p) => [p, readOrNull(ws.path, p)]));
         testFeedback = undefined;
       }
 
       // ── CODE ──
       const beforeCode = await snapshot(ws.path);
-      const coded = await step("coder", "code", input.coder, "coder", codePrompt(plan, task, [...acceptance.keys()], pinned, codeFeedback), "workspace-write", attempt);
+      const coded = await step("coder", "code", input.coder, "coder", codePrompt(plan, task, [...acceptance].filter(([, c]) => c !== null).map(([p]) => p), pinned, codeFeedback), "workspace-write", attempt);
       if (!coded.ok) { codeFeedback = `The previous attempt failed: ${coded.error}`; gate("coder-step", false, attempt, coded.error ?? "step failed"); continue; }
 
       const imm = checkPlanImmutable(store.load(runId), ws.path);
@@ -237,15 +237,48 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
       }
       const changedByCoder = changedBetween(beforeCode, await snapshot(ws.path));
       const violations = findViolations(coderRole, changedByCoder, rules);
-      const tampered = [...acceptance].filter(([p, content]) => readFileUtf8(ws.path, p) !== content).map(([p]) => p);
-      if (violations.length > 0 || tampered.length > 0) {
-        for (const p of tampered) writeFileSync(join(ws.path, p), acceptance.get(p)!);
-        if (violations.length > 0) await revertPaths(ws, violations.map((v) => v.path));
-        codeFeedback = `The acceptance tests are protected and the plan is read-only. Restored: ${[...tampered, ...violations.map((v) => v.path)].join(", ")}. Make the implementation satisfy the tests instead.`;
-        gate("privilege-coder", false, attempt, codeFeedback, { tampered: tampered.length });
+      const tampered = [...acceptance].filter(([p, content]) => readOrNull(ws.path, p) !== content).map(([p]) => p);
+      // Existing tests that are not acceptance tests are not the coder's to edit or delete either: if the plan supersedes one, the
+      // coder names it and the reviewer decides. New test files are fine.
+      const editedExisting: string[] = [];
+      for (const p of changedByCoder) {
+        if (isTestFile(p, rules) && !acceptance.has(p) && (await existsInHead(ws.path, p))) editedExisting.push(p);
+      }
+      if (violations.length > 0 || tampered.length > 0 || editedExisting.length > 0) {
+        for (const p of tampered) {
+          const content = acceptance.get(p);
+          if (content === null || content === undefined) rmSync(join(ws.path, p), { force: true });
+          else writeFileSync(join(ws.path, p), content);
+        }
+        const toRevert = [...violations.map((v) => v.path), ...editedExisting];
+        if (toRevert.length > 0) await revertPaths(ws, toRevert);
+        const restored = [...tampered, ...violations.map((v) => v.path)];
+        codeFeedback = [
+          restored.length > 0 ? `The acceptance tests are protected and the plan is read-only. Restored: ${restored.join(", ")}. Make the implementation satisfy the tests instead.` : "",
+          editedExisting.length > 0 ? `Existing tests are not yours to edit or delete (restored: ${editedExisting.join(", ")}). If the plan removes or changes the behavior one of them checks, put a line "SUPERSEDED: <path>" in your reply and the reviewer will decide; otherwise make it pass.` : "",
+        ].filter(Boolean).join("\n");
+        gate("privilege-coder", false, attempt, codeFeedback, { tampered: tampered.length, existingTests: editedExisting.length });
         continue;
       }
       gate("privilege-coder", true, attempt);
+
+      // ── SUPERSEDE: the coder may name existing tests the plan makes obsolete; the reviewer decides, never the coder ──
+      const nominated = await nominatedTests(coded.output, ws.path, acceptance, rules);
+      if (nominated.length > 0) {
+        await git(ws.path, ["add", "-A"]); // so that undoing a non-test change by the reviewer restores the coder's version, not the last commit's
+        const beforeSupersede = await snapshot(ws.path);
+        const sup = await step("reviewer", "supersede", input.reviewer, "reviewer.verify", supersedePrompt(plan, task, nominated), registry.privilegeFor("reviewer", "verify"), attempt);
+        if (!sup.ok) {
+          gate("supersede", false, attempt, `the reviewer step failed: ${sup.error ?? "no reason given"}`, { nominated: nominated.length });
+        } else {
+          const changedBySupersede = changedBetween(beforeSupersede, await snapshot(ws.path));
+          const bad = findViolations(reviewerRole, changedBySupersede, rules).map((v) => v.path);
+          if (bad.length > 0) await revertPaths(ws, bad, "index");
+          const kept = changedBySupersede.filter((p) => !bad.includes(p));
+          for (const p of kept) acceptance.set(p, readOrNull(ws.path, p)); // from here on the reviewer's decision is protected
+          gate("supersede", true, attempt, "", { nominated: nominated.length, changed: kept.length, paths: kept.join(", ").slice(0, 300) });
+        }
+      }
 
       // ── GREEN: the factory runs the pinned commands and reads the exit codes ──
       const results = await runCommands(ws.path, pinned, { timeoutMs: input.verifyTimeoutMs });
@@ -294,4 +327,33 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
 
 function readFileUtf8(cwd: string, rel: string): string {
   return readFileSync(join(cwd, rel), "utf8");
+}
+
+/** The file's content, or null when it does not exist (a deleted test is part of what is protected). */
+function readOrNull(cwd: string, rel: string): string | null {
+  return existsSync(join(cwd, rel)) ? readFileUtf8(cwd, rel) : null;
+}
+
+/** Whether the file is part of the last commit, that is, it existed before this attempt's work began. */
+async function existsInHead(cwd: string, rel: string): Promise<boolean> {
+  try {
+    await git(cwd, ["cat-file", "-e", `HEAD:${rel}`]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const SUPERSEDED_LINE = /^\s*SUPERSEDED:\s*(\S+)\s*$/gm;
+
+/** Existing test files the coder named as superseded: at most five, each a test in the last commit that is not already protected. */
+async function nominatedTests(output: string, cwd: string, acceptance: ReadonlyMap<string, string | null>, rules: PathRules): Promise<string[]> {
+  const out: string[] = [];
+  for (const m of output.matchAll(SUPERSEDED_LINE)) {
+    const p = m[1]!.replace(/^\.\//, "");
+    if (p.startsWith("/") || p.split("/").includes("..") || out.includes(p) || acceptance.has(p)) continue;
+    if (isTestFile(p, rules) && (await existsInHead(cwd, p))) out.push(p);
+    if (out.length === 5) break;
+  }
+  return out;
 }

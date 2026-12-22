@@ -63,6 +63,8 @@ export interface VerificationResult {
 
 export interface ShipSummary {
   plan: Plan;
+  /** The publisher's validated text, or the fallback. Absent only for callers that never drafted one. */
+  text?: { title: string; description: string; note?: string };
   tasks: { id: string; description: string; status: string }[];
   verification: VerificationResult[];
   effectiveRisk: string;
@@ -70,7 +72,12 @@ export interface ShipSummary {
 
 export function buildPullRequestBody(s: ShipSummary): string {
   const scenarios = s.plan.requirements.reduce((n, r) => n + r.scenarios.length, 0);
+  // The publisher's words come first; every fact below them (tasks, verification, risk) is written by the factory.
+  const lead = s.text?.description ? [s.text.description, "", "---", ""] : [];
+  const note = s.text?.note ? [`_${s.text.note}_`, ""] : [];
   return [
+    ...lead,
+    ...note,
     `## ${s.plan.name}`,
     "",
     s.plan.purpose,
@@ -99,7 +106,7 @@ export type ShipResult =
  * Never merges.
  */
 export async function ship(ws: Workspace, summary: ShipSummary, client: PullRequestClient, remote = "origin"): Promise<ShipResult> {
-  return openPullRequest(ws, { title: `factory: ${summary.plan.name}`, body: buildPullRequestBody(summary) }, client, remote);
+  return openPullRequest(ws, { title: summary.text?.title ?? `chore: ${summary.plan.name}`, body: buildPullRequestBody(summary) }, client, remote);
 }
 
 /** Push the workspace's branch and open a pull request with this title and body, against the workspace's base branch. */

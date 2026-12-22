@@ -14,7 +14,7 @@
 
 import type { Budgets } from "../schemas/config.js";
 import type { Run, TaskRecord } from "../schemas/run.js";
-import { transition } from "./state.js";
+import { transition, WAITING_STATES } from "./state.js";
 
 export type BudgetKind = "calls" | "retries" | "time";
 
@@ -24,9 +24,20 @@ export interface BudgetBreach {
   message: string;
 }
 
+/** Time the run has been working: since it began, without the time spent waiting for a person (including a wait still going on). */
+export function workedMs(run: Run, now: Date): number {
+  const waitingNow = WAITING_STATES.includes(run.state) ? now.getTime() - new Date(run.waitingSince ?? run.updatedAt).getTime() : 0;
+  return Math.max(0, now.getTime() - new Date(run.createdAt).getTime() - run.waitedMs - Math.max(0, waitingNow));
+}
+
 /** A task may be retried while the retries already used are below the limit. attempts counts the first try. */
 export function canRetry(task: TaskRecord, budgets: Budgets): boolean {
   return task.attempts - 1 < budgets.maxRetriesPerTask;
+}
+
+/** Working time counted against the time budget: all of it, less what was already used when the run was last reopened. */
+export function budgetWorkedMs(run: Run, now: Date): number {
+  return Math.max(0, workedMs(run, now) - run.workedBaselineMs);
 }
 
 export function recordCall(run: Run): Run {
@@ -35,12 +46,13 @@ export function recordCall(run: Run): Run {
 
 /** Pure check of every budget. Returns the first breach, or null. */
 export function evaluateBudgets(run: Run, budgets: Budgets, now: Date): BudgetBreach | null {
-  if (run.calls > budgets.maxCalls) {
-    return { kind: "calls", message: `agent call budget exhausted (${run.calls} > ${budgets.maxCalls})` };
+  const calls = run.calls - run.callsBaseline;
+  if (calls > budgets.maxCalls) {
+    return { kind: "calls", message: `agent call budget exhausted (${calls} > ${budgets.maxCalls})` };
   }
-  const elapsed = now.getTime() - new Date(run.createdAt).getTime();
-  if (elapsed > budgets.maxElapsedMs) {
-    return { kind: "time", message: `time budget exhausted (${elapsed}ms > ${budgets.maxElapsedMs}ms)` };
+  const worked = budgetWorkedMs(run, now);
+  if (worked > budgets.maxElapsedMs) {
+    return { kind: "time", message: `time budget exhausted (${worked}ms of working time > ${budgets.maxElapsedMs}ms)` };
   }
   return null;
 }

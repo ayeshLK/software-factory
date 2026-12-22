@@ -44,7 +44,9 @@ export async function preflight(
   const roles = Object.keys(config.roles) as AgentRole[];
   const probed = new Set<string>();
   for (const role of roles) {
-    const { harness, model } = config.roles[role];
+    const binding = config.roles[role];
+    if (!binding) continue; // an optional role (the publisher) that is not bound uses another role's binding
+    const { harness, model } = binding;
     const adapter = adapters[harness];
     try {
       await adapter.version();

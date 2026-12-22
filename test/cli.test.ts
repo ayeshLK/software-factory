@@ -22,7 +22,7 @@ import { openspecAvailable } from "../src/planning/select.js";
 import { RunStore } from "../src/run/store.js";
 import { runFiles } from "../src/trace/paths.js";
 import { factoryDir } from "../src/workspace/git.js";
-import { sh } from "./support/git.js";
+import { put, sh } from "./support/git.js";
 import { words, world, type World } from "./support/e2e.js";
 
 const covered = new Set<string>();
@@ -60,6 +60,10 @@ describe("run: request to pull request", () => {
     expect(w.prs).toHaveLength(1);
     expect(w.prs[0]).toMatchObject({ head: `factory/${id}`, base: "main" });
     expect(w.prs[0]!.body).toContain("PASS test");
+    // scenario: workspace-shipping/draft-follows-the-repository, workspace-shipping/facts-are-not-the-models
+    expect(w.calls.publish).toBe(1);
+    expect(w.prs[0]!.title).toBe("feat(slug): add slugify");
+    expect(w.prs[0]!.body).toMatch(/^Adds a slugify helper\.\n\n---\n/);
     expect(await sh(w.bare, ["rev-parse", `factory/${id}`])).toBe(await sh(run.workspace!.path, ["rev-parse", "HEAD"]));
     expect(await sh(w.repo, ["rev-parse", "main"])).toBe(run.workspace!.baseCommit); // nothing merged
     expect(await sh(w.repo, ["status", "--porcelain"])).toBe("?? .software-factory/"); // the user's checkout is untouched (only the config the test wrote)
@@ -71,7 +75,7 @@ describe("run: request to pull request", () => {
 
     // The trace.
     const events = readFileSync(runFiles(store, id).events, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
-    expect(events.filter((e) => e.type === "step").length).toBe(9);
+    expect(events.filter((e) => e.type === "step").length).toBe(10); // nine task steps and the publisher's
     expect(events.filter((e) => e.gate === "red").every((e) => e.ok)).toBe(true);
     expect(events.some((e) => e.gate === "final-verification" && e.ok)).toBe(true);
     expect(events.filter((e) => e.type === "session.check")).not.toHaveLength(0);
@@ -154,7 +158,37 @@ describe("run: request to pull request", () => {
     expect(await sh(store.load(id).workspace!.path, ["stash", "list"])).toContain("before approval of");
   });
 
-  it("explains a blocked final check, refuses to approve an unchanged branch, and ships once the branch is fixed", async () => {
+  // scenario: run-lifecycle/time-budget-stop-reopened, run-lifecycle/call-budget-stop-reopened, run-lifecycle/run-that-is-not-failed
+  it("reopens a run that the call budget stopped, and approve takes it on to a pull request", async () => {
+    const w = await world({ config: { ...JSON.parse(JSON.stringify(configOf())), budgets: { maxCalls: 4, maxRetriesPerTask: 3 } } });
+    expect(await main(["run", "add a slugify helper"], w.env())).toBe(1);
+    const store = await storeOf(w);
+    const id = await lastRun(w);
+    expect(store.load(id)).toMatchObject({ state: "failed", reason: expect.stringContaining("agent call budget exhausted") });
+    expect(w.prs).toHaveLength(0);
+
+    w.clearOutput();
+    expect(await main(["status", id], w.env())).toBe(0);
+    expect(w.stdout()).toContain(`reopen ${id}`); // the status says a budget, not the work, stopped it
+
+    w.clearOutput();
+    expect(await example(w, "reopen", id)).toBe(0);
+    expect(w.stdout()).toContain(`approve ${id}`);
+    expect(store.load(id)).toMatchObject({ state: "awaiting_human", resumeTo: "building" });
+
+    // The person raises the limit in the project's configuration, then approves.
+    put(w.repo, ".software-factory/config.json", JSON.stringify({ ...JSON.parse(JSON.stringify(configOf())), budgets: { maxCalls: 60, maxRetriesPerTask: 3 } }));
+    w.clearOutput();
+    expect(await main(["approve", id], w.env())).toBe(0);
+    expect(store.load(id).state).toBe("done");
+    expect(w.prs).toHaveLength(1);
+
+    w.clearOutput();
+    expect(await main(["reopen", id], w.env())).toBe(1); // a finished run cannot be reopened
+    expect(w.stderr()).toContain("only a failed run can be reopened");
+  });
+
+  it("explains a blocked final check, warns and re-checks an unchanged branch, and ships once the branch is fixed", async () => {
     const w = await world();
     // The plan ask is answered; the ship ask then fails like a closed terminal would, leaving the run at shipping.
     w.decisions.push(
@@ -185,17 +219,25 @@ describe("run: request to pull request", () => {
     await main(["approve", id], w.env());
     expect(w.stdout()).toContain("the final checks failed, so nothing was shipped");
     expect(w.stdout()).toContain("Fix the problems on the run's branch");
+    expect(w.stdout()).toContain("approve without a change to run the checks again");
     expect(w.stdout()).toContain("or reject the run");
     expect(w.prs).toHaveLength(0);
 
+    // scenario: approval-policy/approved-without-any-fix, approval-policy/still-failing
     w.clearOutput();
-    expect(await main(["approve", id], w.env())).toBe(1); // nothing changed: the same checks would fail again
-    expect(w.stderr()).toContain("has not changed since");
+    expect(await main(["approve", id], w.env())).toBe(0); // nothing changed: it warns, runs the checks again, and they still fail
+    expect(w.stdout()).toContain("nothing on the run's branch has changed since the final checks blocked it");
+    expect(w.stdout()).toContain("the final checks failed, so nothing was shipped");
+    expect(store.load(id).state).toBe("awaiting_human");
     expect(w.prs).toHaveLength(0);
+
+    // scenario: approval-policy/approved-after-a-fix
+    w.clearOutput();
 
     await sh(ws, ["rm", "-q", "test/zz-red.test.js"]);
     await sh(ws, ["commit", "-qm", "fix the suite"]);
     expect(await main(["approve", id], w.env())).toBe(0);
+    expect(w.stdout()).not.toContain("nothing on the run's branch has changed");
     expect(store.load(id).state).toBe("done");
     expect(w.prs).toHaveLength(1);
   });

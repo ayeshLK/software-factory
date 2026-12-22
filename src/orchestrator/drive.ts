@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { planGate } from "../approval/plan-gate.js";
 import { shipGate } from "../approval/ship-gate.js";
 import { NoPromptChannel, NoPromptError, type ApprovalChannel } from "../approval/channel.js";
+import type { HarnessAdapter } from "../harness/types.js";
 import { preflight, type AdapterSet } from "../harness/preflight.js";
 import { recordSessionExistence } from "../harness/session.js";
 import { runTask } from "../pipeline/task.js";
@@ -30,7 +31,7 @@ import { loadPromptSet, type PromptSet } from "../prompts/load.js";
 import { acquireRunLock } from "../run/lock.js";
 import { allDone, blockedTasks, eligibleTasks } from "../run/tasks.js";
 import type { RunStore } from "../run/store.js";
-import type { Config } from "../schemas/config.js";
+import { publisherBinding, type Config } from "../schemas/config.js";
 import type { Plan } from "../schemas/plan.js";
 import type { Run } from "../schemas/run.js";
 import { EventLog } from "../trace/log.js";
@@ -190,7 +191,7 @@ export async function drive(deps: DriveDeps, runId: string): Promise<Run> {
         const planner = makePlanner(run.plannerKind ?? "builtin", prompts, deps.openspecBin);
         const plan = planner.load(ws.path, run.change!);
         if (allDone(run)) {
-          const stop = await shipNow(deps, runId, plan, ws, log);
+          const stop = await shipNow(deps, runId, plan, ws, log, prompts);
           if (stop) return stop;
           break;
         }
@@ -216,7 +217,7 @@ export async function drive(deps: DriveDeps, runId: string): Promise<Run> {
 
       case "shipping": {
         const planner = makePlanner(run.plannerKind ?? "builtin", prompts, deps.openspecBin);
-        const stop = await shipNow(deps, runId, planner.load(ws.path, run.change!), ws, log);
+        const stop = await shipNow(deps, runId, planner.load(ws.path, run.change!), ws, log, prompts);
         if (stop) return stop;
         break;
       }
@@ -247,7 +248,7 @@ function finish(deps: DriveDeps, runId: string, log: EventLog): Run {
   return run;
 }
 
-const BLOCKED_HINT = "Approving alone will not help: the same checks would run again. Fix the problems on the run's branch and commit them, then approve; or reject the run.";
+const BLOCKED_HINT = "Fix the problems on the run's branch and commit them, then approve; or approve without a change to run the checks again (useful after upgrading the factory or repairing the environment); or reject the run.";
 
 export interface HumanDecider {
   by: string;
@@ -265,10 +266,17 @@ function recordHumanDecision(store: RunStore, runId: string, decider: HumanDecid
   });
 }
 
-async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullable<Run["workspace"]>, log: EventLog): Promise<Run | undefined> {
+/** The publisher's harness and model: its own binding, or the reviewer's. */
+function publisherAgent(deps: DriveDeps): { adapter: HarnessAdapter; model: string } {
+  const b = publisherBinding(deps.config.roles);
+  return { adapter: deps.adapters[b.harness], model: b.model };
+}
+
+async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullable<Run["workspace"]>, log: EventLog, prompts: PromptSet): Promise<Run | undefined> {
   const result = await shipGate({
     store: deps.store, runId, workspace: ws, plan, policy: deps.config.policy, riskConfig: deps.config.risk, channel: deps.channel, log,
-    client: deps.prClient, evidenceDir: runFiles(deps.store, runId).evidence, verifyTimeoutMs: deps.verifyTimeoutMs, clock: deps.clock,
+    client: deps.prClient, publisher: { agent: publisherAgent(deps), budgets: deps.config.budgets, titlePattern: deps.config.pullRequest.titlePattern, prompts, stepTimeoutMs: deps.stepTimeoutMs },
+    evidenceDir: runFiles(deps.store, runId).evidence, verifyTimeoutMs: deps.verifyTimeoutMs, clock: deps.clock,
   }).catch((error: unknown) => {
     if (!(error instanceof NoPromptError)) throw error;
   });
@@ -276,7 +284,7 @@ async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullab
   const out = deps.out ?? (() => {});
   switch (result.status) {
     case "pr_opened":
-      out(`pull request opened (${result.risk} risk, ${result.action}): ${result.url}\nThe factory does not merge it; review and merge it yourself.`);
+      out(`pull request opened (${result.risk} risk, ${result.action}): ${result.url}${result.note ? `\n${result.note}` : ""}\nThe factory does not merge it; review and merge it yourself.`);
       return finish(deps, runId, log);
     case "no_remote":
       out(`${result.message}`);
@@ -305,7 +313,7 @@ export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock"
   if (run.state !== "awaiting_human" || !run.resumeTo) throw new ApprovalRefusedError(`run ${runId} is ${run.state}; nothing is waiting for a person`);
   const restarting = run.tasks.some((t) => t.status !== "done");
   if (!restarting && run.workspace && (await unchangedSinceBlocked(deps, run))) {
-    throw new ApprovalRefusedError(`run ${runId} is blocked by the final checks and its branch has not changed since, so approving would repeat the failure. ${BLOCKED_HINT}`);
+    deps.out?.("nothing on the run's branch has changed since the final checks blocked it, so they will run again; they only pass if the cause was outside the branch (for example an older factory version or the environment)");
   }
   // Stash unfinished work so retries start from the last commit, preserving any committed fixes.
   if (restarting && run.workspace && (await stashInterrupted(await reuseWorkspace(run.workspace), `before approval of ${runId}`))) {

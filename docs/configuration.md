@@ -76,7 +76,7 @@ Two things have no default and must be set: the three role bindings and the appr
 
 ## Role binding
 
-Each of `planner`, `coder` and `reviewer` is bound to a harness (`claude` or `codex`) and a model. The model is passed to the harness CLI as given. Any role can use either harness.
+Each of `planner`, `coder` and `reviewer` is bound to a harness (`claude` or `codex`) and a model. The model is passed to the harness CLI as given. Any role can use either harness. The optional `publisher` (below, under [Pull request text](#pull-request-text)) uses the reviewer's binding unless you bind it.
 
 Use model IDs from the harnesses' own documentation, and check a binding works with a tiny call before a long run (`run --probe` does this for every binding). On a ChatGPT-account Codex login, for example, `gpt-6.2-sol` works and the bare name `sol` does not. Claude Code accepts the aliases `opus`, `sonnet` and `haiku`.
 
@@ -105,6 +105,32 @@ The approver is not a role you bind: approval is made by policy and people (belo
 Every task in a plan goes through the same pipeline: the reviewer writes tests that must fail, then the coder makes them pass. A task that changes nothing, such as "run the project's checks and confirm they pass", has nothing to test, so the pipeline cannot finish it. Plans should not contain such tasks, because the factory runs the pinned verification commands itself before it asks anyone to approve a pull request, and the planner is told so.
 
 For the rare task that truly changes nothing, end its line in `tasks.md` with `(verify-only)`, for example `- [ ] 3.1 Confirm the generated docs match the checked-in copy (verify-only)`. The factory then runs no reviewer or coder step for it: the pinned commands decide, a failure waits for a person straight away (no agent could repair it), and the commands may not leave any file changed. The plan summary you approve marks these tasks. The marker does not excuse a task from tests: every scenario in the plan must still be claimed by a test before anything ships. A plan that is already approved cannot be edited, so a run stuck on such a task needs a new plan.
+
+## Pull request text
+
+The title and description of the pull request a run opens are drafted by the **publisher**, a read-only role. It reads the repository's own conventions (`AGENTS.md`, `CONTRIBUTING.md`, `.github/pull_request_template.md`, when they exist), so a repository that wants conventional commit titles gets them without any setting here. It has no credentials and no write access: it replies with a title and a description, and nothing else.
+
+The factory does everything that acts. It checks the draft with fixed rules: the title is one line, at most 100 characters, with no surrounding spaces; neither the title nor the description declares a breaking change (`!` before the colon, or `BREAKING CHANGE`), because only a person may; the description is at most 4000 characters. A draft that fails is sent back once with the problem named. The person who approves shipping sees the proposed title and the start of the description. The factory then pushes the branch and opens the pull request itself. The description it opens starts with the publisher's words, followed by the verification results, risk and tasks, which the factory writes and the publisher cannot change.
+
+If the publisher fails, runs out of call budget, or cannot produce a valid draft twice, shipping goes on: the pull request opens as `chore: <plan name>` with a note that the text was not drafted, and the run's output says so. `chore` never causes a release by accident; rename the pull request when you want one. The archive pull request is never drafted: its title is always `docs(openspec): archive <change>`.
+
+```json
+{
+  "roles": {
+    "planner": { "harness": "claude", "model": "opus" },
+    "coder": { "harness": "codex", "model": "gpt-6.2-sol" },
+    "reviewer": { "harness": "claude", "model": "sonnet" },
+    "publisher": { "harness": "claude", "model": "haiku" }
+  },
+  "policy": { "low": "auto", "medium": "human", "high": "human_plus_reviewer" },
+  "pullRequest": { "titlePattern": "^(feat|fix|docs|chore)(\\([a-z0-9-]+\\))?: .+" }
+}
+```
+
+- `roles.publisher`: optional; without it the publisher runs on the reviewer's harness and model.
+- `pullRequest.titlePattern`: optional regular expression the drafted title must match, for repositories that want the rule enforced and not just described. A title that does not match is sent back once, then replaced by the fallback.
+
+With the `auto` policy nobody reads the text before the pull request opens; it is cosmetic, and a person always merges, so a wrong title can be corrected then (squash merges use the title as the commit message).
 
 ## Approval policy
 
@@ -141,7 +167,7 @@ It works only on a run that is `done` and has a pull request. Running it again a
 
 Before it asks anyone to approve a pull request, the factory re-runs your verification commands and the scenario check on the run's branch. Every plan scenario must be claimed by some test, and tests you already had count, so a scenario a plan carries forward does not need a new test. Claims of ids that are not in the plan are judged only in the test files the run changed or added, compared with the commit the run started from, so claim-like text in tests you already had (a parser's fixtures, say) never blocks a run. Scenarios covered only by existing tests are listed in the trace. If a check fails, nothing is shipped: the run waits for a person and prints each problem. A claim that is not in the plan is listed with the files that make it.
 
-Approving at that point repeats the same checks, so `approve` refuses while the branch is exactly as it was when the checks failed (same head commit, no new uncommitted changes). Fix the problem in the run's worktree (`software-factory status <run>` shows its path), commit it on the run's branch, then `approve <run>`; or `reject <run>` to give up. The branch and the trace stay in place either way.
+Fix the problem in the run's worktree (`software-factory status <run>` shows its path), commit it on the run's branch, then `approve <run>`; or `reject <run>` to give up. The branch and the trace stay in place either way. You can also `approve` without changing anything: the factory notices that the branch is exactly as it was when the checks failed (same head commit, no new uncommitted changes), warns you, and runs the checks again. That helps when the cause was outside the branch, such as an older factory version that you have since upgraded or a tool missing from the environment, and the run is blocked again, with the same explanation, if they still fail.
 
 If the problem is `scenario:` text that is not a claim, inside a test file the run changed (a parser's fixture, for example), the message names the file. Reword the text so it no longer reads as `scenario:` followed by an id, for instance `"scenario" + ": a-b/c"`, commit it, and approve.
 
@@ -185,9 +211,15 @@ Risk rises when: a changed path matches `sensitivePaths` (high; the defaults cov
 ```
 
 - `maxCalls`: agent steps in a run (default 60). Exhausting it stops the run.
-- `maxElapsedMs`: wall-clock time since the run began (default 2 hours). Exhausting it stops the run.
+- `maxElapsedMs`: working time since the run began (default 4 hours). Time the run spends waiting for a person, whether for the plan or for a decision after it stopped, is not counted, so approving a run hours later does not use up its allowance. Exhausting it stops the run.
 - `maxRetriesPerTask`: retries after the first attempt (default 3). Exhausting it does not stop the run: it waits for a person (`approve` renews the allowance, `reject` gives up).
 - `retrySession`: per role, `fresh` (default) starts a retry with a clean session; `resume` continues the previous session of that step, so the agent remembers what it tried. Fresh is cheaper and avoids compounding a wrong turn; resume is better for long, context-heavy tasks.
+
+### Continuing a run that a budget stopped
+
+Running out of calls or working time ends the run as `failed`, but the work is not lost: the branch, the approved plan and the trace are intact, and the run stopped only because a limit was reached. `software-factory reopen <run>` lets such a run continue. It moves the run to the state of one waiting for a person, with a fresh allowance: calls and working time are counted from the moment you reopen it, the time it sat failed is not counted as work, and the totals the report shows stay as they were. Then `approve <run>` continues it as usual, from its last commit (unfinished work is stashed, as with any approval). If the limit was simply too low for the project, raise it in your configuration first.
+
+Only a budget stop can be reopened. The factory decides this from the run's recorded stop reason together with a matching stop event in its trace, so a run that you rejected, one stopped because an agent changed the approved plan, and any other failure are refused, with the reason. Reopening does not touch the plan, the acceptance tests or the branch, and it ships nothing: it only makes the run approvable. Each reopening is recorded in the trace (the budget kind, no text). `status` points to `reopen` for a run that a budget stopped.
 
 ## Base branch
 
@@ -229,9 +261,15 @@ software-factory prompts show reviewer.review --harness codex
 | User | `~/.software-factory/prompts` (`$SOFTWARE_FACTORY_HOME/prompts` when set) |
 | Project | `.software-factory/prompts` (set with `risk.promptDir`) |
 
-A file is named after the prompt it adds to: `planner.openspec.md`, `planner.builtin.md`, `coder.md`, `reviewer.verify.md`, `reviewer.review.md`. Add `.claude` or `.codex` before `.md` for a variant that applies only when the role runs on that harness (`coder.codex.md`); with no variant, the plain file applies. A file with any other name is rejected, so a typo is not silently ignored.
+A file is named after the prompt it adds to: `planner.openspec.md`, `planner.builtin.md`, `coder.md`, `reviewer.verify.md`, `reviewer.review.md`, `publisher.md`. Add `.claude` or `.codex` before `.md` for a variant that applies only when the role runs on that harness (`coder.codex.md`); with no variant, the plain file applies. A file with any other name is rejected, so a typo is not silently ignored.
 
 Files are markdown. By default they are appended to the built-in role guidance, user files first and project files last, so the project has the last word. The project directory is high risk: a pull request that changes it shows the diff to the person approving.
+
+### Tests a plan makes obsolete
+
+A plan can remove or change behavior that older tests still check. Those tests would pass until the task is built and then fail, and the coder is not allowed to edit them, so the factory gives them an owner: the reviewer. The plan keeps the requirements its change removes, and the reviewer and coder are shown them as "REQUIREMENTS THIS PLAN REMOVES". While verifying, the reviewer updates or deletes the tests the plan supersedes (and drops their `scenario:` claims for ids that are not in the plan), and does not weaken tests for behavior the plan keeps.
+
+If one is missed, the coder does not edit it. It adds a line `SUPERSEDED: <path>` to its reply, and the factory asks the reviewer, once per attempt, to decide. If the reviewer updates or deletes the test, that decision becomes a protected acceptance test; if it leaves the test alone, the coder has to make it pass. A coder that edits or deletes an existing test itself has the change undone and the attempt fails with these instructions. New test files are always allowed.
 
 ### Replacing a role prompt
 

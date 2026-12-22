@@ -84,5 +84,13 @@ export const RunSchema = z.object({
   pullRequestUrl: z.string().optional(),
   tasks: z.array(TaskRecordSchema),
   calls: z.number().int().nonnegative(),
+  /** Time spent waiting for a person (awaiting_human, awaiting_plan_approval), which the elapsed-time budget does not count. */
+  waitedMs: z.number().int().nonnegative().default(0),
+  /** When the current wait began; present only while the run is waiting for a person. */
+  waitingSince: z.string().optional(),
+  /** Calls already used when the run was last reopened; the call budget counts from here. */
+  callsBaseline: z.number().int().nonnegative().default(0),
+  /** Working time already used when the run was last reopened; the time budget counts from here. */
+  workedBaselineMs: z.number().int().nonnegative().default(0),
 });
 export type Run = z.infer<typeof RunSchema>;

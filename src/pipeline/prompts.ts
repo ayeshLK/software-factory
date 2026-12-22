@@ -20,13 +20,20 @@ export function planContext(plan: Plan, task: PlanTask): string {
   const reqs = plan.requirements
     .map((r) => `### ${r.name}\n${r.text}\n${r.scenarios.map((s) => `- scenario id \`${s.id}\`: ${s.name}\n    WHEN ${s.when}\n    THEN ${s.then}`).join("\n")}`)
     .join("\n\n");
-  return `PLAN: ${plan.name}\n${plan.purpose}\n\nREQUIREMENTS AND SCENARIOS\n${reqs}\n\nTASK ${task.id}: ${task.description}`;
+  const removed = plan.removed.length
+    ? `\n\nREQUIREMENTS THIS PLAN REMOVES (existing behavior and tests for these no longer hold)\n${plan.removed.map((r) => `- ${r.name}${r.reason ? `: ${r.reason}` : ""}`).join("\n")}`
+    : "";
+  return `PLAN: ${plan.name}\n${plan.purpose}\n\nREQUIREMENTS AND SCENARIOS\n${reqs}${removed}\n\nTASK ${task.id}: ${task.description}`;
 }
 
 const section = (title: string, body: string | undefined) => (body ? `\n\n${title}:\n${body}` : "");
 
 export function verifyPrompt(plan: Plan, task: PlanTask, feedback?: string): string {
   return `PHASE: VERIFY\n${planContext(plan, task)}\n\nWrite the acceptance tests for this task's scenarios.${section("YOUR PREVIOUS TESTS WERE REJECTED", feedback)}`;
+}
+
+export function supersedePrompt(plan: Plan, task: PlanTask, paths: readonly string[]): string {
+  return `PHASE: SUPERSEDE\n${planContext(plan, task)}\n\nThe implementation for this task now exists. The coder says these existing tests check behavior this plan removes or changes: ${paths.join(", ")}.\nFor each one decide: if the plan removes or changes the behavior it checks, update the test to the new behavior or delete it, and remove claims of scenario ids that are not in the plan. If it still describes behavior the plan keeps, leave it exactly as it is. Change nothing else.`;
 }
 
 export function codePrompt(plan: Plan, task: PlanTask, acceptanceFiles: readonly string[], commands: readonly { name: string; command: string }[], feedback?: string): string {
