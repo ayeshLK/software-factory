@@ -33,6 +33,7 @@ import { readEvents, summarizeRun } from "./trace/events.js";
 import { archiveRun, exportRun, sessionStatus } from "./trace/export.js";
 import { runFiles } from "./trace/paths.js";
 import { aggregate, renderAggregate, runTimeline, type RunData } from "./trace/report.js";
+import { renderSuggestions, suggest } from "./trace/suggest.js";
 import { FACTORY_VERSION } from "./version.js";
 import { factoryDir, git } from "./workspace/git.js";
 import { archivePlan } from "./orchestrator/archive-plan.js";
@@ -59,7 +60,7 @@ export const COMMANDS: Command[] = [
   { name: "export", usage: "export <run> --out <dir> [--include-sessions]", summary: "Write a redacted copy of a run to a directory.", example: "export <run> --out ./bundle" },
   { name: "archive-plan", usage: "archive-plan <run>", summary: "After the run's pull request has merged, archive its OpenSpec plan on a fresh branch and open a pull request for it.", example: "archive-plan <run>" },
   { name: "archive", usage: "archive <run> [--include-sessions]", summary: "Keep a redacted copy of a finished run under the factory directory.", example: "archive <run>" },
-  { name: "report", usage: "report [<run>] [--all]", summary: "A run's timeline, or first-pass rate, failures per gate and cost across runs.", example: "report --all" },
+  { name: "report", usage: "report [<run>] [--all] [--suggest]", summary: "A run's timeline, or first-pass rate, failures per gate and cost across runs with optional tuning suggestions.", example: "report --all" },
   { name: "serve", usage: "serve [--port <n>]", summary: "Serve a read-only dashboard on loopback (default port 7420).", example: "serve --port 0" },
 ];
 
@@ -70,7 +71,7 @@ export function helpText(): string {
     "",
     "Usage: software-factory <command> [options]",
     "",
-    ...COMMANDS.flatMap((c) => [`  ${c.usage.padEnd(width)}  ${c.summary}`, `  ${" ".repeat(width)}  e.g. software-factory ${c.example}`]),
+    ...COMMANDS.flatMap((c) => [`  software-factory ${c.usage.padEnd(width)}  ${c.summary}`, `  ${" ".repeat(width + "software-factory ".length)}  e.g. software-factory ${c.example}`]),
     "",
     "Planning defaults to interactive with a terminal and headless without one. Use --interactive or --headless to override planning.mode.",
     "Interactive planning uses the factory chat by default. Use --planning-ui to override planning.ui.",
@@ -143,9 +144,11 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         repo: { type: "string" }, config: { type: "string" }, interactive: { type: "boolean" }, headless: { type: "boolean" }, planner: { type: "string" }, base: { type: "string" },
         "planning-ui": { type: "string" },
         probe: { type: "boolean" }, reason: { type: "string" }, out: { type: "string" }, "include-sessions": { type: "boolean" }, all: { type: "boolean" },
+        ...(command === "report" ? { suggest: { type: "boolean" } as const } : {}),
         harness: { type: "string" }, "project-dir": { type: "string" }, "user-dir": { type: "string" }, user: { type: "boolean" },
       },
     });
+    if (values.suggest && positionals.length) throw new UsageError("--suggest covers all runs. Omit the run id.");
     const uiFlag = values["planning-ui"];
     const planningUi = uiFlag === "chat" || uiFlag === "native" ? uiFlag : undefined;
     if ((command === "run" || command === "prompts") && uiFlag !== undefined && planningUi === undefined) {
@@ -256,6 +259,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         if (values.all || !positionals[0]) {
           const runs = store.list().map(load);
           out(renderAggregate(aggregate(runs)));
+          if (values.suggest) out(`\nSuggestions:\n${renderSuggestions(suggest(runs))}`);
           return 0;
         }
         const id = needRun();
