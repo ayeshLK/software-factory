@@ -75,6 +75,15 @@ const FollowUpSchema = z.object({
       tree: z.string().optional(),
     }).optional(),
     conflictFiles: z.array(z.string()).optional(),
+    remoteHead: z.string().optional(),
+    syncResult: z.object({ remote: z.string(), head: z.string() }).optional(),
+    buildBase: z.string().optional(),
+    buildRetries: z.number().int().nonnegative().optional(),
+    mergeResult: z.string().optional(),
+    mergeRetries: z.number().int().nonnegative().optional(),
+    integrations: z.array(z.object({ before: z.string(), after: z.string() })).optional(),
+    pendingIntegration: z.object({ before: z.string(), remote: z.string() }).optional(),
+    pushing: z.string().optional(),
   }).optional(),
 });
 

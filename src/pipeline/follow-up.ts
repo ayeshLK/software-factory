@@ -38,14 +38,17 @@ export function buildFollowUp(input: WorkItemInput, plan: Plan, requests: readon
       review: (diff) => `PHASE: REVIEW\n${context}\n\nRESTATED REQUESTS:\n${restatements}\n\nDIFF:\n${diff}`,
       supersede: (paths) => `PHASE: SUPERSEDE\n${context}\n\nRESTATED REQUESTS:\n${restatements}\n\nDecide whether these existing tests check behavior the requested change supersedes: ${paths.join(", ")}. Preserve coverage for behavior the approved plan keeps. Change nothing else.`,
     },
-    onSuccess: async ({ concerns }) => {
+    onSuccess: async ({ concerns, attempts }) => {
       await commitIfDirty(input.workspace, "Follow up on pull request review");
       const commit = await git(input.workspace.path, ["rev-parse", "HEAD"]);
       const run = input.store.load(input.runId);
       const followUp = run.followUp;
       if (followUp?.active) {
         const reviewConcerns = [...new Set([...(followUp.active.reviewConcerns ?? []), ...concerns])];
-        input.store.save({ ...run, followUp: { ...followUp, active: { ...followUp.active, reviewConcerns } } });
+        input.store.save({
+          ...run,
+          followUp: { ...followUp, active: { ...followUp.active, reviewConcerns, buildRetries: attempts - 1 } },
+        });
       }
       return commit;
     },

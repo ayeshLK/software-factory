@@ -40,14 +40,16 @@ export async function collectRiskFacts(ws: Workspace, run: Run, reviewerConcerns
 }
 
 /** The facts that come from the branch's diff against its base. */
-export async function collectDiffFacts(ws: Workspace): Promise<Pick<RiskFacts, "changedPaths" | "diffLines">> {
-  const names = await git(ws.path, ["diff", "--name-only", `${ws.baseCommit}..HEAD`]);
-  const numstat = await git(ws.path, ["diff", "--numstat", `${ws.baseCommit}..HEAD`]);
-  const diffLines = numstat.split("\n").filter(Boolean).reduce((n, l) => {
-    const [add, del] = l.split("\t");
-    return n + (Number(add) || 0) + (Number(del) || 0); // binary files show "-"
-  }, 0);
-  return { changedPaths: names.split("\n").filter(Boolean), diffLines };
+export async function collectDiffFacts(ws: Workspace, head = "HEAD", paths: string[] = []): Promise<Pick<RiskFacts, "changedPaths" | "diffLines">> {
+  const numstat = await git(ws.path, ["--literal-pathspecs", "diff", "--no-renames", "--numstat", "-z", ws.baseCommit, head, "--", ...paths]);
+  const changedPaths: string[] = [];
+  let diffLines = 0;
+  for (const entry of numstat.split("\0").filter(Boolean)) {
+    const [add, del] = entry.split("\t", 2);
+    changedPaths.push(entry.slice(add!.length + del!.length + 2));
+    diffLines += (Number(add) || 0) + (Number(del) || 0); // binary files show "-"
+  }
+  return { changedPaths, diffLines };
 }
 
 /** Concerns the reviewer attached to approvals during the run, counted from the trace. */

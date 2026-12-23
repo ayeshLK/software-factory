@@ -71,10 +71,14 @@ export async function mergeFollowUpBase(input: WorkItemInput, loadPlan: () => Pl
   }
 
   const { head: start, base, tree } = pending;
-  const finish = () => update({ attempts: 0, merge: undefined, stage: "triage" }, base);
+  const finish = async () => update({
+    mergeResult: await git(cwd, ["rev-parse", "HEAD"]),
+    mergeRetries: Math.max(0, (store.load(runId).followUp?.active?.attempts ?? 0) - 1),
+    attempts: 0, merge: undefined, stage: "triage",
+  }, base);
   if (head !== start) {
     // Recover a stop between committing the verified tree and updating the run.
-    if (tree && await git(cwd, ["show", "-s", "--format=%P %T", "HEAD"]) === `${start} ${base} ${tree}`) finish();
+    if (tree && await git(cwd, ["show", "-s", "--format=%P %T", "HEAD"]) === `${start} ${base} ${tree}`) await finish();
     else wait("the follow-up branch changed during the base merge");
     return;
   }
@@ -100,7 +104,7 @@ export async function mergeFollowUpBase(input: WorkItemInput, loadPlan: () => Pl
     return;
   }
   if (await git(cwd, ["merge-base", "HEAD", base]) === base) {
-    finish();
+    await finish();
     return;
   }
 
@@ -205,7 +209,7 @@ export async function mergeFollowUpBase(input: WorkItemInput, loadPlan: () => Pl
       update({ merge: { head: start, base, tree }, reviewConcerns: concerns });
       await git(cwd, ["commit", "-q", "-m", `Merge base branch ${ws.baseBranch}`]);
       attemptingMerge = false;
-      finish();
+      await finish();
       return git(cwd, ["rev-parse", "HEAD"]);
     },
   });

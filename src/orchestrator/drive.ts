@@ -15,6 +15,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { planGate } from "../approval/plan-gate.js";
+import { pushFollowUp } from "../approval/follow-up-push.js";
 import { shipGate, type ShipGateResult } from "../approval/ship-gate.js";
 import type { ApprovalChannel } from "../approval/channel.js";
 import type { HarnessAdapter } from "../harness/types.js";
@@ -33,7 +34,7 @@ import { selectPlanner, type PlannerChoice } from "../planning/select.js";
 import { loadPromptSet, type PromptSet } from "../prompts/load.js";
 import { evaluateBudgets, stopOnBreach } from "../run/budgets.js";
 import { selectComments } from "../run/comments.js";
-import { approveFollowUp, syncFollowUp } from "../run/follow-up.js";
+import { approveFollowUp, checkFollowUpHead, fetchFollowUpHead, mergeFollowUpHead } from "../run/follow-up.js";
 import { loadFollowUpRequests, saveTriage, triageComments } from "../run/triage.js";
 import { lockRun } from "../run/lock.js";
 import { transition } from "../run/state.js";
@@ -46,7 +47,7 @@ import { EventLog } from "../trace/log.js";
 import { runFiles } from "../trace/paths.js";
 import { checkPlanImmutable } from "../verify/approval.js";
 import { FACTORY_VERSION } from "../version.js";
-import { branchFingerprint, createWorkspace, discardUncommitted, reuseWorkspace, stashInterrupted } from "../workspace/git.js";
+import { branchFingerprint, createWorkspace, discardUncommitted, git, reuseWorkspace, stashInterrupted } from "../workspace/git.js";
 import { resumeInWorkspace } from "../workspace/resume.js";
 import type { PullRequestClient } from "../workspace/ship.js";
 
@@ -139,7 +140,7 @@ export async function drive(deps: DriveDeps, runId: string): Promise<Run> {
   }
 }
 
-async function driveLocked(deps: DriveDeps, runId: string): Promise<Run> {
+async function driveLocked(deps: DriveDeps, runId: string, canAsk = false): Promise<Run> {
   const { store, config } = deps;
   const out = deps.out ?? (() => {});
   const clock = deps.clock ?? (() => new Date());
@@ -152,7 +153,7 @@ async function driveLocked(deps: DriveDeps, runId: string): Promise<Run> {
   for (;;) {
     const run = store.load(runId);
     if (run.followUp?.active && (run.state === "building" || run.state === "shipping")) {
-      const stopped = await advanceRound(deps, run, requireWorkspace(run), prompts, log, clock);
+      const stopped = await advanceRound(deps, run, requireWorkspace(run), prompts, log, clock, canAsk);
       if (stopped) return stopped;
       continue;
     }
@@ -255,11 +256,10 @@ const NEXT_ROUND_STAGE = {
   merge: "triage",
   triage: "build",
   build: "ship",
-  ship: "reply",
 } as const;
 
 /** Checkpoint each stage before advancing to the next one. */
-async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["workspace"]>, prompts: PromptSet, log: EventLog, clock: () => Date): Promise<Run | undefined> {
+async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["workspace"]>, prompts: PromptSet, log: EventLog, clock: () => Date, canAsk: boolean): Promise<Run | undefined> {
   const { store, config } = deps;
   const followUp = run.followUp!;
   const active = followUp.active!;
@@ -283,13 +283,17 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
   if (active.stage === "reply") {
     return store.save({ ...transition(run, "done", now), followUp: { ...followUp, active: undefined } });
   }
+  if (active.stage === "ship") return pushFollowUp(deps, run, ws, plan, log, clock, canAsk);
   if (active.stage === "sync") {
-    const reason = await syncFollowUp(run, ws);
+    const remoteHead = await fetchFollowUpHead(ws);
+    const reason = await checkFollowUpHead(run, ws, remoteHead) ?? await mergeFollowUpHead(ws, remoteHead);
     if (reason) {
       const stopped = store.save(transition(run, "awaiting_human", clock(), { reason, resumeTo: "building" }));
       log.append({ type: "follow-up.waiting", data: { stage: "sync" } });
       return stopped;
     }
+    const syncResult = { remote: remoteHead, head: await git(ws.path, ["rev-parse", "HEAD"]) };
+    store.save({ ...run, followUp: { ...followUp, active: { ...active, remoteHead, syncResult } } });
   }
   if (active.stage === "merge" && config.followUp.enabled) {
     const facts = active.merge ? undefined : await deps.prClient.facts(run.pullRequestUrl!, deps.repo);
@@ -344,6 +348,10 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
     saveTriage(store, run.id, [], []);
   }
   if (active.stage === "build") {
+    if (!active.buildBase) {
+      const buildBase = await git(ws.path, ["rev-parse", "HEAD"]);
+      store.save({ ...run, followUp: { ...followUp, active: { ...active, buildBase } } });
+    }
     const requests = loadFollowUpRequests(store, run.id);
     if (requests.length) {
       if (!checkPlanImmutable(run, ws.path).ok) {
@@ -431,7 +439,7 @@ async function approveLocked(deps: DriveDeps, runId: string): Promise<Run> {
       const log = new EventLog(runFiles(deps.store, runId).events, runId, { factory: FACTORY_VERSION }, clock);
       log.append({ type: "follow-up.start", data: { round: next.followUp!.rounds } });
     }
-    return driveLocked(deps, runId);
+    return driveLocked(deps, runId, true);
   }
   const restarting = run.tasks.filter((t) => t.status !== "done");
   if (restarting.length === 0 && run.workspace && (await unchangedSinceBlocked(deps, run))) {

@@ -23,23 +23,32 @@ import { lockRun } from "./lock.js";
 import { transition } from "./state.js";
 import type { RunStore } from "./store.js";
 
-/** Integrate the pull request head locally. Return a reason if a person must intervene. */
-export async function syncFollowUp(run: Run, { path, branch }: Workspace): Promise<string | undefined> {
+export async function fetchFollowUpHead({ path, branch }: Workspace): Promise<string> {
+  await git(path, ["fetch", "--no-tags", "--refmap=", "origin", `refs/heads/${branch}`]);
+  return git(path, ["rev-parse", "FETCH_HEAD"]);
+}
+
+export async function isAncestor(path: string, ancestor: string, commit: string): Promise<boolean> {
+  const result = await runCommand("git", ["merge-base", "--is-ancestor", ancestor, commit], { cwd: path });
+  if (result.code === 0 || result.code === 1) return result.code === 0;
+  throw new GitError("could not check the history of the remote branch");
+}
+
+export async function checkFollowUpHead(run: Run, { path }: Workspace, remoteHead: string): Promise<string | undefined> {
   const lastPushed = run.followUp?.lastPushedCommit;
   if (!lastPushed) return "follow-up has no record of the last pushed commit";
   if (!run.approval) return "follow-up has no record of the approved plan";
 
-  await git(path, ["fetch", "--no-tags", "--refmap=", "origin", `refs/heads/${branch}`]);
-  const remoteHead = await git(path, ["rev-parse", "FETCH_HEAD"]);
-  const ancestry = await runCommand("git", ["merge-base", "--is-ancestor", lastPushed, remoteHead], { cwd: path });
-  if (ancestry.code === 1) return "the remote branch was rewritten and no longer contains the last pushed commit";
-  if (ancestry.code !== 0) throw new GitError("could not check the history of the remote branch");
+  if (!await isAncestor(path, lastPushed, remoteHead)) return "the remote branch was rewritten and no longer contains the last pushed commit";
 
   const planPath = relative(path, changeDir(path, run.approval.change));
   if (await git(path, ["--literal-pathspecs", "diff", "--name-only", lastPushed, remoteHead, "--", planPath])) {
     return "commits on the remote branch changed the approved plan";
   }
+}
 
+/** Integrate a fetched pull request head locally. Return a reason if a person must intervene. */
+export async function mergeFollowUpHead({ path }: Workspace, remoteHead: string): Promise<string | undefined> {
   const mergeInProgress = async () => (await runCommand("git", ["rev-parse", "--verify", "-q", "MERGE_HEAD"], { cwd: path })).code === 0;
   if (await git(path, ["status", "--porcelain"]) || await mergeInProgress()) {
     return "the follow-up worktree is not clean";
