@@ -20,6 +20,7 @@ import type { ApprovalChannel } from "../approval/channel.js";
 import type { HarnessAdapter } from "../harness/types.js";
 import { preflight, type AdapterSet } from "../harness/preflight.js";
 import { recordSessionExistence } from "../harness/session.js";
+import { buildFollowUp } from "../pipeline/follow-up.js";
 import { runTask } from "../pipeline/task.js";
 import { BuiltinPlanner } from "../planning/builtin.js";
 import type { ChatIO } from "../planning/chat.js";
@@ -31,7 +32,7 @@ import { loadPromptSet, type PromptSet } from "../prompts/load.js";
 import { evaluateBudgets, stopOnBreach } from "../run/budgets.js";
 import { selectComments } from "../run/comments.js";
 import { approveFollowUp, syncFollowUp } from "../run/follow-up.js";
-import { saveTriage, triageComments } from "../run/triage.js";
+import { loadFollowUpRequests, saveTriage, triageComments } from "../run/triage.js";
 import { lockRun } from "../run/lock.js";
 import { transition } from "../run/state.js";
 import { allDone, blockedTasks, eligibleTasks } from "../run/tasks.js";
@@ -278,9 +279,9 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
       return stopped;
     }
   }
-  if (active.stage === "triage" && config.followUp.enabled) {
+  if (active.stage === "triage") {
     const url = run.pullRequestUrl!;
-    const facts = await deps.prClient.facts(url, deps.repo);
+    const facts = config.followUp.enabled ? await deps.prClient.facts(url, deps.repo) : { state: "closed" as const };
     if (facts.state === "unreadable") throw new Error("could not read pull request comments");
     const comments = facts.state === "open" ? (await selectComments(facts, {
       handled: followUp.handled ?? [],
@@ -322,9 +323,32 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
     }
     saveTriage(store, run.id, [], []);
   }
+  if (active.stage === "build") {
+    const requests = loadFollowUpRequests(store, run.id);
+    if (requests.length) {
+      if (!checkPlanImmutable(run, ws.path).ok) {
+        return store.save(transition(run, "awaiting_human", clock(), { reason: "the approved plan changed before the follow-up build", resumeTo: "building" }));
+      }
+      // Re-enter the shared loop from a clean baseline so an interrupted implementation cannot invalidate the red check.
+      await stashInterrupted(ws, `follow-up of ${run.id}`);
+      const plan = makePlanner(run.plannerKind ?? "builtin", prompts, deps.openspecBin).load(ws.path, run.approval!.change);
+      const agent = (role: "coder" | "reviewer") => {
+        const { harness, model } = config.roles[role];
+        return { adapter: deps.adapters[harness], model };
+      };
+      const outcome = await buildFollowUp({
+        store, runId: run.id, workspace: ws, coder: agent("coder"), reviewer: agent("reviewer"),
+        budgets: config.budgets, log, retrySession: config.retrySession, prompts, evidenceDir: runFiles(store, run.id).evidence,
+        verifyTimeoutMs: deps.verifyTimeoutMs, stepTimeoutMs: deps.stepTimeoutMs, clock,
+      }, plan, requests);
+      if (outcome.status !== "done") return store.load(run.id);
+    }
+  }
   const stage = NEXT_ROUND_STAGE[active.stage];
-  const next = stage === "ship" ? transition(run, "shipping", now) : run;
-  store.save({ ...next, followUp: { ...followUp, active: { ...active, stage } } });
+  // The build loop may have recorded calls and attempts.
+  const latest = store.load(run.id);
+  const next = stage === "ship" ? transition(latest, "shipping", clock()) : latest;
+  store.save({ ...next, followUp: { ...latest.followUp!, active: { ...latest.followUp!.active!, stage } } });
 }
 
 function requireWorkspace(run: Run): NonNullable<Run["workspace"]> {

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { HarnessAdapter } from "../harness/types.js";
@@ -30,9 +30,10 @@ import { evaluateBudgets, recordCall, stopOnBreach } from "./budgets.js";
 import type { RunStore } from "./store.js";
 
 const fields = { id: z.string(), explanation: z.string().optional() };
+const fixDecision = z.strictObject({ ...fields, decision: z.literal("fix"), kind: z.enum(["behavior", "test", "other"]), request: z.string().max(1000).trim().min(1) });
 const answer = z.strictObject({
   comments: z.array(z.discriminatedUnion("decision", [
-    z.strictObject({ ...fields, decision: z.literal("fix"), kind: z.enum(["behavior", "test", "other"]), request: z.string().max(1000).trim().min(1) }),
+    fixDecision,
     z.strictObject({ ...fields, decision: z.literal("decline"), reason: z.enum(["already-done", "incorrect", "out-of-scope", "preference", "suspicious"]) }),
     z.strictObject({ ...fields, decision: z.literal("person") }),
     z.strictObject({ ...fields, decision: z.literal("none") }),
@@ -127,4 +128,13 @@ export function saveTriage(store: RunStore, runId: string, comments: readonly Pu
   const urls = new Map(comments.map(({ id, url }) => [id, url]));
   writeFileSync(`${file}.tmp`, JSON.stringify(decisions.map((decision) => ({ ...decision, url: urls.get(decision.id) }))), { mode: 0o600 });
   renameSync(`${file}.tmp`, file);
+}
+
+export type FollowUpRequest = Pick<z.infer<typeof fixDecision>, "kind" | "request">;
+
+export function loadFollowUpRequests(store: RunStore, runId: string): FollowUpRequest[] {
+  const file = join(store.dir(runId), "follow-up", "triage.json");
+  const saved = z.array(z.looseObject({ decision: z.string() })).parse(JSON.parse(readFileSync(file, "utf8")));
+  const request = fixDecision.pick({ kind: true, request: true }).strip();
+  return saved.filter((entry) => entry.decision === "fix").map((entry) => request.parse(entry));
 }

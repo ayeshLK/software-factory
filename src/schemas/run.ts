@@ -68,6 +68,7 @@ const FollowUpSchema = z.object({
     stage: z.enum(["sync", "merge", "triage", "build", "ship", "reply"]),
     attempts: z.number().int().nonnegative().default(0),
     roundLimit: z.literal(true).optional(),
+    reviewConcerns: z.array(z.string()).optional(),
   }).optional(),
 });
 
