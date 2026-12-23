@@ -56,7 +56,7 @@ describe("docs/configuration.md", () => {
   });
 
   it("documents each prompt the factory can assemble", () => {
-    for (const p of ["planner.openspec.md", "planner.builtin.md", "coder.md", "reviewer.verify.md", "reviewer.review.md", "publisher.md"]) expect(doc).toContain(p);
+    for (const p of ["planner.openspec.md", "planner.builtin.md", "coder.md", "reviewer.verify.md", "reviewer.review.md", "reviewer.triage.md", "publisher.md"]) expect(doc).toContain(p);
   });
 });
 

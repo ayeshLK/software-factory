@@ -55,11 +55,11 @@ export function defaultRegistry(): RoleRegistry {
   const reg = new RoleRegistry();
   reg.register({ name: "planner", agent: true, privileges: { default: "plan-write" }, writes: "plan-directory" });
   reg.register({ name: "coder", agent: true, privileges: { default: "workspace-write" }, writes: "anything-but-plan" });
-  // The reviewer writes acceptance tests in its verify phase, then only reads in its review phase.
+  // The reviewer writes acceptance tests in its verify phase, and only reads in the triage and review phases.
   reg.register({
     name: "reviewer",
     agent: true,
-    privileges: { default: "workspace-write", verify: "workspace-write", review: "read-only" },
+    privileges: { default: "workspace-write", verify: "workspace-write", review: "read-only", triage: "read-only" },
     writes: "tests",
   });
   // The publisher drafts the pull request text and nothing else: it cannot write, and the factory alone pushes and opens the PR.

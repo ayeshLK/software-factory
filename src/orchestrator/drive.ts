@@ -29,7 +29,9 @@ import { runPlanning } from "../planning/run.js";
 import { selectPlanner, type PlannerChoice } from "../planning/select.js";
 import { loadPromptSet, type PromptSet } from "../prompts/load.js";
 import { evaluateBudgets, stopOnBreach } from "../run/budgets.js";
+import { selectComments } from "../run/comments.js";
 import { approveFollowUp, syncFollowUp } from "../run/follow-up.js";
+import { saveTriage, triageComments } from "../run/triage.js";
 import { lockRun } from "../run/lock.js";
 import { transition } from "../run/state.js";
 import { allDone, blockedTasks, eligibleTasks } from "../run/tasks.js";
@@ -39,6 +41,7 @@ import type { Plan } from "../schemas/plan.js";
 import type { Run } from "../schemas/run.js";
 import { EventLog } from "../trace/log.js";
 import { runFiles } from "../trace/paths.js";
+import { checkPlanImmutable } from "../verify/approval.js";
 import { FACTORY_VERSION } from "../version.js";
 import { branchFingerprint, createWorkspace, discardUncommitted, reuseWorkspace, stashInterrupted } from "../workspace/git.js";
 import { resumeInWorkspace } from "../workspace/resume.js";
@@ -146,7 +149,7 @@ async function driveLocked(deps: DriveDeps, runId: string): Promise<Run> {
   for (;;) {
     const run = store.load(runId);
     if (run.followUp?.active && (run.state === "building" || run.state === "shipping")) {
-      const stopped = await advanceRound(store, run, ws, config.budgets, log, clock);
+      const stopped = await advanceRound(deps, run, ws, prompts, log, clock);
       if (stopped) return stopped;
       continue;
     }
@@ -253,11 +256,12 @@ const NEXT_ROUND_STAGE = {
 } as const;
 
 /** Checkpoint each stage before advancing to the next one. */
-async function advanceRound(store: RunStore, run: Run, ws: NonNullable<Run["workspace"]>, budgets: Config["budgets"], log: EventLog, clock: () => Date): Promise<Run | undefined> {
+async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["workspace"]>, prompts: PromptSet, log: EventLog, clock: () => Date): Promise<Run | undefined> {
+  const { store, config } = deps;
   const followUp = run.followUp!;
   const active = followUp.active!;
   const now = clock();
-  const breach = evaluateBudgets(run, budgets, now);
+  const breach = evaluateBudgets(run, config.budgets, now);
   if (breach) {
     const stopped = store.save(stopOnBreach(run, breach, now));
     log.append({ type: "follow-up.waiting", data: { budget: breach.kind } });
@@ -273,6 +277,50 @@ async function advanceRound(store: RunStore, run: Run, ws: NonNullable<Run["work
       log.append({ type: "follow-up.waiting", data: { stage: "sync" } });
       return stopped;
     }
+  }
+  if (active.stage === "triage" && config.followUp.enabled) {
+    const url = run.pullRequestUrl!;
+    const facts = await deps.prClient.facts(url, deps.repo);
+    if (facts.state === "unreadable") throw new Error("could not read pull request comments");
+    const comments = facts.state === "open" ? (await selectComments(facts, {
+      handled: followUp.handled ?? [],
+      self: facts.viewerLogin ?? "",
+      accept: config.followUp.comments,
+      permission: (login) => deps.prClient.permission(url, login, deps.repo),
+    })).slice(0, 20) : [];
+
+    if (comments.length) {
+      if (!checkPlanImmutable(run, ws.path).ok) {
+        return store.save(transition(run, "awaiting_human", clock(), { reason: "the approved plan changed before comment triage", resumeTo: "building" }));
+      }
+      const { harness, model } = config.roles.reviewer;
+      const plan = makePlanner(run.plannerKind ?? "builtin", prompts, deps.openspecBin).load(ws.path, run.approval!.change);
+      const result = await triageComments({
+        store, run, workspace: ws, plan, comments, agent: { adapter: deps.adapters[harness], model },
+        prompts, budgets: config.budgets, clock, log, stepTimeoutMs: deps.stepTimeoutMs,
+      });
+      if ("stopped" in result) return result.stopped;
+      const { decisions } = result;
+      saveTriage(store, run.id, comments, decisions);
+      const urls = new Map(comments.map(({ id, url }) => [id, url]));
+      const open = decisions.flatMap((decision) => {
+        const suspicious = decision.decision === "decline" && decision.reason === "suspicious";
+        if (decision.decision !== "person" && !suspicious) return [];
+        return [{ commentId: decision.id, url: urls.get(decision.id)!, ...(suspicious ? { suspicious: true as const } : {}) }];
+      });
+      const handled = decisions.filter(({ decision }) => decision !== "fix").map(({ id }) => id);
+      store.save({
+        ...store.load(run.id),
+        followUp: {
+          ...followUp,
+          handled: [...(followUp.handled ?? []), ...handled],
+          open: [...(followUp.open ?? []), ...open],
+          active: { ...active, stage: "build" },
+        },
+      });
+      return;
+    }
+    saveTriage(store, run.id, [], []);
   }
   const stage = NEXT_ROUND_STAGE[active.stage];
   const next = stage === "ship" ? transition(run, "shipping", now) : run;

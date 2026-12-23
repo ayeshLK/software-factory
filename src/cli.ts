@@ -341,6 +341,9 @@ function describe(store: RunStore, id: string, out: (s: string) => void): void {
   if (r.approval) out(`plan approved by ${r.approval.approvedBy}`);
   for (const t of r.tasks) out(`  ${t.id}  ${t.status.padEnd(11)} attempts ${t.attempts}`);
   if (r.pullRequestUrl) out(`pull request: ${r.pullRequestUrl}`);
+  for (const item of r.followUp?.open ?? []) {
+    out(`  ${item.suspicious ? "suspicious comment" : "comment left for a person"}: ${item.url}`);
+  }
   if (r.state === "done" && r.pullRequestUrl && r.plannerKind === "openspec" && !readEvents(runFiles(store, id).events).some((e) => e.type === "archive.pr")) {
     out(`plan not archived: once the pull request is merged, run \`software-factory archive-plan ${r.id}\``);
   }

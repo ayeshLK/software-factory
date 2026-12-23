@@ -46,6 +46,7 @@ export interface PullRequestThread {
 type ReadablePullRequestFacts = {
   state: "open" | "merged" | "closed";
   mergeable: "mergeable" | "conflicting" | "unknown";
+  viewerLogin?: string;
   threads: PullRequestThread[];
   reviews: PullRequestComment[];
   comments: PullRequestComment[];
@@ -174,6 +175,7 @@ const commentPage = page(commentNode);
 const threadCommentPage = page(commentNode.extend({ state: z.string().optional() }));
 const threadPage = page(z.object({ id: z.string(), isResolved: z.boolean(), comments: threadCommentPage }));
 const prPage = z.object({
+  viewer: z.object({ login: z.string() }).optional(),
   repository: z.object({ pullRequest: z.object({
     state: z.enum(["OPEN", "MERGED", "CLOSED"]),
     mergeable: z.enum(["MERGEABLE", "CONFLICTING", "UNKNOWN"]),
@@ -240,11 +242,13 @@ async function readFacts(url: string, cwd: string): Promise<ReadablePullRequestF
     }).join("\n");
     const variables = Object.fromEntries(pending.map((key) => [key, cursors[key]]));
     const data = await graphql(host, cwd, `query($owner: String!, $repo: String!, $number: Int!, ${definitions}) {
+      viewer { login }
       repository(owner: $owner, name: $repo) {
         pullRequest(number: $number) { state mergeable ${selections} }
       }
     }`, { owner, repo, number, ...variables });
-    const { repository: { pullRequest } } = decode(prPage, data);
+    const { viewer, repository: { pullRequest } } = decode(prPage, data);
+    if (viewer) facts.viewerLogin = viewer.login;
     facts.state = pullRequest.state.toLowerCase() as ReadablePullRequestFacts["state"];
     facts.mergeable = pullRequest.mergeable.toLowerCase() as ReadablePullRequestFacts["mergeable"];
     for (const key of pending) {
