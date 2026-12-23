@@ -80,7 +80,7 @@ export async function pushFollowUp(
     return store.save(transition(run, "awaiting_human", clock(), { reason, resumeTo: "shipping" }));
   };
   const finishPush = (commit: string) => {
-    checkpoint({ stage: "reply", pushing: undefined }, commit);
+    checkpoint({ stage: "reply", pushing: undefined, pushedCommit: commit }, commit);
     log.append({ type: "follow-up.push", data: { round: run.followUp!.rounds, commit } });
   };
 

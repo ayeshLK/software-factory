@@ -31,13 +31,14 @@ import type { RunStore } from "./store.js";
 
 const fields = { id: z.string(), explanation: z.string().optional() };
 const fixDecision = z.strictObject({ ...fields, decision: z.literal("fix"), kind: z.enum(["behavior", "test", "other"]), request: z.string().max(1000).trim().min(1) });
+const decisionSchema = z.discriminatedUnion("decision", [
+  fixDecision,
+  z.strictObject({ ...fields, decision: z.literal("decline"), reason: z.enum(["already-done", "incorrect", "out-of-scope", "preference", "suspicious"]) }),
+  z.strictObject({ ...fields, decision: z.literal("person") }),
+  z.strictObject({ ...fields, decision: z.literal("none") }),
+]);
 const answer = z.strictObject({
-  comments: z.array(z.discriminatedUnion("decision", [
-    fixDecision,
-    z.strictObject({ ...fields, decision: z.literal("decline"), reason: z.enum(["already-done", "incorrect", "out-of-scope", "preference", "suspicious"]) }),
-    z.strictObject({ ...fields, decision: z.literal("person") }),
-    z.strictObject({ ...fields, decision: z.literal("none") }),
-  ])),
+  comments: z.array(decisionSchema),
 });
 
 type Decision = OmitExplanation<z.infer<typeof answer>["comments"][number]>;
@@ -132,9 +133,12 @@ export function saveTriage(store: RunStore, runId: string, comments: readonly Pu
 
 export type FollowUpRequest = Pick<z.infer<typeof fixDecision>, "kind" | "request">;
 
-export function loadFollowUpRequests(store: RunStore, runId: string): FollowUpRequest[] {
+export function loadTriage(store: RunStore, runId: string): (Decision & { url: string })[] {
   const file = join(store.dir(runId), "follow-up", "triage.json");
-  const saved = z.array(z.looseObject({ decision: z.string() })).parse(JSON.parse(readFileSync(file, "utf8")));
-  const request = fixDecision.pick({ kind: true, request: true }).strip();
-  return saved.filter((entry) => entry.decision === "fix").map((entry) => request.parse(entry));
+  const saved = z.array(z.looseObject({ url: z.string() })).parse(JSON.parse(readFileSync(file, "utf8")));
+  return saved.map(({ url, ...decision }) => ({ ...decisionSchema.parse(decision), url }));
+}
+
+export function loadFollowUpRequests(store: RunStore, runId: string): FollowUpRequest[] {
+  return loadTriage(store, runId).flatMap((entry) => entry.decision === "fix" ? [{ kind: entry.kind, request: entry.request }] : []);
 }

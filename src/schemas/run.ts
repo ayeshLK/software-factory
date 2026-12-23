@@ -84,6 +84,8 @@ const FollowUpSchema = z.object({
     integrations: z.array(z.object({ before: z.string(), after: z.string() })).optional(),
     pendingIntegration: z.object({ before: z.string(), remote: z.string() }).optional(),
     pushing: z.string().optional(),
+    pushedCommit: z.string().optional(),
+    replied: z.array(z.string()).optional(),
   }).optional(),
 });
 

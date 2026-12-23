@@ -35,6 +35,7 @@ import { loadPromptSet, type PromptSet } from "../prompts/load.js";
 import { evaluateBudgets, stopOnBreach } from "../run/budgets.js";
 import { selectComments } from "../run/comments.js";
 import { approveFollowUp, checkFollowUpHead, fetchFollowUpHead, mergeFollowUpHead } from "../run/follow-up.js";
+import { replyToFollowUp } from "../run/follow-up-replies.js";
 import { loadFollowUpRequests, saveTriage, triageComments } from "../run/triage.js";
 import { lockRun } from "../run/lock.js";
 import { transition } from "../run/state.js";
@@ -263,6 +264,7 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
   const { store, config } = deps;
   const followUp = run.followUp!;
   const active = followUp.active!;
+  if (active.stage === "reply") return replyToFollowUp(deps, run, log, clock);
   const plan = () => makePlanner(run.plannerKind ?? "builtin", prompts, deps.openspecBin).load(ws.path, run.approval!.change);
   const agent = (role: "coder" | "reviewer") => {
     const { harness, model } = config.roles[role];
@@ -279,9 +281,6 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
     const stopped = store.save(stopOnBreach(run, breach, now));
     log.append({ type: "follow-up.waiting", data: { budget: breach.kind } });
     return stopped;
-  }
-  if (active.stage === "reply") {
-    return store.save({ ...transition(run, "done", now), followUp: { ...followUp, active: undefined } });
   }
   if (active.stage === "ship") return pushFollowUp(deps, run, ws, plan, log, clock, canAsk);
   if (active.stage === "sync") {
@@ -343,9 +342,13 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
           active: { ...active, stage: "build" },
         },
       });
+      const counts = { fix: 0, decline: 0, person: 0, none: 0 };
+      for (const { decision } of decisions) counts[decision]++;
+      log.append({ type: "follow-up.filter", data: { round: followUp.rounds, ...counts } });
       return;
     }
     saveTriage(store, run.id, [], []);
+    log.append({ type: "follow-up.filter", data: { round: followUp.rounds, fix: 0, decline: 0, person: 0, none: 0 } });
   }
   if (active.stage === "build") {
     if (!active.buildBase) {

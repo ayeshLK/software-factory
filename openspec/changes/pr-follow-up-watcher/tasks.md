@@ -15,7 +15,7 @@
 - [x] 2.5 Build the accepted requests through the shared loop, by request kind, using only the restated text. Verify with tests for the scenarios of "Fixes go through the coder-reviewer loop" and "The coder sees only restated requests".
 - [x] 2.6 Implement the base merge stage with conflicts resolved by the coder and, for tests, the reviewer, and update the base commit after the merge. Verify with tests on real git conflicts for the scenarios of "Base conflicts are resolved by a merge".
 - [x] 2.7 Implement the push: final checks, risk of the round's own changes, the policy with deferred approval and the pull request note, and bringing in commits pushed meanwhile. Verify with tests for the scenarios of "The final checks and policy guard every push" and for "Commit pushed during the round".
-- [ ] 2.8 Implement the factory-written replies and the trace events for a round. Verify with tests for the scenarios of "Each handled comment gets a factory-written reply", "Follow-up is traced as metadata" and "Follow-up never merges the pull request".
+- [x] 2.8 Implement the factory-written replies and the trace events for a round. Verify with tests for the scenarios of "Each handled comment gets a factory-written reply", "Follow-up is traced as metadata" and "Follow-up never merges the pull request".
 
 ## 3. The watcher and commands
 
