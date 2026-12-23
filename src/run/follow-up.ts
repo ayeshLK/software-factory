@@ -113,7 +113,12 @@ export function approveFollowUp(run: Run, now: Date): Run {
     followUp: {
       ...followUp,
       rounds: followUp.active.roundLimit ? 1 : followUp.rounds,
-      active: { ...followUp.active, attempts: 0, roundLimit: undefined },
+      active: {
+        ...followUp.active,
+        attempts: 0,
+        roundLimit: undefined,
+        ...(followUp.active.stage === "merge" ? { merge: undefined, conflictFiles: undefined } : {}),
+      },
     },
   };
 }

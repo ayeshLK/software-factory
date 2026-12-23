@@ -69,6 +69,12 @@ const FollowUpSchema = z.object({
     attempts: z.number().int().nonnegative().default(0),
     roundLimit: z.literal(true).optional(),
     reviewConcerns: z.array(z.string()).optional(),
+    merge: z.object({
+      head: z.string(),
+      base: z.string(),
+      tree: z.string().optional(),
+    }).optional(),
+    conflictFiles: z.array(z.string()).optional(),
   }).optional(),
 });
 

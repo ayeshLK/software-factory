@@ -20,7 +20,9 @@ import type { ApprovalChannel } from "../approval/channel.js";
 import type { HarnessAdapter } from "../harness/types.js";
 import { preflight, type AdapterSet } from "../harness/preflight.js";
 import { recordSessionExistence } from "../harness/session.js";
+import { mergeFollowUpBase } from "../pipeline/base-merge.js";
 import { buildFollowUp } from "../pipeline/follow-up.js";
+import type { WorkItemInput } from "../pipeline/loop.js";
 import { runTask } from "../pipeline/task.js";
 import { BuiltinPlanner } from "../planning/builtin.js";
 import type { ChatIO } from "../planning/chat.js";
@@ -150,7 +152,7 @@ async function driveLocked(deps: DriveDeps, runId: string): Promise<Run> {
   for (;;) {
     const run = store.load(runId);
     if (run.followUp?.active && (run.state === "building" || run.state === "shipping")) {
-      const stopped = await advanceRound(deps, run, ws, prompts, log, clock);
+      const stopped = await advanceRound(deps, run, requireWorkspace(run), prompts, log, clock);
       if (stopped) return stopped;
       continue;
     }
@@ -261,6 +263,16 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
   const { store, config } = deps;
   const followUp = run.followUp!;
   const active = followUp.active!;
+  const plan = () => makePlanner(run.plannerKind ?? "builtin", prompts, deps.openspecBin).load(ws.path, run.approval!.change);
+  const agent = (role: "coder" | "reviewer") => {
+    const { harness, model } = config.roles[role];
+    return { adapter: deps.adapters[harness], model };
+  };
+  const workItem: WorkItemInput = {
+    store, runId: run.id, workspace: ws, coder: agent("coder"), reviewer: agent("reviewer"),
+    budgets: config.budgets, log, retrySession: config.retrySession, prompts, evidenceDir: runFiles(store, run.id).evidence,
+    verifyTimeoutMs: deps.verifyTimeoutMs, stepTimeoutMs: deps.stepTimeoutMs, clock,
+  };
   const now = clock();
   const breach = evaluateBudgets(run, config.budgets, now);
   if (breach) {
@@ -279,6 +291,15 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
       return stopped;
     }
   }
+  if (active.stage === "merge" && config.followUp.enabled) {
+    const facts = active.merge ? undefined : await deps.prClient.facts(run.pullRequestUrl!, deps.repo);
+    if (facts?.state === "unreadable") throw new Error("could not read pull request mergeability");
+    if (active.merge || (facts?.state === "open" && facts.mergeable === "conflicting")) {
+      await mergeFollowUpBase(workItem, plan);
+      const latest = store.load(run.id);
+      return latest.state === "awaiting_human" ? latest : undefined;
+    }
+  }
   if (active.stage === "triage") {
     const url = run.pullRequestUrl!;
     const facts = config.followUp.enabled ? await deps.prClient.facts(url, deps.repo) : { state: "closed" as const };
@@ -295,9 +316,8 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
         return store.save(transition(run, "awaiting_human", clock(), { reason: "the approved plan changed before comment triage", resumeTo: "building" }));
       }
       const { harness, model } = config.roles.reviewer;
-      const plan = makePlanner(run.plannerKind ?? "builtin", prompts, deps.openspecBin).load(ws.path, run.approval!.change);
       const result = await triageComments({
-        store, run, workspace: ws, plan, comments, agent: { adapter: deps.adapters[harness], model },
+        store, run, workspace: ws, plan: plan(), comments, agent: { adapter: deps.adapters[harness], model },
         prompts, budgets: config.budgets, clock, log, stepTimeoutMs: deps.stepTimeoutMs,
       });
       if ("stopped" in result) return result.stopped;
@@ -331,16 +351,7 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
       }
       // Re-enter the shared loop from a clean baseline so an interrupted implementation cannot invalidate the red check.
       await stashInterrupted(ws, `follow-up of ${run.id}`);
-      const plan = makePlanner(run.plannerKind ?? "builtin", prompts, deps.openspecBin).load(ws.path, run.approval!.change);
-      const agent = (role: "coder" | "reviewer") => {
-        const { harness, model } = config.roles[role];
-        return { adapter: deps.adapters[harness], model };
-      };
-      const outcome = await buildFollowUp({
-        store, runId: run.id, workspace: ws, coder: agent("coder"), reviewer: agent("reviewer"),
-        budgets: config.budgets, log, retrySession: config.retrySession, prompts, evidenceDir: runFiles(store, run.id).evidence,
-        verifyTimeoutMs: deps.verifyTimeoutMs, stepTimeoutMs: deps.stepTimeoutMs, clock,
-      }, plan, requests);
+      const outcome = await buildFollowUp(workItem, plan(), requests);
       if (outcome.status !== "done") return store.load(run.id);
     }
   }

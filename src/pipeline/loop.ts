@@ -68,6 +68,12 @@ export interface WorkItem {
   claimsRequired: boolean;
   editTests?: boolean;
   skipCoder?: boolean;
+  merge?: {
+    resolve(step: (role: "coder" | "reviewer", prompt: string) => Promise<StepResult>, feedback?: string): Promise<{ reason: string; blocked?: boolean } | undefined>;
+    snapshot(): Promise<Awaited<ReturnType<typeof snapshot>>>;
+    reviewDiff(): Promise<string | undefined>;
+    abort(): Promise<void>;
+  };
   prompts: {
     verify(feedback?: string): string;
     code(acceptanceFiles: readonly string[], feedback?: string): string;
@@ -90,7 +96,7 @@ class StopRun extends Error {}
 /** Build and review one work item. Cancellation propagates without stopping or escalating the run. */
 export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise<TaskOutcome> {
   const { store, runId, workspace: ws, log, budgets, signal } = input;
-  const { id, plan } = item;
+  const { id, plan, merge } = item;
   signal?.throwIfAborted();
   const rules = input.rules ?? { planDir: "openspec" };
   const clock = input.clock ?? (() => new Date());
@@ -105,7 +111,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   const pinnedForPrompt = pinned.map((c) => c.command).join("; ");
   const verifyOptions = { timeoutMs: input.verifyTimeoutMs, signal };
   const claimOptions = item.claimsRequired ? {} : { required: [] };
-  const claimBaseline = initialRun.followUp?.active ? await git(ws.path, ["rev-parse", "HEAD"]) : undefined;
+  const claimBaseline = initialRun.followUp?.active && !merge ? await git(ws.path, ["rev-parse", "HEAD"]) : undefined;
   const baselineClaims = new Map<string, Set<string>>();
 
   async function traceTests(claims: ReadonlyMap<string, string[]>) {
@@ -126,7 +132,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     return checkTraceability(plan, claims, { ...claimOptions, judgeUnknown });
   }
 
-  const taskStart = await snapshot(ws.path);
+  const taskStart = merge ? new Map<string, string>() : await snapshot(ws.path);
   // Protected tests and their content. A null value means the reviewer deleted the file.
   const acceptance = new Map<string, string | null>();
   let needsTests = item.testsFirst || item.editTests;
@@ -192,6 +198,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   try {
     for (;;) {
       signal?.throwIfAborted();
+      await merge?.abort();
       const run = store.load(runId);
       const followUp = run.followUp;
       const active = followUp?.active;
@@ -210,6 +217,22 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         ? { ...run, followUp: { ...followUp, active: { ...active, attempts: attempt } } }
         : startAttempt(run, id));
       log.append({ type: "attempt", taskId: id, attempt, parent: lastFailureSeq });
+
+      if (merge) {
+        const failure = await merge.resolve((role, prompt) => role === "reviewer"
+          ? step(role, "merge-resolve", input.reviewer, "reviewer.verify", prompt, registry.privilegeFor(role, "verify"), attempt)
+          : step(role, "merge-resolve", input.coder, "coder", prompt, "workspace-write", attempt), codeFeedback);
+        signal?.throwIfAborted();
+        gate("merge-resolution", !failure, attempt, failure?.reason);
+        if (failure?.blocked) {
+          store.save(transition(store.load(runId), "awaiting_human", clock(), { reason: failure.reason, resumeTo: "building" }));
+          throw new StopRun(failure.reason);
+        }
+        if (failure) {
+          codeFeedback = failure.reason;
+          continue;
+        }
+      }
 
       // ── VERIFY: the reviewer writes acceptance tests that must fail before any implementation exists ──
       if (needsTests) {
@@ -318,9 +341,15 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       }
 
       // ── GREEN: the factory runs the pinned commands and reads the exit codes ──
+      const beforeChecks = await merge?.snapshot();
       const results = await runCommands(ws.path, pinned, verifyOptions);
-      const sinceTaskStart = changedBetween(taskStart, await snapshot(ws.path));
+      const sinceTaskStart = merge ? [] : changedBetween(taskStart, await snapshot(ws.path));
       const evaluation = evaluateVerification(results, sinceTaskStart, rules, { requireTestChanges: item.testsFirst });
+      if (merge && beforeChecks && changedBetween(beforeChecks, await merge.snapshot()).length) {
+        evaluation.ok = false;
+        evaluation.problems.push("A pinned command changed the merge resolution.");
+      }
+      signal?.throwIfAborted();
       const claims = readClaims(ws.path, sinceTaskStart.filter((p) => isTestFile(p, rules)));
       // Claims only here: when the commands fail, the failing output is the evidence, not a second "unverified" gate.
       const trace = await traceTests(claims);
@@ -328,7 +357,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       gate("verification", evaluation.ok, attempt, codeFeedback.slice(0, 300), { failing: results.filter((r) => !r.ok).length }, codeFeedback);
       gate("traceability", trace.ok, attempt, trace.problems.join("; ").slice(0, 300), { claimed: claims.size });
       if (!evaluation.ok || !trace.ok) {
-        if (item.skipCoder) {
+        if (item.skipCoder && !merge) {
           needsTests = true;
           testFeedback = codeFeedback;
         }
@@ -337,11 +366,17 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       codeFeedback = undefined;
 
       // ── REVIEW: read-only judgment of the diff ──
-      const diff = await diffForReview(ws);
-      const beforeReview = await snapshot(ws.path);
+      const diff = merge ? await merge.reviewDiff() : await diffForReview(ws);
+      if (diff === undefined) {
+        const reason = "the conflict resolutions are too large for the reviewer to see in full";
+        gate("review", false, attempt, reason);
+        store.save(transition(store.load(runId), "awaiting_human", clock(), { reason, resumeTo: "building" }));
+        throw new StopRun(reason);
+      }
+      const beforeReview = merge ? await merge.snapshot() : await snapshot(ws.path);
       const rev = await step("reviewer", "review", input.reviewer, "reviewer.review", item.prompts.review(diff), registry.privilegeFor("reviewer", "review"), attempt);
-      const reviewWrites = findViolations(noWrites, changedBetween(beforeReview, await snapshot(ws.path)), rules);
-      if (reviewWrites.length > 0) await revertPaths(ws, reviewWrites.map((v) => v.path), "index"); // back to the state that was reviewed
+      const reviewWrites = findViolations(noWrites, changedBetween(beforeReview, merge ? await merge.snapshot() : await snapshot(ws.path)), rules);
+      if (!merge && reviewWrites.length > 0) await revertPaths(ws, reviewWrites.map((v) => v.path), "index"); // back to the state that was reviewed
       signal?.throwIfAborted();
       const verdict = rev.ok && reviewWrites.length === 0 ? parseVerdict(rev.output) : undefined;
       if (!verdict || typeof verdict === "string") {
@@ -353,7 +388,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       gate("review", verdict.approve, attempt, verdict.comments.slice(0, 300), { concerns: verdict.concerns.length });
       if (!verdict.approve) {
         codeFeedback = `REVIEWER FEEDBACK:\n${verdict.comments || "(no comments)"}`;
-        if (item.skipCoder) {
+        if (item.skipCoder && !merge) {
           needsTests = true;
           testFeedback = codeFeedback;
         }
@@ -367,6 +402,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   } catch (e) {
     if (e instanceof StopRun) return { status: "stopped", reason: e.message };
     throw e;
+  } finally {
+    await merge?.abort();
   }
 }
 

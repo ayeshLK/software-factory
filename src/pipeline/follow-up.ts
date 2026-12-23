@@ -44,7 +44,8 @@ export function buildFollowUp(input: WorkItemInput, plan: Plan, requests: readon
       const run = input.store.load(input.runId);
       const followUp = run.followUp;
       if (followUp?.active) {
-        input.store.save({ ...run, followUp: { ...followUp, active: { ...followUp.active, reviewConcerns: concerns } } });
+        const reviewConcerns = [...new Set([...(followUp.active.reviewConcerns ?? []), ...concerns])];
+        input.store.save({ ...run, followUp: { ...followUp, active: { ...followUp.active, reviewConcerns } } });
       }
       return commit;
     },
