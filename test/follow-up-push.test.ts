@@ -16,7 +16,8 @@
 // commits pushed while the round was working. Rounds are entered with startFollowUp and driven by `resume`, which
 // never prompts inside a round: when a person is needed the run waits for `approve`.
 
-import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -267,19 +268,25 @@ describe("the policy guards every push", () => {
 describe("the final checks guard every push", () => {
   it("scenario: the-final-checks-and-policy-guard-every-push/final-checks-fail - nothing is pushed and the run waits for a person", async () => {
     const d = await setup({ request: "test" });
-    const flag = join(mkdtempSync(join(tmpdir(), "flag-")), "broken");
+    // A hex name needs no quoting where it is written into the generated test.
+    const flagName = `sf-flag-${randomBytes(8).toString("hex")}`;
+    const flag = join(tmpdir(), flagName);
     d.agents.write = (cwd) =>
-      put(cwd, "test/flag.test.js", `require("node:test")("flag", () => { require("node:assert").ok(!require("node:fs").existsSync(${JSON.stringify(flag)})); });\n`);
+      put(cwd, "test/flag.test.js", `require("node:test")("flag", () => { require("node:assert").ok(!require("node:fs").existsSync(require("node:path").join(require("node:os").tmpdir(), "${flagName}"))); });\n`);
     // The commands pass while the round is built, and fail from the review on.
     d.agents.review = () => writeFileSync(flag, "");
 
-    const after = await d.round();
+    try {
+      const after = await d.round();
 
-    expect(existsSync(flag)).toBe(true);
-    await d.expectWaiting(after);
-    expect(after.reason).toMatch(/final|check|test/i);
-    expect(d.asked()).toBe(0);
-    expect(d.log.read().filter((e) => e.gate === "final-verification").at(-1)?.ok).toBe(false);
+      expect(existsSync(flag)).toBe(true);
+      await d.expectWaiting(after);
+      expect(after.reason).toMatch(/final|check|test/i);
+      expect(d.asked()).toBe(0);
+      expect(d.log.read().filter((e) => e.gate === "final-verification").at(-1)?.ok).toBe(false);
+    } finally {
+      rmSync(flag, { force: true });
+    }
   });
 });
 

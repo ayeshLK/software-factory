@@ -154,7 +154,15 @@ async function setup(given: Given) {
 }
 
 /** What a reader of the page sees. */
-const visible = (body: string) => body.replace(/<!--[\s\S]*?-->/g, "").trim();
+const visible = (body: string) => {
+  let text = body;
+  // Strip until nothing changes, so removing one comment cannot leave the start of another behind.
+  for (let before = ""; before !== text;) {
+    before = text;
+    text = text.replace(/<!--[\s\S]*?-->/g, "");
+  }
+  return text.trim();
+};
 
 describe("each handled comment gets a factory-written reply", () => {
   it("scenario: each-handled-comment-gets-a-factory-written-reply/fixed-comment - the reply names the pushed commit, in the comment's thread", async () => {
