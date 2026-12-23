@@ -13,20 +13,31 @@
 // limitations under the License.
 
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { lockDirectory, LockBusyError, processExists } from "../run/lock.js";
 
+function entryPath(home: string, repo: string, runId: string): string {
+  const key = createHash("sha256").update(JSON.stringify({ repo, runId })).digest("hex");
+  return join(home, "watch", "runs", `${key}.json`);
+}
+
+export function isEnrolled(home: string, repo: string, runId: string): boolean {
+  return existsSync(entryPath(home, repo, runId));
+}
+
+export function removeEnrolment(home: string, repo: string, runId: string): void {
+  rmSync(entryPath(home, repo, runId), { force: true });
+}
+
 export function enrolRun(home: string, repo: string, runId: string): void {
-  const entry = JSON.stringify({ repo, runId });
-  const key = createHash("sha256").update(entry).digest("hex");
-  const dir = join(home, "watch", "runs");
-  const temporary = join(dir, `${key}.${randomUUID()}.tmp`);
-  mkdirSync(dir, { recursive: true });
+  const file = entryPath(home, repo, runId);
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  mkdirSync(join(home, "watch", "runs"), { recursive: true });
   try {
-    writeFileSync(temporary, entry + "\n", { mode: 0o600, flag: "wx" });
-    renameSync(temporary, join(dir, `${key}.json`));
+    writeFileSync(temporary, JSON.stringify({ repo, runId }) + "\n", { mode: 0o600, flag: "wx" });
+    renameSync(temporary, file);
   } finally {
     rmSync(temporary, { force: true });
   }

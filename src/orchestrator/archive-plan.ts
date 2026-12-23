@@ -17,9 +17,12 @@ import { recordDecision, type ApprovalDecision } from "../approval/channel.js";
 import { collectApprovals, collectDiffFacts } from "../approval/ship-gate.js";
 import { computeRisk, effectiveRisk } from "../approval/risk.js";
 import { OpenSpecPlanner } from "../planning/openspec.js";
+import { finishClosedFollowUp } from "../run/follow-up.js";
+import { lockRun } from "../run/lock.js";
 import { EventLog } from "../trace/log.js";
 import { runFiles } from "../trace/paths.js";
 import { FACTORY_VERSION } from "../version.js";
+import { removeEnrolment } from "../watch/registry.js";
 import { commitIfDirty, createWorkspace, git, GitError } from "../workspace/git.js";
 import { openPullRequest } from "../workspace/ship.js";
 import type { DriveDeps } from "./drive.js";
@@ -51,28 +54,42 @@ async function archivedCopyAt(repo: string, ref: string, change: string): Promis
 
 /**
  * Archive a run's plan after its pull request has merged: on a fresh branch from the fetched base, with a pull
- * request of its own that goes through the approval policy like any other. Never merges, and does not touch the
- * run's state: `done` still means the first pull request was opened.
+ * request of its own that goes through the approval policy like any other.
  */
 export async function archivePlan(deps: DriveDeps, runId: string): Promise<ArchivePlanResult> {
+  const lock = lockRun(deps.store, runId);
+  try {
+    return await archivePlanLocked(deps, runId);
+  } finally {
+    lock.release();
+  }
+}
+
+async function archivePlanLocked(deps: DriveDeps, runId: string): Promise<ArchivePlanResult> {
   const { store, config, repo } = deps;
   const out = deps.out ?? (() => {});
   const clock = deps.clock ?? (() => new Date());
   const run = store.load(runId);
-  if (run.state !== "done") throw new ArchivePlanError(`run ${runId} is ${run.state}; only a done run's plan can be archived`);
+  const waiting = run.state === "awaiting_human" && run.followUp?.active !== undefined;
+  if (run.state !== "done" && !waiting) throw new ArchivePlanError(`run ${runId} is ${run.state}; only a done run's plan can be archived`);
   if (!run.pullRequestUrl) throw new ArchivePlanError(`run ${runId} has no pull request (the repository had no remote), so there is no merge to wait for`);
   if (!run.change || !run.workspace) throw new ArchivePlanError(`run ${runId} has no recorded plan or workspace`);
   const { change, workspace } = run;
 
-  if ((run.plannerKind ?? "builtin") === "builtin") {
+  if (waiting || run.plannerKind === "openspec") {
+    const pr = await deps.prClient.state(run.pullRequestUrl, repo);
+    if (pr.state === "unreadable") throw new ArchivePlanError(`cannot tell whether ${run.pullRequestUrl} is merged: ${pr.reason}`);
+    if (pr.state === "open") throw new ArchivePlanError(`the pull request is still open (${run.pullRequestUrl}); merge it first, then run archive-plan again`);
+    if (waiting) {
+      removeEnrolment(deps.home, repo, runId);
+      store.save(finishClosedFollowUp(run, clock()));
+    }
+    if (pr.state === "closed") throw new ArchivePlanError(`the pull request was closed without merging (${run.pullRequestUrl}); there is nothing to archive`);
+  }
+  if (run.plannerKind !== "openspec") {
     out("nothing to archive: the built-in planner keeps the plan as a record");
     return { status: "nothing_to_archive" };
   }
-
-  const pr = await deps.prClient.state(run.pullRequestUrl, repo);
-  if (pr.state === "unreadable") throw new ArchivePlanError(`cannot tell whether ${run.pullRequestUrl} is merged: ${pr.reason}`);
-  if (pr.state === "open") throw new ArchivePlanError(`the pull request is still open (${run.pullRequestUrl}); merge it first, then run archive-plan again`);
-  if (pr.state === "closed") throw new ArchivePlanError(`the pull request was closed without merging (${run.pullRequestUrl}); there is nothing to archive`);
 
   const base = workspace.baseBranch;
   await git(repo, ["fetch", "-q", "origin", base]);

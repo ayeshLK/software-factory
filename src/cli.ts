@@ -39,6 +39,7 @@ import { renderSuggestions, suggest } from "./trace/suggest.js";
 import { FACTORY_VERSION } from "./version.js";
 import { factoryDir, git } from "./workspace/git.js";
 import { archivePlan } from "./orchestrator/archive-plan.js";
+import { isEnrolled } from "./watch/registry.js";
 import { watchRuns } from "./watch/watcher.js";
 import { GhPullRequestClient, type PullRequestClient } from "./workspace/ship.js";
 
@@ -236,12 +237,21 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         return 0;
       }
       case "reject": {
-        const run = rejectRun(store, needRun(), values.reason ?? "no reason given");
-        out(`run ${run.id} rejected: ${run.reason}`);
+        const reason = values.reason ?? "no reason given";
+        const { run, savedRef, stashed } = await rejectRun({ store, home, repo }, needRun(), reason);
+        if (run.state === "done") {
+          out(`follow-up round for run ${run.id} rejected (${reason}). The run is done.`);
+          if (savedRef) out(`Unpushed commits are saved at ${savedRef}.`);
+          if (stashed) out("Uncommitted changes were stashed. Find them with `git stash list`.");
+        } else out(`run ${run.id} rejected: ${run.reason}`);
         return 0;
       }
       case "status": {
-        if (positionals[0]) return describe(store, needRun(), out), 0;
+        if (positionals[0]) {
+          const id = needRun();
+          describe(store, id, isEnrolled(home, repo, id), out);
+          return 0;
+        }
         const ids = store.list();
         if (ids.length === 0) out("no runs yet");
         for (const id of ids) {
@@ -351,7 +361,7 @@ function redaction(opts: ResolveOptions, env: CliEnv) {
   return { patterns: config?.trace.redactPatterns, envNames: config?.trace.redactEnv, env: env.parentEnv };
 }
 
-function describe(store: RunStore, id: string, out: (s: string) => void): void {
+function describe(store: RunStore, id: string, watched: boolean, out: (s: string) => void): void {
   const r = store.load(id);
   out(`run ${r.id}: ${r.state}${r.reason ? ` (${r.reason})` : ""}`);
   if (r.idea) out(`request: ${r.idea}`);
@@ -359,6 +369,7 @@ function describe(store: RunStore, id: string, out: (s: string) => void): void {
   if (r.approval) out(`plan approved by ${r.approval.approvedBy}`);
   for (const t of r.tasks) out(`  ${t.id}  ${t.status.padEnd(11)} attempts ${t.attempts}`);
   if (r.pullRequestUrl) out(`pull request: ${r.pullRequestUrl}`);
+  out(`follow-up rounds: ${r.followUp?.rounds ?? 0} (${watched ? "watched" : "not watched"})`);
   for (const item of r.followUp?.open ?? []) {
     out(`  ${item.suspicious ? "suspicious comment" : "comment left for a person"}: ${item.url}`);
   }

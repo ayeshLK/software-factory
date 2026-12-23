@@ -48,7 +48,7 @@ import { EventLog } from "../trace/log.js";
 import { runFiles } from "../trace/paths.js";
 import { checkPlanImmutable } from "../verify/approval.js";
 import { FACTORY_VERSION } from "../version.js";
-import { enrolRun, watcherRunning } from "../watch/registry.js";
+import { enrolRun, isEnrolled, removeEnrolment, watcherRunning } from "../watch/registry.js";
 import { branchFingerprint, createWorkspace, discardUncommitted, git, reuseWorkspace, stashInterrupted } from "../workspace/git.js";
 import { resumeInWorkspace } from "../workspace/resume.js";
 import { PullRequestReadError, type PullRequestClient } from "../workspace/ship.js";
@@ -150,6 +150,7 @@ export async function checkWatchedRun(deps: DriveDeps, runId: string): Promise<"
   const clock = deps.clock ?? (() => new Date());
   const lock = lockRun(store, runId);
   try {
+    if (!isEnrolled(deps.home, repo, runId)) return "remove";
     let run = store.load(runId);
     const url = run.pullRequestUrl;
     if (!url) return "remove";
@@ -546,14 +547,45 @@ export async function unchangedSinceBlocked(deps: Pick<DriveDeps, "store">, run:
   return ws !== undefined && (await branchFingerprint(ws.path)) === recorded;
 }
 
-/** A person gives up on a run that stopped for them. The branch and the trace stay in place. */
-export function rejectRun(store: RunStore, runId: string, reason: string, now: Date = new Date()): Run {
+/** A person gives up on a run or follow-up round that stopped for them. */
+export async function rejectRun(
+  { store, home, repo }: Pick<DriveDeps, "store" | "home" | "repo">,
+  runId: string, reason: string, now: Date = new Date(),
+): Promise<{ run: Run; savedRef?: string; stashed?: boolean }> {
   const lock = lockRun(store, runId);
   try {
     const run = store.load(runId);
     if (run.state !== "awaiting_human") throw new Error(`run ${runId} is ${run.state}; only a run waiting for a person can be rejected`);
-    if (run.followUp?.active) throw new Error(`run ${runId} has an active follow-up round; follow-up rejection is unavailable`);
-    return store.save({ ...run, state: "failed", reason: `rejected by a person: ${reason}`, resumeTo: undefined, updatedAt: now.toISOString() });
+    const followUp = run.followUp;
+    if (!followUp?.active) {
+      return { run: store.save({ ...run, state: "failed", reason: `rejected by a person: ${reason}`, resumeTo: undefined }) };
+    }
+    let savedRef: string | undefined;
+    let stashed = false;
+    if (!followUp.active.roundLimit) {
+      if (!run.workspace || !followUp.lastPushedCommit) throw new Error(`run ${runId} has no recorded workspace or last pushed commit`);
+      const ws = await reuseWorkspace(run.workspace);
+      const head = await git(ws.path, ["rev-parse", "HEAD"]);
+      const { active } = followUp;
+      const remote = active.pushedCommit ?? active.pendingIntegration?.remote ?? active.remoteHead ?? followUp.lastPushedCommit;
+      const pushed = await git(ws.path, ["merge-base", head, remote]);
+      const ref = `refs/factory/${runId}/round-${followUp.rounds}`;
+      // Git cannot stash unmerged entries. Stage their current contents without committing the merge.
+      if (await git(ws.path, ["ls-files", "--unmerged"])) await git(ws.path, ["add", "-u"]);
+      stashed = await stashInterrupted(ws, `rejected round ${followUp.rounds} of ${runId}`);
+      const mergeHead = await git(ws.path, ["rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"]);
+      if (existsSync(mergeHead)) await git(ws.path, ["merge", "--quit"]);
+      if (head !== pushed) {
+        await git(ws.path, ["update-ref", ref, head]);
+        await git(ws.path, ["reset", "--keep", pushed]);
+        savedRef = ref;
+      } else if (await git(ws.path, ["rev-parse", "--verify", "-q", ref]).catch(() => "")) {
+        // A previous rejection saved the commit before it was interrupted.
+        savedRef = ref;
+      }
+    }
+    removeEnrolment(home, repo, runId);
+    return { run: store.save(finishClosedFollowUp(run, now)), savedRef, stashed };
   } finally {
     lock.release();
   }
