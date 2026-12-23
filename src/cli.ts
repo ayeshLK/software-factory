@@ -159,9 +159,10 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
     }
     const repo = await repoRoot(resolve(env.cwd, values.repo ?? "."));
     const penv = env.parentEnv ?? process.env;
+    const home = factoryHome(penv);
     const explicitConfig = values.config ? resolve(repo, values.config) : undefined;
     const resolveOpts = { repo, configFile: explicitConfig, env: penv };
-    const userPromptDir = env.userPromptDir ?? join(factoryHome(penv), "prompts");
+    const userPromptDir = env.userPromptDir ?? join(home, "prompts");
     const store = new RunStore(join(await factoryDir(repo), "runs"));
     const needRun = (): string => {
       const id = positionals[0];
@@ -171,7 +172,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
     };
     const deps = (resolved = resolveConfig(resolveOpts)): DriveDeps => {
       return {
-        repo, store, config: resolved.config, loosened: resolved.loosened, adapters: env.adapters ?? defaultAdapters(),
+        repo, home, store, config: resolved.config, loosened: resolved.loosened, adapters: env.adapters ?? defaultAdapters(),
         channel: env.channel ?? new CliChannel({ input: env.stdin as NodeJS.ReadableStream & import("node:stream").Readable, output: env.stdout as unknown as import("node:stream").Writable }),
         prClient: env.prClient ?? new GhPullRequestClient(), out, terminal: env.terminal, userPromptDir, verifyTimeoutMs: env.verifyTimeoutMs,
         openPlanningChat: () => openTerminalChat(env.stdin, env.stdout),
@@ -180,7 +181,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
 
     switch (command) {
       case "init": {
-        const target = values.user ? join(factoryHome(penv), "config.json") : (explicitConfig ?? join(repo, PROJECT_DIR, "config.json"));
+        const target = values.user ? join(home, "config.json") : (explicitConfig ?? join(repo, PROJECT_DIR, "config.json"));
         if (existsSync(target)) throw new UsageError(`${target} already exists; it is not overwritten`);
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, JSON.stringify(STARTER_CONFIG, null, 2) + "\n");

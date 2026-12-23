@@ -48,6 +48,7 @@ import { EventLog } from "../trace/log.js";
 import { runFiles } from "../trace/paths.js";
 import { checkPlanImmutable } from "../verify/approval.js";
 import { FACTORY_VERSION } from "../version.js";
+import { enrolRun, watcherRunning } from "../watch/registry.js";
 import { branchFingerprint, createWorkspace, discardUncommitted, git, reuseWorkspace, stashInterrupted } from "../workspace/git.js";
 import { resumeInWorkspace } from "../workspace/resume.js";
 import type { PullRequestClient } from "../workspace/ship.js";
@@ -55,6 +56,7 @@ import type { PullRequestClient } from "../workspace/ship.js";
 export interface DriveDeps {
   /** The repository root the run works on. Configuration and project prompts are read from here, never from the run's branch. */
   repo: string;
+  home: string;
   store: RunStore;
   config: Config;
   adapters: AdapterSet;
@@ -406,6 +408,14 @@ async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullab
   switch (result.status) {
     case "pr_opened":
       out(`pull request opened (${result.risk} risk, ${result.action}): ${result.url}${result.note ? `\n${result.note}` : ""}\nThe factory does not merge it; review and merge it yourself.`);
+      if (deps.config.followUp.enabled) {
+        try {
+          enrolRun(deps.home, deps.repo, runId);
+          if (!watcherRunning(deps.home)) out("Run `software-factory watch` to start watching for follow-up work.");
+        } catch (error) {
+          out(`Could not set up follow-up watching for run ${runId}: ${(error as Error).message}`);
+        }
+      }
       return finish(deps, runId, log);
     case "no_remote":
       out(`${result.message}`);
