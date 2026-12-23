@@ -28,7 +28,7 @@ import type { EventLog } from "../trace/log.js";
 import { checkPlanImmutable, restoreApprovedPlan } from "../verify/approval.js";
 import { runCommands } from "../verify/commands.js";
 import { evaluateVerification, failureFeedback } from "../verify/evaluate.js";
-import { checkTraceability, parseClaims, readClaims } from "../verify/traceability.js";
+import { checkTraceability, listTestFiles, parseClaims, readClaims } from "../verify/traceability.js";
 import { diffForReview, git, revertPaths } from "../workspace/git.js";
 import { assemble } from "../prompts/assemble.js";
 import type { PromptKey } from "../prompts/core.js";
@@ -66,6 +66,8 @@ export interface WorkItem {
   plan: Plan;
   testsFirst: boolean;
   claimsRequired: boolean;
+  /** Scenarios this item must prove: every one needs a claiming test in the working tree before the coder runs. */
+  covered?: readonly string[];
   editTests?: boolean;
   skipCoder?: boolean;
   merge?: {
@@ -253,11 +255,14 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         const tests = changedBetween(taskStart, await snapshot(ws.path)).filter((p) => isTestFile(p, rules));
         const claims = readClaims(ws.path, tests);
         const trace = await traceTests(claims);
-        if (tests.length === 0 || !trace.ok) {
-          testFeedback = tests.length === 0 ? "No test files were written." : trace.problems.join("\n");
-          gate("acceptance-tests-valid", false, attempt, testFeedback);
-          continue;
+        const problems = tests.length === 0 ? ["No test files were written."] : [...trace.problems];
+        if (item.covered && item.covered.length > 0) {
+          const workingTreeClaims = readClaims(ws.path, await listTestFiles(ws.path, rules));
+          const missing = item.covered.filter((id) => !workingTreeClaims.has(id));
+          if (missing.length > 0) problems.push(`scenarios not claimed by any test: ${missing.join(", ")}`);
         }
+        testFeedback = problems.join("\n");
+        if (!gate("acceptance-tests-valid", problems.length === 0, attempt, testFeedback)) continue;
         if (item.testsFirst) {
           const red = await runCommands(ws.path, pinned, verifyOptions);
           if (red.every((r) => r.ok)) {

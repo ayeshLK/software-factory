@@ -14,6 +14,7 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { coveredScenarios } from "../planning/coverage.js";
 import { changeDir } from "../planning/planner.js";
 import { markTaskDone } from "../planning/tasks.js";
 import { changedBetween, snapshot } from "../roles/privilege.js";
@@ -54,6 +55,7 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
       plan,
       testsFirst: true,
       claimsRequired: true,
+      covered: coveredScenarios(plan, task),
       prompts: {
         verify: (feedback) => verifyPrompt(plan, task, feedback),
         code: (files, feedback) => codePrompt(plan, task, files, pinned, feedback),

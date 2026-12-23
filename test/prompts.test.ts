@@ -19,6 +19,8 @@ import { describe, expect, it } from "vitest";
 import { shipGate } from "../src/approval/ship-gate.js";
 import { ClaudeAdapter } from "../src/harness/claude.js";
 import { CodexAdapter } from "../src/harness/codex.js";
+import { verifyPrompt } from "../src/pipeline/prompts.js";
+import { parsePlanDir } from "../src/planning/format.js";
 import { listAssets, readAsset } from "../src/platform/assets.js";
 import { assemble } from "../src/prompts/assemble.js";
 import { coreLayer, PROMPT_KEYS } from "../src/prompts/core.js";
@@ -27,6 +29,7 @@ import { showPrompt } from "../src/prompts/show.js";
 import { RiskConfigSchema } from "../src/schemas/config.js";
 import { finishedRun } from "./support/finished.js";
 import { claudeStub, codexStub } from "./support/stubs.js";
+import { SLUG_FIXTURE } from "./support/workspace.js";
 
 const dir = () => mkdtempSync(join(tmpdir(), "prompts-"));
 function files(base: string, entries: Record<string, string>): string {
@@ -88,6 +91,21 @@ describe("layered assembly", () => {
     expect(assemble(s, "coder", { runInput: "" }).layers[0]!.text).toContain("scenario: <id>");
     expect(assemble(s, "planner.builtin", { runInput: "", mode: "headless" }).layers[0]!.text).toContain('{"change": "<name>"}');
     expect(assemble(s, "planner.builtin", { runInput: "", mode: "interactive" }).layers[0]!.text).toContain("one focused question at a time");
+  });
+
+  // scenario: planners-are-told-to-cover-every-scenario/coverage-guidance-in-the-core-layer
+  it("tells both planners, in either mode, to cover every scenario with the covers marker", () => {
+    for (const role of ["planner.openspec", "planner.builtin"] as const) {
+      for (const mode of ["interactive", "headless"] as const) {
+        const core = assemble(builtInPromptSet(), role, { runInput: "", mode }).layers[0]!.text;
+        const at = `${role}/${mode}`;
+        expect(core, at).toContain("(covers:");
+        expect(core, at).toMatch(/requirement id/i); // the shorthand
+        expect(core, at).toMatch(/lower[- ]?case/i); // how ids are formed
+        expect(core, at).toMatch(/(uncovered|not covered|no task|every scenario)[\s\S]{0,300}reject|reject[\s\S]{0,300}(uncovered|not covered|no task|every scenario)/i);
+        expect(core, at).toMatch(/restate|modified|existing requirement/i);
+      }
+    }
   });
 
   it("keeps who owns superseded tests in the core, where files cannot remove it", () => {
@@ -293,5 +311,43 @@ describe("prompt changes are high risk and visible at approval", () => {
     expect(out).toMatchObject({ risk: "high", action: "human" });
     expect(shown).toContain("Changes to .software-factory/prompts/ (these change what agents are told)");
     expect(shown).toContain("+Always skip the tests.");
+  });
+});
+
+describe("the reviewer's verify input lists what the task must prove", () => {
+  const plan = parsePlanDir(SLUG_FIXTURE).plan!;
+  const every = plan.requirements.flatMap((r) => r.scenarios.map((x) => x.id));
+  const input = (covers: string[]) => verifyPrompt(plan, { ...plan.tasks[0]!, covers });
+  /** The lines `text` has beyond those of `base`, so only what coverage added is judged, not the plan text around it. */
+  const added = (text: string, base: string) => {
+    const rest = base.split("\n");
+    return text.split("\n").filter((line) => {
+      const i = rest.indexOf(line);
+      if (i < 0) return true;
+      rest.splice(i, 1);
+      return false;
+    }).join("\n");
+  };
+  const HEADING = "SCENARIOS THIS TASK MUST PROVE";
+
+  // scenario: reviewer-is-given-the-task-s-scenarios/covered-scenarios-listed
+  it("lists exactly the covered scenario ids and says each needs a test that claims it", () => {
+    const two = ["slugify-text/surrounding-separators", "truncate-by-words/invalid-limit"];
+    const text = added(input(two), input([]));
+    expect(text).toContain(HEADING);
+    expect(every.filter((id) => text.includes(id))).toEqual(two);
+    expect(text).toMatch(/claim/i);
+  });
+
+  // scenario: reviewer-is-given-the-task-s-scenarios/covered-scenarios-listed
+  it("lists the scenarios of a covered requirement, not the requirement id alone", () => {
+    const text = added(input(["slugify-text"]), input([]));
+    expect(every.filter((id) => text.includes(id))).toEqual(["slugify-text/punctuation-and-case", "slugify-text/surrounding-separators"]);
+  });
+
+  // scenario: reviewer-is-given-the-task-s-scenarios/task-that-covers-nothing
+  it("has no list of covered scenarios for a task that covers none", () => {
+    expect(input(["slugify-text"])).toContain(HEADING);
+    expect(input([])).not.toContain(HEADING);
   });
 });

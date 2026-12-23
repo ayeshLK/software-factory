@@ -14,19 +14,22 @@
 // limitations under the License.
 
 import { once } from "node:events";
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { pathToFileURL } from "node:url";
-import { CliChannel, type ApprovalChannel } from "./approval/channel.js";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { CliChannel, NoPromptChannel, type ApprovalChannel } from "./approval/channel.js";
 import { ConfigError, factoryHome, PROJECT_DIR, resolveConfig, type ResolveOptions } from "./config/load.js";
 import { startControlPlane } from "./control-plane/server.js";
 import { defaultAdapters, type AdapterSet } from "./harness/preflight.js";
-import { approveAndContinue, rejectRun, resumeRun, startRun, StartError, type DriveDeps } from "./orchestrator/drive.js";
+import { approveAndContinue, rejectFollowUpRound, rejectRun, resumeRun, startRun, StartError, type DriveDeps } from "./orchestrator/drive.js";
 import { openTerminalChat } from "./planning/terminal-chat.js";
+import { startBackground } from "./platform/index.js";
 import { HARNESS_VARIANTS } from "./prompts/core.js";
 import { loadPromptSet, PromptError, type Harness } from "./prompts/load.js";
 import { showPrompt } from "./prompts/show.js";
+import { acquireRunLock, RunBusyError } from "./run/lock.js";
 import { reopenRun, budgetStopKind } from "./run/reopen.js";
 import { RunStore } from "./run/store.js";
 import type { Config } from "./schemas/config.js";
@@ -56,7 +59,7 @@ interface Command {
 export const COMMANDS: Command[] = [
   { name: "init", usage: "init [--user]", summary: "Write a starter .software-factory/config.json, or with --user ~/.software-factory/config.json (never overwrites).", example: "init" },
   { name: "run", usage: "run \"<request>\" [--interactive|--headless] [--planning-ui chat|native] [--planner openspec|builtin] [--base <branch>] [--probe]", summary: "Plan, build, verify, review and open a pull request for a request.", example: "run \"add a slugify helper\"" },
-  { name: "resume", usage: "resume <run>", summary: "Continue a run that was interrupted.", example: "resume <run>" },
+  { name: "resume", usage: "resume <run> [--no-prompt]", summary: "Continue an interrupted run. Use --no-prompt for headless planning and to leave plan and ship approvals pending.", example: "resume <run>" },
   { name: "watch", usage: "watch [--once]", summary: "Check enrolled pull requests across repositories for follow-up work.", example: "watch --once" },
   { name: "status", usage: "status [<run>]", summary: "Show one run, or list all runs.", example: "status" },
   { name: "approve", usage: "approve <run>", summary: "Let a run that stopped for a person continue (retries are renewed).", example: "approve <run>" },
@@ -67,7 +70,7 @@ export const COMMANDS: Command[] = [
   { name: "archive-plan", usage: "archive-plan <run>", summary: "After the run's pull request has merged, archive its OpenSpec plan on a fresh branch and open a pull request for it.", example: "archive-plan <run>" },
   { name: "archive", usage: "archive <run> [--include-sessions]", summary: "Keep a redacted copy of a finished run under the factory directory.", example: "archive <run>" },
   { name: "report", usage: "report [<run>] [--all] [--suggest]", summary: "A run's timeline, or first-pass rate, failures per gate and cost across runs with optional tuning suggestions.", example: "report --all" },
-  { name: "serve", usage: "serve [--port <n>]", summary: "Serve a read-only dashboard on loopback (default port 7420).", example: "serve --port 0" },
+  { name: "serve", usage: "serve [--port <n>]", summary: "Serve a dashboard on loopback (default port 7420).", example: "serve --port 0" },
 ];
 
 export function helpText(): string {
@@ -155,7 +158,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       if (!/^\d+$/.test(port) || Number(port) > 65535) throw new UsageError("--port must be an integer from 0 to 65535");
       const repo = await repoRoot(resolve(env.cwd, values.repo ?? "."));
       const store = new RunStore(join(await factoryDir(repo), "runs"));
-      await serve(store, Number(port), out, env.signal);
+      await serve(repo, store, Number(port), out, env.signal);
       return 0;
     }
     const { values, positionals } = parseArgs({
@@ -166,6 +169,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         "planning-ui": { type: "string" },
         probe: { type: "boolean" }, reason: { type: "string" }, out: { type: "string" }, "include-sessions": { type: "boolean" }, all: { type: "boolean" },
         ...(command === "report" ? { suggest: { type: "boolean" } as const } : {}),
+        ...(command === "resume" ? { "no-prompt": { type: "boolean" } as const } : {}),
         harness: { type: "string" }, "project-dir": { type: "string" }, "user-dir": { type: "string" }, user: { type: "boolean" },
       },
     });
@@ -225,10 +229,16 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         });
         return summarize(run, out);
       }
-      case "resume":
-        return summarize(await resumeRun(deps(), needRun()), out);
+      case "resume": {
+        const runDeps = deps();
+        if (values["no-prompt"]) {
+          runDeps.channel = new NoPromptChannel();
+          runDeps.terminal = false;
+        }
+        return summarize(await resumeRun(runDeps, needRun()), out);
+      }
       case "approve":
-        return summarize(await approveAndContinue(deps(), needRun()), out);
+        return summarize(await approveAndContinue(deps(), needRun(), { by: userInfo().username, via: "cli" }), out);
       case "reopen": {
         const id = needRun();
         const files = runFiles(store, id);
@@ -237,14 +247,24 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         return 0;
       }
       case "reject": {
-        const reason = values.reason ?? "no reason given";
-        const { run, savedRef, stashed } = await rejectRun({ store, home, repo }, needRun(), reason);
-        if (run.state === "done") {
-          out(`follow-up round for run ${run.id} rejected (${reason}). The run is done.`);
-          if (savedRef) out(`Unpushed commits are saved at ${savedRef}.`);
-          if (stashed) out("Uncommitted changes were stashed. Find them with `git stash list`.");
-        } else out(`run ${run.id} rejected: ${run.reason}`);
-        return 0;
+        const runId = needRun();
+        const release = acquireRunLock(store, runId, "cli");
+        try {
+          const reason = values.reason ?? "no reason given";
+          const decider = { by: userInfo().username, via: "cli" as const };
+          if (store.load(runId).followUp?.active) {
+            const { run, savedRef, stashed } = await rejectFollowUpRound({ store, home, repo }, runId, reason, decider);
+            out(`follow-up round for run ${run.id} rejected (${reason}). The run is done.`);
+            if (savedRef) out(`Unpushed commits are saved at ${savedRef}.`);
+            if (stashed) out("Uncommitted changes were stashed. Find them with `git stash list`.");
+          } else {
+            const run = rejectRun(store, runId, reason, decider);
+            out(`run ${run.id} rejected: ${run.reason}`);
+          }
+          return 0;
+        } finally {
+          release();
+        }
       }
       case "status": {
         if (positionals[0]) {
@@ -315,7 +335,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       env.stderr.write(`${e.message}\n`);
       return 2;
     }
-    if (e instanceof UsageError || e instanceof ConfigError || e instanceof PromptError || e instanceof StartError) {
+    if (e instanceof UsageError || e instanceof ConfigError || e instanceof PromptError || e instanceof StartError || e instanceof RunBusyError) {
       env.stderr.write(`${e.message}\n`);
       return e instanceof UsageError ? 2 : 1;
     }
@@ -324,7 +344,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
   }
 }
 
-async function serve(store: RunStore, port: number, out: (s: string) => void, signal?: AbortSignal): Promise<void> {
+async function serve(repo: string, store: RunStore, port: number, out: (s: string) => void, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return;
   const shutdown = new AbortController();
   const stopped = once(shutdown.signal, "abort");
@@ -333,10 +353,18 @@ async function serve(store: RunStore, port: number, out: (s: string) => void, si
   process.on("SIGTERM", stop);
   signal?.addEventListener("abort", stop, { once: true });
   try {
-    const server = await startControlPlane({ store, port });
+    const server = await startControlPlane({
+      store,
+      port,
+      launch: (runId) => {
+        const logFile = join(runFiles(store, runId).dir, "dashboard-resume.log");
+        appendFileSync(logFile, `\n${new Date().toISOString()} Resuming run ${JSON.stringify(runId)}\n`, { mode: 0o600 });
+        return startBackground(process.execPath, [fileURLToPath(import.meta.url), "resume", "--no-prompt", "--repo", repo, "--", runId], { cwd: repo, logFile });
+      },
+    });
     try {
       out(server.url);
-      out("Read-only dashboard. Use the CLI to approve or reject runs.");
+      out("Dashboard can approve or reject runs waiting for you. Answer plan and ship approvals in the terminal.");
       await stopped;
     } finally {
       await server.close();

@@ -16,8 +16,8 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { planGate } from "../approval/plan-gate.js";
 import { pushFollowUp } from "../approval/follow-up-push.js";
-import { shipGate, type ShipGateResult } from "../approval/ship-gate.js";
-import type { ApprovalChannel } from "../approval/channel.js";
+import { shipGate } from "../approval/ship-gate.js";
+import { NoPromptChannel, NoPromptError, type ApprovalChannel } from "../approval/channel.js";
 import type { HarnessAdapter } from "../harness/types.js";
 import { preflight, type AdapterSet } from "../harness/preflight.js";
 import { recordSessionExistence } from "../harness/session.js";
@@ -87,6 +87,7 @@ export interface StartOptions {
 }
 
 export class StartError extends Error {}
+export class ApprovalRefusedError extends Error {}
 
 const stamp = (d: Date) => d.toISOString().replace(/[-:T]/g, "").slice(0, 14);
 
@@ -264,7 +265,11 @@ async function driveLocked(deps: DriveDeps, runId: string, canAsk = false): Prom
       case "awaiting_plan_approval": {
         const r = await planGate({
           store, runId, workspace: ws, change: run.change!, channel: deps.channel, log, notes: prompts.describeCustomizations(), loosened: deps.loosened,
+        }).catch((error: unknown) => {
+          if (!(error instanceof NoPromptError)) throw error;
+          out(`Answer the plan approval in a terminal with \`software-factory resume ${runId}\`.`);
         });
+        if (!r) return run;
         if (!r.approved) {
           // Keep the human's reason for the next planning attempt, and start it from a clean plan directory.
           writeFileSync(join(files.dir, FEEDBACK), `The plan was rejected by ${r.decision.by}${r.decision.comment ? `: ${r.decision.comment}` : "."}`);
@@ -462,6 +467,22 @@ function finish(deps: DriveDeps, runId: string, log: EventLog): Run {
 
 const BLOCKED_HINT = "Fix the problems on the run's branch and commit them, then approve; or approve without a change to run the checks again (useful after upgrading the factory or repairing the environment); or reject the run.";
 
+export interface HumanDecider {
+  by: string;
+  via: "cli" | "dashboard";
+}
+
+function recordHumanDecision(store: RunStore, runId: string, decider: HumanDecider, approved: boolean, now: Date): void {
+  const log = new EventLog(runFiles(store, runId).events, runId, { factory: FACTORY_VERSION }, () => now);
+  log.append({
+    type: "approval",
+    gate: "human",
+    role: "approver",
+    ok: approved,
+    data: { by: decider.by, via: decider.via, at: now.toISOString(), automated: false },
+  });
+}
+
 /** The publisher's harness and model: its own binding, or the reviewer's. */
 function publisherAgent(deps: DriveDeps): { adapter: HarnessAdapter; model: string } {
   const b = publisherBinding(deps.config.roles);
@@ -469,10 +490,14 @@ function publisherAgent(deps: DriveDeps): { adapter: HarnessAdapter; model: stri
 }
 
 async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullable<Run["workspace"]>, log: EventLog, prompts: PromptSet): Promise<Run | undefined> {
-  const result: ShipGateResult = await shipGate({
+  const result = await shipGate({
     store: deps.store, runId, workspace: ws, plan, policy: deps.config.policy, riskConfig: deps.config.risk, channel: deps.channel, log,
-    client: deps.prClient, publisher: { agent: publisherAgent(deps), budgets: deps.config.budgets, titlePattern: deps.config.pullRequest.titlePattern, prompts, stepTimeoutMs: deps.stepTimeoutMs }, evidenceDir: runFiles(deps.store, runId).evidence, verifyTimeoutMs: deps.verifyTimeoutMs, clock: deps.clock,
+    client: deps.prClient, publisher: { agent: publisherAgent(deps), budgets: deps.config.budgets, titlePattern: deps.config.pullRequest.titlePattern, prompts, stepTimeoutMs: deps.stepTimeoutMs },
+    evidenceDir: runFiles(deps.store, runId).evidence, verifyTimeoutMs: deps.verifyTimeoutMs, clock: deps.clock,
+  }).catch((error: unknown) => {
+    if (!(error instanceof NoPromptError)) throw error;
   });
+  if (!result) return stopForShipApproval(deps, deps.store.load(runId));
   const out = deps.out ?? (() => {});
   switch (result.status) {
     case "pr_opened":
@@ -489,52 +514,72 @@ async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullab
     case "no_remote":
       out(`${result.message}`);
       return finish(deps, runId, log);
-    case "blocked":
-      out(`the final checks failed, so nothing was shipped:\n${result.problems.map((p) => `  - ${p}`).join("\n")}\n${BLOCKED_HINT}`);
+    case "blocked": {
+      const advice = result.unclaimed.length > 0 ? [
+        "Commit a test for each unclaimed scenario on the run's branch, then approve the run.",
+        "Add these claims to the tests using your test language's comment syntax.",
+        ...result.unclaimed.map((id) => `  // scenario: ${id}`),
+      ] : [];
+      out([
+        "the final checks failed, so nothing was shipped:",
+        ...result.problems.map((p) => `  - ${p}`),
+        ...advice,
+        BLOCKED_HINT,
+      ].join("\n"));
       return deps.store.load(runId);
+    }
     case "rejected":
       out(`not shipped: rejected by ${result.by}${result.comment ? `: ${result.comment}` : ""}`);
       return deps.store.load(runId);
   }
 }
 
+function stopForShipApproval(deps: DriveDeps, run: Run): Run {
+  deps.out?.(`Answer the ship approval in a terminal with \`software-factory approve ${run.id}\`.`);
+  return run;
+}
+
 /**
  * A person has looked at a run that stopped for them and wants it to go on. Tasks that ran out of retries get a
- * fresh allowance, because the decision to continue is theirs. Then the run is driven again.
+ * fresh allowance, because the decision to continue is theirs. The caller holds the driver lock.
  */
-export async function approveAndContinue(deps: DriveDeps, runId: string): Promise<Run> {
+export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock">, runId: string, decider: HumanDecider): Promise<Run> {
+  const { store } = deps;
+  const run = store.load(runId);
+  if (run.state !== "awaiting_human" || !run.resumeTo) throw new ApprovalRefusedError(`run ${runId} is ${run.state}; nothing is waiting for a person`);
+  if (run.followUp?.active) {
+    const clock = deps.clock ?? (() => new Date());
+    const next = store.save(approveFollowUp(run, clock()));
+    if (run.followUp.active.roundLimit) {
+      const log = new EventLog(runFiles(store, runId).events, runId, { factory: FACTORY_VERSION }, clock);
+      log.append({ type: "follow-up.start", data: { round: next.followUp!.rounds } });
+    }
+    recordHumanDecision(store, runId, decider, true, clock());
+    return next;
+  }
+  const restarting = run.tasks.some((t) => t.status !== "done");
+  if (!restarting && run.workspace && (await unchangedSinceBlocked(deps, run))) {
+    deps.out?.("nothing on the run's branch has changed since the final checks blocked it, so they will run again; they only pass if the cause was outside the branch (for example an older factory version or the environment)");
+  }
+  // Stash unfinished work so retries start from the last commit, preserving any committed fixes.
+  if (restarting && run.workspace && (await stashInterrupted(await reuseWorkspace(run.workspace), `before approval of ${runId}`))) {
+    deps.out?.("uncommitted changes in the worktree were stashed (git stash list); commit fixes on the run's branch to keep them");
+  }
+  store.save({ ...run, tasks: run.tasks.map((t) => (t.status === "done" ? t : { ...t, status: "pending" as const, attempts: 0 })) });
+  recordHumanDecision(store, runId, decider, true, deps.clock?.() ?? new Date());
+  return store.resolveHuman(runId);
+}
+
+export async function approveAndContinue(deps: DriveDeps, runId: string, decider: HumanDecider): Promise<Run> {
   const lock = lockRun(deps.store, runId);
   try {
-    return await approveLocked(deps, runId);
+    const inFollowUp = Boolean(deps.store.load(runId).followUp?.active);
+    await approveRun(deps, runId, decider);
+    // A follow-up round may need the person's answer to its push, so it can ask; other runs stop at ship approvals.
+    return await driveLocked(deps, runId, inFollowUp);
   } finally {
     lock.release();
   }
-}
-
-async function approveLocked(deps: DriveDeps, runId: string): Promise<Run> {
-  const run = deps.store.load(runId);
-  if (run.state !== "awaiting_human" || !run.resumeTo) throw new Error(`run ${runId} is ${run.state}; nothing is waiting for a person`);
-  if (run.followUp?.active) {
-    const clock = deps.clock ?? (() => new Date());
-    const next = deps.store.save(approveFollowUp(run, clock()));
-    if (run.followUp.active.roundLimit) {
-      const log = new EventLog(runFiles(deps.store, runId).events, runId, { factory: FACTORY_VERSION }, clock);
-      log.append({ type: "follow-up.start", data: { round: next.followUp!.rounds } });
-    }
-    return driveLocked(deps, runId, true);
-  }
-  const restarting = run.tasks.filter((t) => t.status !== "done");
-  if (restarting.length === 0 && run.workspace && (await unchangedSinceBlocked(deps, run))) {
-    deps.out?.("nothing on the run's branch has changed since the final checks blocked it, so they will run again; they only pass if the cause was outside the branch (for example an older factory version or the environment)");
-  }
-  // Unfinished tasks start again from the last commit. Work a failed attempt left behind is stashed, not deleted; fixes a
-  // person committed on the run's branch are kept. When every task is done (the run stopped at shipping), nothing is touched.
-  if (restarting.length > 0 && run.workspace && (await stashInterrupted(await reuseWorkspace(run.workspace), `before approval of ${runId}`))) {
-    deps.out?.("uncommitted changes in the worktree were stashed (git stash list); commit fixes on the run's branch to keep them");
-  }
-  deps.store.save({ ...run, tasks: run.tasks.map((t) => (t.status === "done" ? t : { ...t, status: "pending" as const, attempts: 0 })) });
-  deps.store.resolveHuman(runId);
-  return driveLocked(deps, runId);
 }
 
 /** True when the last final check blocked the run and the branch still matches what was checked. */
@@ -547,48 +592,53 @@ export async function unchangedSinceBlocked(deps: Pick<DriveDeps, "store">, run:
   return ws !== undefined && (await branchFingerprint(ws.path)) === recorded;
 }
 
-/** A person gives up on a run or follow-up round that stopped for them. */
-export async function rejectRun(
+/** A person gives up on a run that stopped for them. The caller holds the driver lock. */
+export function rejectRun(store: RunStore, runId: string, reason: string, decider: HumanDecider, now: Date = new Date()): Run {
+  const run = store.load(runId);
+  if (run.state !== "awaiting_human") throw new Error(`run ${runId} is ${run.state}; only a run waiting for a person can be rejected`);
+  if (run.followUp?.active) throw new ApprovalRefusedError(`run ${runId} is in a follow-up round; reject it with \`software-factory reject ${runId}\` in its repository`);
+  const rejected = store.move(runId, "failed", { reason: `rejected by a person: ${reason}` });
+  recordHumanDecision(store, runId, decider, false, now);
+  return rejected;
+}
+
+/** A person gives up on a follow-up round that stopped for them. The caller holds the driver lock. */
+export async function rejectFollowUpRound(
   { store, home, repo }: Pick<DriveDeps, "store" | "home" | "repo">,
-  runId: string, reason: string, now: Date = new Date(),
+  runId: string, reason: string, decider: HumanDecider, now: Date = new Date(),
 ): Promise<{ run: Run; savedRef?: string; stashed?: boolean }> {
-  const lock = lockRun(store, runId);
-  try {
-    const run = store.load(runId);
-    if (run.state !== "awaiting_human") throw new Error(`run ${runId} is ${run.state}; only a run waiting for a person can be rejected`);
-    const followUp = run.followUp;
-    if (!followUp?.active) {
-      return { run: store.save({ ...run, state: "failed", reason: `rejected by a person: ${reason}`, resumeTo: undefined }) };
+  const run = store.load(runId);
+  if (run.state !== "awaiting_human") throw new Error(`run ${runId} is ${run.state}; only a run waiting for a person can be rejected`);
+  const followUp = run.followUp;
+  if (!followUp?.active) throw new Error(`run ${runId} is not in a follow-up round`);
+  let savedRef: string | undefined;
+  let stashed = false;
+  if (!followUp.active.roundLimit) {
+    if (!run.workspace || !followUp.lastPushedCommit) throw new Error(`run ${runId} has no recorded workspace or last pushed commit`);
+    const ws = await reuseWorkspace(run.workspace);
+    const head = await git(ws.path, ["rev-parse", "HEAD"]);
+    const { active } = followUp;
+    const remote = active.pushedCommit ?? active.pendingIntegration?.remote ?? active.remoteHead ?? followUp.lastPushedCommit;
+    const pushed = await git(ws.path, ["merge-base", head, remote]);
+    const ref = `refs/factory/${runId}/round-${followUp.rounds}`;
+    // Git cannot stash unmerged entries. Stage their current contents without committing the merge.
+    if (await git(ws.path, ["ls-files", "--unmerged"])) await git(ws.path, ["add", "-u"]);
+    stashed = await stashInterrupted(ws, `rejected round ${followUp.rounds} of ${runId}`);
+    const mergeHead = await git(ws.path, ["rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"]);
+    if (existsSync(mergeHead)) await git(ws.path, ["merge", "--quit"]);
+    if (head !== pushed) {
+      await git(ws.path, ["update-ref", ref, head]);
+      await git(ws.path, ["reset", "--keep", pushed]);
+      savedRef = ref;
+    } else if (await git(ws.path, ["rev-parse", "--verify", "-q", ref]).catch(() => "")) {
+      // A previous rejection saved the commit before it was interrupted.
+      savedRef = ref;
     }
-    let savedRef: string | undefined;
-    let stashed = false;
-    if (!followUp.active.roundLimit) {
-      if (!run.workspace || !followUp.lastPushedCommit) throw new Error(`run ${runId} has no recorded workspace or last pushed commit`);
-      const ws = await reuseWorkspace(run.workspace);
-      const head = await git(ws.path, ["rev-parse", "HEAD"]);
-      const { active } = followUp;
-      const remote = active.pushedCommit ?? active.pendingIntegration?.remote ?? active.remoteHead ?? followUp.lastPushedCommit;
-      const pushed = await git(ws.path, ["merge-base", head, remote]);
-      const ref = `refs/factory/${runId}/round-${followUp.rounds}`;
-      // Git cannot stash unmerged entries. Stage their current contents without committing the merge.
-      if (await git(ws.path, ["ls-files", "--unmerged"])) await git(ws.path, ["add", "-u"]);
-      stashed = await stashInterrupted(ws, `rejected round ${followUp.rounds} of ${runId}`);
-      const mergeHead = await git(ws.path, ["rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"]);
-      if (existsSync(mergeHead)) await git(ws.path, ["merge", "--quit"]);
-      if (head !== pushed) {
-        await git(ws.path, ["update-ref", ref, head]);
-        await git(ws.path, ["reset", "--keep", pushed]);
-        savedRef = ref;
-      } else if (await git(ws.path, ["rev-parse", "--verify", "-q", ref]).catch(() => "")) {
-        // A previous rejection saved the commit before it was interrupted.
-        savedRef = ref;
-      }
-    }
-    removeEnrolment(home, repo, runId);
-    return { run: store.save(finishClosedFollowUp(run, now)), savedRef, stashed };
-  } finally {
-    lock.release();
   }
+  removeEnrolment(home, repo, runId);
+  const closed = store.save(finishClosedFollowUp(run, now));
+  recordHumanDecision(store, runId, decider, false, now);
+  return { run: closed, savedRef, stashed };
 }
 
 /** Continue a run that stopped for a reason that is not a person's decision, such as an interrupted process. */
@@ -597,12 +647,13 @@ export async function resumeRun(deps: DriveDeps, runId: string): Promise<Run> {
   try {
     const run = deps.store.load(runId);
     if (run.state === "awaiting_human") {
+      if (run.resumeTo === "shipping" && deps.channel instanceof NoPromptChannel) return stopForShipApproval(deps, run);
       throw new Error(`run ${runId} is waiting for a person (${run.reason ?? "no reason recorded"}); use approve or reject`);
     }
     if (run.state === "done" || run.state === "failed") {
       throw new TerminalRunError(`run ${runId} is ${run.state} and cannot be resumed`);
     }
-    if (!run.followUp?.active) await resumeInWorkspace(deps.store, runId);
+    if (!run.followUp?.active) await resumeInWorkspace(deps.store, runId); // stashes an interrupted attempt's partial changes, then resets it
     return await driveLocked(deps, runId);
   } finally {
     lock.release();

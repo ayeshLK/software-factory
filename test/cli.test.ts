@@ -238,6 +238,67 @@ describe("run: request to pull request", () => {
     expect(w.prs).toHaveLength(1);
   });
 
+  // scenario: a-block-on-unclaimed-scenarios-explains-the-fix/unclaimed-scenario-at-the-ship-gate, a-block-on-unclaimed-scenarios-explains-the-fix/blocked-for-another-reason
+  it("explains how to claim unclaimed scenarios when the final checks block for them, and only then", async () => {
+    const w = await world();
+    // The plan ask is answered; the ship ask fails like a closed terminal would, leaving the run at shipping.
+    w.decisions.push(
+      (r) => ({ approved: true, by: "ayesh", at: "2026-01-01T00:00:00Z", comment: r.kind }),
+      () => { throw new Error("terminal went away"); },
+    );
+    const coder = w.env().adapters!.codex;
+    const original = coder.run.bind(coder);
+    coder.run = async (req) => {
+      const r = await original(req);
+      if (req.prompt.includes("task 1.1") || req.prompt.includes("TASK 1.1")) { // a sensitive path, so the policy asks a person
+        mkdirSync(join(req.cwd, "src/auth"), { recursive: true });
+        writeFileSync(join(req.cwd, "src/auth/login.js"), "exports.login = () => true;\n");
+      }
+      return r;
+    };
+    await main(["run", "add a slugify helper"], w.env()).catch(() => 1);
+    const store = await storeOf(w);
+    const id = await lastRun(w);
+    expect(store.load(id)).toMatchObject({ state: "awaiting_human", resumeTo: "shipping" });
+    const ws = store.load(id).workspace!.path;
+
+    // Built by concatenation, so this file does not itself claim a fixture scenario.
+    const claim = (scenario: string) => "// scenario" + ": " + scenario;
+    const missing = ["truncate-by-words/text-longer-than-the-limit", "truncate-by-words/invalid-limit"];
+
+    // Blocked only because a verification command fails: no advice about claims.
+    put(ws, "test/zz-red.test.js", "require('node:test')('red', () => { throw new Error('red'); });\n");
+    await sh(ws, ["add", "-A"]);
+    await sh(ws, ["commit", "-qm", "break the suite"]);
+    w.clearOutput();
+    await main(["approve", id], w.env());
+    expect(w.stdout()).toContain("the final checks failed, so nothing was shipped");
+    expect(w.stdout()).not.toContain("// scenario" + ": ");
+    expect(w.stdout()).not.toMatch(/commit a test/i);
+
+    // Blocked because scenarios are claimed by no test.
+    await sh(ws, ["rm", "-q", "test/zz-red.test.js"]);
+    const files = (await sh(ws, ["ls-files", "test"])).split("\n").filter(Boolean);
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const text = readFileSync(join(ws, file), "utf8");
+      writeFileSync(join(ws, file), missing.reduce((t, s) => t.replace(`, ${s}`, ""), text));
+    }
+    await sh(ws, ["commit", "-qam", "drop two claims"]);
+    w.clearOutput();
+    await main(["approve", id], w.env());
+    const out = w.stdout();
+    expect(out).toContain("the final checks failed, so nothing was shipped");
+    expect(out).toMatch(/commit a test/i);
+    expect(out).toMatch(/run's branch/);
+    expect(out).toContain("approve");
+    for (const s of missing) expect(out).toContain(claim(s));
+    expect(out).not.toContain(claim("slugify-text/punctuation-and-case")); // still claimed
+    // The check itself is unchanged: the run still waits, with nothing shipped.
+    expect(store.load(id)).toMatchObject({ state: "awaiting_human", resumeTo: "shipping" });
+    expect(w.prs).toHaveLength(0);
+  });
+
   it("lets a person give up on a stopped run, keeping the branch and the trace", async () => {
     const w = await world({ config: { ...JSON.parse(JSON.stringify(configOf())), budgets: { maxRetriesPerTask: 0 } } });
     w.script.badCode = () => true;

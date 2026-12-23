@@ -22,6 +22,12 @@ Click a card or focus it and press Enter or Space to open its detail panel. The 
 
 The board and the open detail panel refresh every three seconds. The filter and the panel's scroll position are preserved.
 
-## Decisions stay in the CLI
+## Approve or reject a run
 
-The dashboard is read-only. It displays persisted run state and trace metadata. To act on a run that's waiting for a person, copy the displayed `software-factory approve <run>` or `software-factory reject <run>` command and run it in a terminal in the repository. Start and resume runs with `software-factory run` and `software-factory resume`.
+Use the **Approve** or **Reject** button on a **Needs you** card or in its detail panel. The dialog requires **Your name**, which is prefilled with the operating-system username of the person running the server. For **Reject**, you can also enter a **Reason**. Confirm to submit the decision or cancel to leave the run waiting. The board refreshes after a successful decision. If the server refuses the decision, the dialog shows its message.
+
+Answer a plan approval in a terminal in the repository with `software-factory resume <run>`. A **Plan approval** card offers that command when the run has no active driver.
+
+For ship approval, run `software-factory approve <run>` to open the ship approval prompt in the terminal, or `software-factory reject <run>` to abandon the run. **Needs you** cards offer both CLI commands. Runs with an active driver show **Running…**. The decision buttons are available when a run is waiting for a person outside ship approval and has no active driver.
+
+Approving from the dashboard continues the run in the background using `software-factory resume <run> --no-prompt`. The process writes its output to `dashboard-resume.log` in the run's directory. If it reaches an approval gate, it pauses and prints the terminal command for that gate. Stopping the server, including with Ctrl+C, stops the processes it started and their process groups. Continue an interrupted run with `software-factory resume <run>`.
