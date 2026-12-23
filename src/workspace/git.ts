@@ -23,15 +23,16 @@ export class GitError extends Error {}
 export class NotAGitRepositoryError extends GitError {}
 export class WorkspaceMissingError extends GitError {}
 
-export async function git(cwd: string, args: string[]): Promise<string> {
-  const r = await runCommand("git", args, { cwd });
+export async function git(cwd: string, args: string[], signal?: AbortSignal): Promise<string> {
+  const r = await runCommand("git", args, { cwd, signal });
+  signal?.throwIfAborted();
   if (r.code !== 0) throw new GitError(`git ${args.join(" ")} failed in ${cwd}: ${(r.stderr || r.stdout).trim()}`);
   return r.stdout.trim();
 }
 
 /** The factory's own directory inside the repository's git directory: run state and archives live here, out of `git status`. Agents never write here. */
-export async function factoryDir(repo: string): Promise<string> {
-  const common = await git(repo, ["rev-parse", "--git-common-dir"]);
+export async function factoryDir(repo: string, signal?: AbortSignal): Promise<string> {
+  const common = await git(repo, ["rev-parse", "--git-common-dir"], signal);
   return join(resolve(repo, common), "factory");
 }
 

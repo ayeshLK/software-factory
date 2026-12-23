@@ -17,6 +17,7 @@ import type { Run } from "../schemas/run.js";
 import type { EventLog } from "../trace/log.js";
 import { replyMarker } from "./comments.js";
 import { transition } from "./state.js";
+import { PullRequestReadError } from "../workspace/ship.js";
 import { loadTriage } from "./triage.js";
 
 const DECLINES = {
@@ -28,7 +29,7 @@ const DECLINES = {
 };
 
 export async function replyToFollowUp(
-  { store, prClient, repo }: Pick<DriveDeps, "store" | "prClient" | "repo">,
+  { store, prClient, repo, signal }: Pick<DriveDeps, "store" | "prClient" | "repo" | "signal">,
   run: Run,
   log: EventLog,
   clock: () => Date,
@@ -44,12 +45,13 @@ export async function replyToFollowUp(
 
   if (pending.length) {
     const facts = await prClient.facts(url, repo);
-    if (facts.state === "unreadable") throw new Error("could not check the pull request for follow-up replies");
+    if (facts.state === "unreadable") throw new PullRequestReadError(facts.reason);
     if (facts.state === "open") {
       const viewer = facts.viewerLogin?.toLowerCase();
       const ownPosts = [...facts.comments, ...facts.threads.flatMap(({ comments }) => comments)]
         .filter(({ author }) => viewer && author.login.toLowerCase() === viewer);
       for (const entry of pending) {
+        signal?.throwIfAborted();
         const { id, decision } = entry;
         const thread = facts.threads.find(({ comments }) => comments.some((comment) => comment.id === id));
         let body = "A person will look at this request.";
@@ -72,5 +74,6 @@ export async function replyToFollowUp(
       }
     }
   }
+  signal?.throwIfAborted();
   return store.save({ ...transition(run, "done", clock()), followUp: { ...run.followUp!, active: undefined } });
 }

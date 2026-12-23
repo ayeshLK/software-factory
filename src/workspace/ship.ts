@@ -65,7 +65,11 @@ export interface PullRequestClient {
   reply(url: string, target: PullRequestReplyTarget, body: string, cwd: string): Promise<void>;
 }
 
+export class PullRequestReadError extends Error {}
+
 export class GhPullRequestClient implements PullRequestClient {
+  constructor(private readonly signal?: AbortSignal) {}
+
   async create(r: PullRequestRequest): Promise<string> {
     const out = await runCommand("gh", ["pr", "create", "--title", r.title, "--body", r.body, "--head", r.head, "--base", r.base], { cwd: r.cwd });
     if (out.code !== 0) throw new Error(`gh pr create failed: ${(out.stderr || out.stdout).trim()}`);
@@ -73,7 +77,7 @@ export class GhPullRequestClient implements PullRequestClient {
   }
 
   async state(url: string, cwd: string): Promise<PullRequestState> {
-    const out = await runCommand("gh", ["pr", "view", url, "--json", "state", "--jq", ".state"], { cwd });
+    const out = await runCommand("gh", ["pr", "view", url, "--json", "state", "--jq", ".state"], { cwd, signal: this.signal });
     if (out.code !== 0) return { state: "unreadable", reason: (out.stderr || out.stdout).trim() || `gh exited with ${out.code}` };
     const word = out.stdout.trim().toUpperCase();
     if (word === "OPEN") return { state: "open" };
@@ -84,7 +88,7 @@ export class GhPullRequestClient implements PullRequestClient {
 
   async facts(url: string, cwd: string): Promise<PullRequestFacts> {
     try {
-      return await readFacts(url, cwd);
+      return await readFacts(url, cwd, this.signal);
     } catch (error) {
       return { state: "unreadable", reason: error instanceof Error ? error.message : String(error) };
     }
@@ -94,17 +98,19 @@ export class GhPullRequestClient implements PullRequestClient {
     const { host, owner, repo } = pullRequestLocation(url);
     if (!/^[\w-]+(?:\[bot\])?$/i.test(login)) throw new Error("Invalid GitHub login");
     const endpoint = `repos/${owner}/${repo}/collaborators/${encodeURIComponent(login)}/permission`;
-    const out = await ghApi(endpoint, host, cwd);
+    const out = await ghApi(endpoint, host, cwd, this.signal).catch((error) => {
+      throw new PullRequestReadError(error instanceof Error ? error.message : String(error));
+    });
     return decode(z.object({ permission: z.enum(["admin", "write", "read", "none"]) }), parseJson(out)).permission;
   }
 
   async reply(url: string, target: PullRequestReplyTarget, body: string, cwd: string): Promise<void> {
     const { host, owner, repo, number } = pullRequestLocation(url);
     if (target.kind === "conversation") {
-      await ghApi(`repos/${owner}/${repo}/issues/${number}/comments`, host, cwd, { body });
+      await ghApi(`repos/${owner}/${repo}/issues/${number}/comments`, host, cwd, this.signal, { body });
       return;
     }
-    await graphql(host, cwd, `mutation($threadId: ID!, $body: String!) {
+    await graphql(host, cwd, this.signal, `mutation($threadId: ID!, $body: String!) {
       addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $threadId, body: $body}) {
         comment { id }
       }
@@ -119,10 +125,11 @@ function pullRequestLocation(url: string) {
   return { host: location.host, owner: match[1]!, repo: match[2]!, number: Number(match[3]) };
 }
 
-async function ghApi(endpoint: string, host: string, cwd: string, input?: object): Promise<string> {
+async function ghApi(endpoint: string, host: string, cwd: string, signal?: AbortSignal, input?: object): Promise<string> {
   const args = ["api", endpoint, "--hostname", host];
   if (input) args.push("--method", "POST", "--input", "-");
-  const out = await runCommand("gh", args, { cwd, input: input && JSON.stringify(input) });
+  const out = await runCommand("gh", args, { cwd, signal, input: input && JSON.stringify(input) });
+  signal?.throwIfAborted();
   if (out.code !== 0) throw new Error((out.stderr || out.stdout).trim() || `gh exited with ${out.code}`);
   return out.stdout;
 }
@@ -141,8 +148,8 @@ function parseJson(value: string): unknown {
   }
 }
 
-async function graphql(host: string, cwd: string, query: string, variables: object): Promise<unknown> {
-  const out = await ghApi("graphql", host, cwd, { query, variables });
+async function graphql(host: string, cwd: string, signal: AbortSignal | undefined, query: string, variables: object): Promise<unknown> {
+  const out = await ghApi("graphql", host, cwd, signal, { query, variables });
   const response = decode(z.object({
     data: z.looseObject({}).nullish(),
     errors: z.array(z.object({ message: z.string() })).optional(),
@@ -202,13 +209,13 @@ function parseThreadComments(page: z.infer<typeof threadCommentPage>): PullReque
   return page.nodes.filter(({ state }) => state !== "PENDING").map(parseComment);
 }
 
-async function readThreadComments(host: string, cwd: string, id: string, firstPage: z.infer<typeof threadCommentPage>) {
+async function readThreadComments(host: string, cwd: string, id: string, firstPage: z.infer<typeof threadCommentPage>, signal?: AbortSignal) {
   const schema = z.object({ node: z.object({ comments: threadCommentPage }) });
   const comments = parseThreadComments(firstPage);
   const seen = new Set<string>();
   let cursor = nextCursor(firstPage.pageInfo, seen);
   while (cursor) {
-    const data = await graphql(host, cwd, `query($id: ID!, $cursor: String!) {
+    const data = await graphql(host, cwd, signal, `query($id: ID!, $cursor: String!) {
       node(id: $id) {
         ... on PullRequestReviewThread {
           comments(first: 100, after: $cursor) { ${pageFields} nodes { ${threadCommentFields} } }
@@ -222,7 +229,7 @@ async function readThreadComments(host: string, cwd: string, id: string, firstPa
   return comments;
 }
 
-async function readFacts(url: string, cwd: string): Promise<ReadablePullRequestFacts> {
+async function readFacts(url: string, cwd: string, signal?: AbortSignal): Promise<ReadablePullRequestFacts> {
   const { host, owner, repo, number } = pullRequestLocation(url);
   const fields = {
     reviewThreads: `nodes { id isResolved comments(first: 20) { ${pageFields} nodes { ${threadCommentFields} } } }`,
@@ -241,7 +248,7 @@ async function readFacts(url: string, cwd: string): Promise<ReadablePullRequestF
       return `${key}(first: 50, after: $${key}${states}) { ${pageFields} ${fields[key]} }`;
     }).join("\n");
     const variables = Object.fromEntries(pending.map((key) => [key, cursors[key]]));
-    const data = await graphql(host, cwd, `query($owner: String!, $repo: String!, $number: Int!, ${definitions}) {
+    const data = await graphql(host, cwd, signal, `query($owner: String!, $repo: String!, $number: Int!, ${definitions}) {
       viewer { login }
       repository(owner: $owner, name: $repo) {
         pullRequest(number: $number) { state mergeable ${selections} }
@@ -256,7 +263,7 @@ async function readFacts(url: string, cwd: string): Promise<ReadablePullRequestF
         const threads = pullRequest.reviewThreads;
         if (!threads) throw new Error("GitHub response is missing review threads");
         for (const thread of threads.nodes) {
-          const comments = await readThreadComments(host, cwd, thread.id, thread.comments);
+          const comments = await readThreadComments(host, cwd, thread.id, thread.comments, signal);
           if (comments.length > 0) facts.threads.push({ id: thread.id, resolved: thread.isResolved, comments });
         }
         cursors[key] = nextCursor(threads.pageInfo, seen[key]);

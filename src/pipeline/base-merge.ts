@@ -64,7 +64,7 @@ export async function mergeFollowUpBase(input: WorkItemInput, loadPlan: () => Pl
       wait("the worktree must be clean before merging the pull request base");
       return;
     }
-    await git(cwd, ["fetch", "-q", "origin", `refs/heads/${ws.baseBranch}`]);
+    await git(cwd, ["fetch", "-q", "origin", `refs/heads/${ws.baseBranch}`], signal);
     const base = await git(cwd, ["rev-parse", "FETCH_HEAD"]);
     pending = { head, base };
     update({ merge: pending });
@@ -166,7 +166,8 @@ export async function mergeFollowUpBase(input: WorkItemInput, loadPlan: () => Pl
       resolve: async (step, feedback) => {
         signal?.throwIfAborted();
         attemptingMerge = true;
-        const merged = await runCommand("git", ["-c", "rerere.enabled=false", "merge", "--no-commit", "--no-ff", "--no-autostash", base], { cwd });
+        const merged = await runCommand("git", ["-c", "rerere.enabled=false", "merge", "--no-commit", "--no-ff", "--no-autostash", base], { cwd, signal });
+        signal?.throwIfAborted();
         if (await mergeHead() !== base) throw new Error(`could not start base merge: ${merged.stderr.trim()}`);
 
         const conflicts = (await git(cwd, ["diff", "--name-only", "--diff-filter=U", "-z"])).split("\0").filter(Boolean);

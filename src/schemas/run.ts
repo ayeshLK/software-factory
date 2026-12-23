@@ -67,6 +67,8 @@ const FollowUpSchema = z.object({
   active: z.object({
     stage: z.enum(["sync", "merge", "triage", "build", "ship", "reply"]),
     attempts: z.number().int().nonnegative().default(0),
+    failures: z.number().int().nonnegative().optional(),
+    commentIds: z.array(z.string()).optional(),
     roundLimit: z.literal(true).optional(),
     reviewConcerns: z.array(z.string()).optional(),
     merge: z.object({

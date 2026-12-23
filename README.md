@@ -72,6 +72,7 @@ Use `--planning-ui native` to open the harness's own interactive app for one run
 |---|---|
 | `init [--user]` | Write a starter config for the repository, or for you with `--user` |
 | `run "<request>" [--interactive\|--headless] [--planning-ui chat\|native]` | Plan, build, verify, review and open a pull request |
+| `watch [--once]` | Check enrolled pull requests across your repositories for follow-up work, or make one pass with `--once` |
 | `status [<run>]` | Show one run, or list all runs |
 | `approve <run>` / `reject <run>` | Let a run that stopped for a person continue, or give up on it |
 | `reopen <run>` | Let a run that a call or time budget stopped continue with a fresh budget, then `approve` it |

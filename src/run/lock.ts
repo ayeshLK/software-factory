@@ -30,7 +30,12 @@ export function processExists(pid: number): boolean {
 
 /** Publish a claim before checking for other owners. Simultaneous attempts may both refuse. */
 export function lockRun(store: RunStore, runId: string): { release(): void } {
-  const dir = join(store.dir(runId), "drive.lock");
+  return lockDirectory(join(store.dir(runId), "drive.lock"), `run ${runId} is in use`);
+}
+
+export class LockBusyError extends Error {}
+
+export function lockDirectory(dir: string, busyMessage: string): { release(): void } {
   try {
     mkdirSync(dir);
   } catch (error) {
@@ -52,7 +57,7 @@ export function lockRun(store: RunStore, runId: string): { release(): void } {
       if (entry === claim) continue;
       const pid = Number(/^([1-9]\d*)-[\da-f-]+$/.exec(entry)?.[1]);
       if (!Number.isSafeInteger(pid) || pid > 0x7fffffff) continue;
-      if (processExists(pid)) throw new Error(`run ${runId} is in use`);
+      if (processExists(pid)) throw new LockBusyError(busyMessage);
       // Each claim has a unique path, so reaping it cannot remove a new owner's claim.
       try {
         rmdirSync(join(dir, entry));

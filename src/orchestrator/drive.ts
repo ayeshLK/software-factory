@@ -34,7 +34,7 @@ import { selectPlanner, type PlannerChoice } from "../planning/select.js";
 import { loadPromptSet, type PromptSet } from "../prompts/load.js";
 import { evaluateBudgets, stopOnBreach } from "../run/budgets.js";
 import { selectComments } from "../run/comments.js";
-import { approveFollowUp, checkFollowUpHead, fetchFollowUpHead, mergeFollowUpHead } from "../run/follow-up.js";
+import { approveFollowUp, checkFollowUpHead, fetchFollowUpHead, finishClosedFollowUp, mergeFollowUpHead, startFollowUpLocked } from "../run/follow-up.js";
 import { replyToFollowUp } from "../run/follow-up-replies.js";
 import { loadFollowUpRequests, saveTriage, triageComments } from "../run/triage.js";
 import { lockRun } from "../run/lock.js";
@@ -51,7 +51,7 @@ import { FACTORY_VERSION } from "../version.js";
 import { enrolRun, watcherRunning } from "../watch/registry.js";
 import { branchFingerprint, createWorkspace, discardUncommitted, git, reuseWorkspace, stashInterrupted } from "../workspace/git.js";
 import { resumeInWorkspace } from "../workspace/resume.js";
-import type { PullRequestClient } from "../workspace/ship.js";
+import { PullRequestReadError, type PullRequestClient } from "../workspace/ship.js";
 
 export interface DriveDeps {
   /** The repository root the run works on. Configuration and project prompts are read from here, never from the run's branch. */
@@ -67,6 +67,7 @@ export interface DriveDeps {
   terminal?: boolean;
   openPlanningChat?: () => ChatIO & { close(): void };
   clock?: () => Date;
+  signal?: AbortSignal;
   /** A directory of user prompt files; the per-user default when unset. */
   userPromptDir?: string;
   /** Settings the project configuration sets less strictly than the user's, shown at the plan gate. */
@@ -143,6 +144,71 @@ export async function drive(deps: DriveDeps, runId: string): Promise<Run> {
   }
 }
 
+/** Check an enrolled run and drive any eligible round under the same lock. */
+export async function checkWatchedRun(deps: DriveDeps, runId: string): Promise<"keep" | "remove"> {
+  const { store, repo, config: { followUp }, prClient, signal } = deps;
+  const clock = deps.clock ?? (() => new Date());
+  const lock = lockRun(store, runId);
+  try {
+    let run = store.load(runId);
+    const url = run.pullRequestUrl;
+    if (!url) return "remove";
+    const checkComments = run.state === "done" && followUp.enabled;
+    const facts = checkComments ? await prClient.facts(url, repo) : undefined;
+    const pull = facts ?? await prClient.state(url, repo);
+    signal?.throwIfAborted();
+    if (pull.state === "unreadable") throw new PullRequestReadError(pull.reason);
+    if (pull.state !== "open") {
+      if (run.followUp?.active) store.save(finishClosedFollowUp(run, clock()));
+      return "remove";
+    }
+    if (!followUp.enabled) return "keep";
+
+    const log = new EventLog(runFiles(store, runId).events, runId, { factory: FACTORY_VERSION }, clock);
+    if (facts?.state === "open") {
+      const comments = await selectComments(facts, {
+        handled: run.followUp?.handled ?? [],
+        self: facts.viewerLogin ?? "",
+        accept: followUp.comments,
+        permission: (login) => prClient.permission(url, login, repo),
+      });
+      const now = clock();
+      const cutoff = now.getTime() - followUp.settleMinutes * 60_000;
+      const settled = comments.every(({ createdAt }) => Date.parse(createdAt) <= cutoff);
+      const commentIds = settled ? comments.slice(0, 20).map(({ id }) => id) : [];
+      if (!commentIds.length && facts.mergeable !== "conflicting") return "keep";
+      signal?.throwIfAborted();
+      run = startFollowUpLocked(store, runId, {
+        maxRounds: followUp.maxRounds, now, log, commentIds,
+      });
+    }
+
+    if (!run.followUp?.active || (run.state !== "building" && run.state !== "shipping")) return "keep";
+    try {
+      await driveLocked(deps, runId);
+    } catch (error) {
+      if (signal?.aborted || error instanceof PullRequestReadError) throw error;
+      const latest = store.load(runId);
+      const active = latest.followUp?.active;
+      if (active && (latest.state === "building" || latest.state === "shipping")) {
+        const failures = (active.failures ?? 0) + 1;
+        const updated = { ...latest, followUp: { ...latest.followUp!, active: { ...active, failures } } };
+        if (failures >= 3) {
+          const message = error instanceof Error ? error.message : String(error);
+          store.save(transition(updated, "awaiting_human", clock(), {
+            reason: `follow-up failed three times: ${message}`, resumeTo: latest.state,
+          }));
+          log.append({ type: "follow-up.waiting", data: { stage: active.stage } });
+        } else store.save(updated);
+      }
+      throw error;
+    }
+    return "keep";
+  } finally {
+    lock.release();
+  }
+}
+
 async function driveLocked(deps: DriveDeps, runId: string, canAsk = false): Promise<Run> {
   const { store, config } = deps;
   const out = deps.out ?? (() => {});
@@ -154,6 +220,7 @@ async function driveLocked(deps: DriveDeps, runId: string, canAsk = false): Prom
   const binding = (role: "planner" | "coder" | "reviewer") => ({ adapter: deps.adapters[config.roles[role].harness], model: config.roles[role].model });
 
   for (;;) {
+    deps.signal?.throwIfAborted();
     const run = store.load(runId);
     if (run.followUp?.active && (run.state === "building" || run.state === "shipping")) {
       const stopped = await advanceRound(deps, run, requireWorkspace(run), prompts, log, clock, canAsk);
@@ -275,7 +342,7 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
   const workItem: WorkItemInput = {
     store, runId: run.id, workspace: ws, coder: agent("coder"), reviewer: agent("reviewer"),
     budgets: config.budgets, log, retrySession: config.retrySession, prompts, evidenceDir: runFiles(store, run.id).evidence,
-    verifyTimeoutMs: deps.verifyTimeoutMs, stepTimeoutMs: deps.stepTimeoutMs, clock,
+    verifyTimeoutMs: deps.verifyTimeoutMs, stepTimeoutMs: deps.stepTimeoutMs, clock, signal: deps.signal,
   };
   const now = clock();
   const breach = evaluateBudgets(run, config.budgets, now);
@@ -286,8 +353,8 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
   }
   if (active.stage === "ship") return pushFollowUp(deps, run, ws, plan, log, clock, canAsk);
   if (active.stage === "sync") {
-    const remoteHead = await fetchFollowUpHead(ws);
-    const reason = await checkFollowUpHead(run, ws, remoteHead) ?? await mergeFollowUpHead(ws, remoteHead);
+    const remoteHead = await fetchFollowUpHead(ws, deps.signal);
+    const reason = await checkFollowUpHead(run, ws, remoteHead) ?? await mergeFollowUpHead(ws, remoteHead, deps.signal);
     if (reason) {
       const stopped = store.save(transition(run, "awaiting_human", clock(), { reason, resumeTo: "building" }));
       log.append({ type: "follow-up.waiting", data: { stage: "sync" } });
@@ -298,7 +365,7 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
   }
   if (active.stage === "merge" && config.followUp.enabled) {
     const facts = active.merge ? undefined : await deps.prClient.facts(run.pullRequestUrl!, deps.repo);
-    if (facts?.state === "unreadable") throw new Error("could not read pull request mergeability");
+    if (facts?.state === "unreadable") throw new PullRequestReadError(facts.reason);
     if (active.merge || (facts?.state === "open" && facts.mergeable === "conflicting")) {
       await mergeFollowUpBase(workItem, plan);
       const latest = store.load(run.id);
@@ -308,13 +375,14 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
   if (active.stage === "triage") {
     const url = run.pullRequestUrl!;
     const facts = config.followUp.enabled ? await deps.prClient.facts(url, deps.repo) : { state: "closed" as const };
-    if (facts.state === "unreadable") throw new Error("could not read pull request comments");
+    if (facts.state === "unreadable") throw new PullRequestReadError(facts.reason);
+    const ids = active.commentIds && new Set(active.commentIds);
     const comments = facts.state === "open" ? (await selectComments(facts, {
       handled: followUp.handled ?? [],
       self: facts.viewerLogin ?? "",
       accept: config.followUp.comments,
       permission: (login) => deps.prClient.permission(url, login, deps.repo),
-    })).slice(0, 20) : [];
+    })).filter(({ id }) => !ids || ids.has(id)).slice(0, 20) : [];
 
     if (comments.length) {
       if (!checkPlanImmutable(run, ws.path).ok) {
@@ -323,7 +391,7 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
       const { harness, model } = config.roles.reviewer;
       const result = await triageComments({
         store, run, workspace: ws, plan: plan(), comments, agent: { adapter: deps.adapters[harness], model },
-        prompts, budgets: config.budgets, clock, log, stepTimeoutMs: deps.stepTimeoutMs,
+        prompts, budgets: config.budgets, clock, log, stepTimeoutMs: deps.stepTimeoutMs, signal: deps.signal,
       });
       if ("stopped" in result) return result.stopped;
       const { decisions } = result;

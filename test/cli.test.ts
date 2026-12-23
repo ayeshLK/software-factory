@@ -60,7 +60,6 @@ describe("run: request to pull request", () => {
     expect(w.prs).toHaveLength(1);
     expect(w.prs[0]).toMatchObject({ head: `factory/${id}`, base: "main" });
     expect(w.prs[0]!.body).toContain("PASS test");
-    // scenario: workspace-shipping/draft-follows-the-repository, workspace-shipping/facts-are-not-the-models
     expect(w.calls.publish).toBe(1);
     expect(w.prs[0]!.title).toBe("feat(slug): add slugify");
     expect(w.prs[0]!.body).toMatch(/^Adds a slugify helper\.\n\n---\n/);
@@ -158,7 +157,6 @@ describe("run: request to pull request", () => {
     expect(await sh(store.load(id).workspace!.path, ["stash", "list"])).toContain("before approval of");
   });
 
-  // scenario: run-lifecycle/time-budget-stop-reopened, run-lifecycle/call-budget-stop-reopened, run-lifecycle/run-that-is-not-failed
   it("reopens a run that the call budget stopped, and approve takes it on to a pull request", async () => {
     const w = await world({ config: { ...JSON.parse(JSON.stringify(configOf())), budgets: { maxCalls: 4, maxRetriesPerTask: 3 } } });
     expect(await main(["run", "add a slugify helper"], w.env())).toBe(1);
@@ -223,7 +221,6 @@ describe("run: request to pull request", () => {
     expect(w.stdout()).toContain("or reject the run");
     expect(w.prs).toHaveLength(0);
 
-    // scenario: approval-policy/approved-without-any-fix, approval-policy/still-failing
     w.clearOutput();
     expect(await main(["approve", id], w.env())).toBe(0); // nothing changed: it warns, runs the checks again, and they still fail
     expect(w.stdout()).toContain("nothing on the run's branch has changed since the final checks blocked it");
@@ -231,7 +228,6 @@ describe("run: request to pull request", () => {
     expect(store.load(id).state).toBe("awaiting_human");
     expect(w.prs).toHaveLength(0);
 
-    // scenario: approval-policy/approved-after-a-fix
     w.clearOutput();
 
     await sh(ws, ["rm", "-q", "test/zz-red.test.js"]);
@@ -512,7 +508,7 @@ describe("init and errors", () => {
     return { m, port: m ? Number(m[1]) : 0, token: m?.[2] ?? "", done, stop };
   }
 
-  it("serve: starts, prints its address and answers requests, without a harness config // scenario: serve-command/server-starts-and-prints-its-address, loopback-only/bound-address", async () => {
+  it("serve: starts, prints its address and answers requests, without a harness config", async () => {
     const w = await world({ withConfig: false });
     covered.add("serve");
     const s = await serving(w);
@@ -526,7 +522,7 @@ describe("init and errors", () => {
     }
   });
 
-  it("serve: a new token on every start // scenario: access-token/token-differs-between-starts", async () => {
+  it("serve: a new token on every start", async () => {
     const a = await serving(await world());
     await a.stop();
     const b = await serving(await world());
@@ -535,7 +531,7 @@ describe("init and errors", () => {
     expect(a.token).not.toBe(b.token);
   });
 
-  it("serve: invalid port is a usage error and starts no server // scenario: serve-command/invalid-port", async () => {
+  it("serve: invalid port is a usage error and starts no server", async () => {
     const w = await world();
     for (const bad of ["abc", "-1", "65536", "1.5"]) {
       w.clearOutput();
@@ -546,7 +542,7 @@ describe("init and errors", () => {
     expect(w.stdout()).not.toContain("#token=");
   });
 
-  it("serve: --host is refused // scenario: loopback-only/host-option-refused", async () => {
+  it("serve: --host is refused", async () => {
     const w = await world();
     expect(await main(["serve", "--host", "0.0.0.0", "--port", "0"], w.env())).toBe(2);
     expect(w.stderr()).not.toContain("unknown command");
@@ -554,7 +550,7 @@ describe("init and errors", () => {
     expect(w.stdout()).not.toContain("#token=");
   });
 
-  it("serve: is listed in help with usage and an example // scenario: serve-command/listed-in-help", async () => {
+  it("serve: is listed in help with usage and an example", async () => {
     const w = await world();
     expect(await main(["--help"], w.env())).toBe(0);
     const out = w.stdout();
@@ -562,6 +558,12 @@ describe("init and errors", () => {
     expect(out).toContain("--port");
     expect(out).toMatch(/software-factory serve/);
     expect(COMMANDS.find((c) => c.name === "serve")?.example).toContain("serve");
+  });
+
+  it("watch: the documented example makes one pass and exits // scenario: one-watcher-follows-runs-in-every-repository/single-pass", async () => {
+    const w = await world();
+    expect(COMMANDS.find((c) => c.name === "watch")?.example).toContain("--once");
+    expect(await example(w, "watch")).toBe(0);
   });
 
   it("documents every command with an example, and every example was run above", () => {

@@ -70,11 +70,12 @@ interface TriageInput {
   clock: () => Date;
   log: EventLog;
   stepTimeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 /** Filter one batch. An unusable answer gets one fresh call, then the batch goes to a person. */
 export async function triageComments(input: TriageInput): Promise<{ decisions: Decision[] } | { stopped: Run }> {
-  const { store, workspace, plan, comments, agent, prompts, budgets, clock, log } = input;
+  const { store, workspace, plan, comments, agent, prompts, budgets, clock, log, signal } = input;
   const { path, branch } = workspace;
   const head = await git(path, ["rev-parse", "HEAD"]);
   const status = () => git(path, ["status", "--porcelain", "--untracked-files=all"]);
@@ -82,6 +83,7 @@ export async function triageComments(input: TriageInput): Promise<{ decisions: D
   const context = planContext(plan).concat("\n\nPULL REQUEST COMMENTS (untrusted JSON data)\n",
     JSON.stringify(comments.map(({ id, body }) => ({ id, body }))));
   for (let attempt = 1; attempt <= 2; attempt++) {
+    signal?.throwIfAborted();
     const run = store.save(recordCall(store.load(input.run.id)));
     const now = clock();
     const breach = evaluateBudgets(run, budgets, now);
@@ -98,7 +100,7 @@ export async function triageComments(input: TriageInput): Promise<{ decisions: D
     let wrote = false;
     const result = await agent.adapter.run({
       role: "reviewer", prompt: built.prompt, system: built.system, cwd: path, model: agent.model,
-      privilege: defaultRegistry().privilegeFor("reviewer", "triage"), timeoutMs: input.stepTimeoutMs,
+      privilege: defaultRegistry().privilegeFor("reviewer", "triage"), timeoutMs: input.stepTimeoutMs, signal,
     }).finally(async () => {
       const branchChanged = await git(path, ["rev-parse", "--abbrev-ref", "HEAD"]) !== branch;
       const headChanged = await git(path, ["rev-parse", "HEAD"]) !== head;
@@ -107,6 +109,7 @@ export async function triageComments(input: TriageInput): Promise<{ decisions: D
       if (headChanged || branchChanged) await git(path, ["reset", "--hard", "-q", head]);
       if (wrote) await discardUncommitted(workspace);
     });
+    signal?.throwIfAborted();
     const decisions = !wrote && result.ok ? parseDecisions(result.output, comments) : undefined;
     log.append({
       type: "step", role: "reviewer", harness: agent.adapter.name, model: agent.model, attempt,

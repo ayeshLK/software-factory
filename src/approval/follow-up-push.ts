@@ -23,6 +23,7 @@ import type { EventLog } from "../trace/log.js";
 import { checkPlanImmutable } from "../verify/approval.js";
 import { runCommands } from "../verify/commands.js";
 import { checkFinalTraceability } from "../verify/traceability.js";
+import { PullRequestReadError } from "../workspace/ship.js";
 import { git } from "../workspace/git.js";
 import { recordDecision } from "./channel.js";
 import { actionFor, humansRequired } from "./policy.js";
@@ -56,7 +57,7 @@ async function roundRisk(ws: Workspace, round: Round, head: string, config: Driv
 
 /** Verify and push a follow-up to its existing pull request. Only an explicit approve may ask the channel. */
 export async function pushFollowUp(
-  { store, config, channel, prClient, verifyTimeoutMs, out }: DriveDeps,
+  { store, config, channel, prClient, verifyTimeoutMs, out, signal }: DriveDeps,
   initial: Run,
   ws: Workspace,
   loadPlan: () => Plan,
@@ -88,7 +89,7 @@ export async function pushFollowUp(
     const breach = evaluateBudgets(run, config.budgets, clock());
     if (breach) return wait(breach.message);
 
-    const remote = await fetchFollowUpHead(ws);
+    const remote = await fetchFollowUpHead(ws, signal);
     const remoteProblem = await checkFollowUpHead(run, ws, remote);
     if (remoteProblem) return wait(remoteProblem);
     const priorRemote = round.pendingIntegration?.remote ?? round.remoteHead;
@@ -105,7 +106,7 @@ export async function pushFollowUp(
     if (round.pendingIntegration || !await isAncestor(cwd, remote, head)) {
       const pending = round.pendingIntegration ?? { before: head, remote };
       checkpoint({ pendingIntegration: pending });
-      const problem = await mergeFollowUpHead(ws, pending.remote);
+      const problem = await mergeFollowUpHead(ws, pending.remote, signal);
       if (problem) {
         // Keep the observed head for rewrite detection, but retry integration against a fresh fetch.
         checkpoint({ remoteHead: pending.remote, pendingIntegration: undefined });
@@ -127,19 +128,19 @@ export async function pushFollowUp(
     if (await git(cwd, ["status", "--porcelain"])) return wait("the follow-up worktree must be clean before final checks");
 
     const plan = loadPlan();
-    const results = await runCommands(cwd, pinned, { timeoutMs: verifyTimeoutMs });
+    const results = await runCommands(cwd, pinned, { timeoutMs: verifyTimeoutMs, signal });
     const failing = results.filter((r) => !r.ok).map((r) => r.name);
     const green = { ok: failing.length === 0, output: results.map((r) => r.output).join("\n") };
     const trace = await checkFinalTraceability(plan, cwd, { planDir: "openspec" }, green, ws.baseCommit, round.syncResult?.remote);
     log.append({ type: "gate", gate: "final-verification", ok: green.ok, data: { failing: failing.join(", ") } });
     log.append({ type: "gate", gate: "final-traceability", ok: trace.ok });
-    if (await fetchFollowUpHead(ws) !== remote) continue;
+    if (await fetchFollowUpHead(ws, signal) !== remote) continue;
     if (!green.ok || !trace.ok) {
       return wait(`final checks failed: ${[...failing, ...trace.problems].join("; ")}`);
     }
 
     const state = await prClient.state(url, ws.repo);
-    if (state.state === "unreadable") throw new Error("could not check whether the pull request is still open");
+    if (state.state === "unreadable") throw new PullRequestReadError(state.reason);
     if (state.state !== "open") {
       checkpoint({ stage: "reply" });
       return;
@@ -154,7 +155,7 @@ export async function pushFollowUp(
       const reason = `waiting for ${needed} human approval(s) to push the follow-up (${risk.level} risk)`;
       const marker = replyMarker(`approval/${run.id}/${head}`);
       const facts = await prClient.facts(url, ws.repo);
-      if (facts.state === "unreadable") throw new Error("could not check the pull request for an approval note");
+      if (facts.state === "unreadable") throw new PullRequestReadError(facts.reason);
       if (facts.state === "open" && !facts.comments.some(({ author, body }) =>
         facts.viewerLogin && author.login.toLowerCase() === facts.viewerLogin.toLowerCase() && body.includes(marker)
       )) {
@@ -171,7 +172,7 @@ export async function pushFollowUp(
       if (!asked.approved) return wait(`follow-up push rejected by ${asked.by}`);
     }
 
-    if (await fetchFollowUpHead(ws) !== remote) continue;
+    if (await fetchFollowUpHead(ws, signal) !== remote) continue;
     if (await git(cwd, ["rev-parse", "HEAD"]) !== head || await git(cwd, ["status", "--porcelain"])) {
       return wait("the follow-up worktree changed after verification");
     }
@@ -181,10 +182,10 @@ export async function pushFollowUp(
 
     checkpoint({ pushing: head });
     try {
-      await git(cwd, ["push", "--no-force", "--no-follow-tags", "origin", `${head}:refs/heads/${ws.branch}`]);
+      await git(cwd, ["push", "--no-force", "--no-follow-tags", "origin", `${head}:refs/heads/${ws.branch}`], signal);
     } catch (error) {
       // A concurrent non-fast-forward update can win between the fetch and the push.
-      if (await fetchFollowUpHead(ws) !== remote) continue;
+      if (await fetchFollowUpHead(ws, signal) !== remote) continue;
       throw error;
     }
     finishPush(head);

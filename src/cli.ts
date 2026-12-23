@@ -39,6 +39,7 @@ import { renderSuggestions, suggest } from "./trace/suggest.js";
 import { FACTORY_VERSION } from "./version.js";
 import { factoryDir, git } from "./workspace/git.js";
 import { archivePlan } from "./orchestrator/archive-plan.js";
+import { watchRuns } from "./watch/watcher.js";
 import { GhPullRequestClient, type PullRequestClient } from "./workspace/ship.js";
 
 export { startControlPlane };
@@ -55,6 +56,7 @@ export const COMMANDS: Command[] = [
   { name: "init", usage: "init [--user]", summary: "Write a starter .software-factory/config.json, or with --user ~/.software-factory/config.json (never overwrites).", example: "init" },
   { name: "run", usage: "run \"<request>\" [--interactive|--headless] [--planning-ui chat|native] [--planner openspec|builtin] [--base <branch>] [--probe]", summary: "Plan, build, verify, review and open a pull request for a request.", example: "run \"add a slugify helper\"" },
   { name: "resume", usage: "resume <run>", summary: "Continue a run that was interrupted.", example: "resume <run>" },
+  { name: "watch", usage: "watch [--once]", summary: "Check enrolled pull requests across repositories for follow-up work.", example: "watch --once" },
   { name: "status", usage: "status [<run>]", summary: "Show one run, or list all runs.", example: "status" },
   { name: "approve", usage: "approve <run>", summary: "Let a run that stopped for a person continue (retries are renewed).", example: "approve <run>" },
   { name: "reopen", usage: "reopen <run>", summary: "Let a run that a call or time budget stopped continue, with a fresh budget (then approve it).", example: "reopen <run>" },
@@ -128,6 +130,21 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
     }
     const known = COMMANDS.find((c) => c.name === command);
     if (!known) throw new UsageError(`unknown command "${command}". Run with --help to see the commands.`);
+    if (command === "watch") {
+      const { values } = parseArgs({ args: rest, options: { once: { type: "boolean" } } });
+      const parentEnv = env.parentEnv ?? process.env;
+      const home = factoryHome(parentEnv);
+      await watchRuns({
+        home, env: parentEnv, once: values.once ?? false, signal: env.signal, out,
+        report: (line) => env.stderr.write(`${line}\n`),
+        deps: {
+          adapters: env.adapters ?? defaultAdapters(), prClient: env.prClient, verifyTimeoutMs: env.verifyTimeoutMs,
+          userPromptDir: env.userPromptDir ?? join(home, "prompts"),
+          channel: { request: async () => { throw new Error("watch cannot request approval"); } },
+        },
+      });
+      return 0;
+    }
     if (command === "serve") {
       const { values } = parseArgs({
         args: rest,
@@ -283,7 +300,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
     }
     return 0;
   } catch (e) {
-    if ((command === "serve" || ((command === "run" || command === "prompts") && e instanceof Error && e.message.includes("--planning-ui"))) &&
+    if ((command === "watch" || command === "serve" || ((command === "run" || command === "prompts") && e instanceof Error && e.message.includes("--planning-ui"))) &&
         e instanceof TypeError && "code" in e && String(e.code).startsWith("ERR_PARSE_ARGS_")) {
       env.stderr.write(`${e.message}\n`);
       return 2;
