@@ -14,7 +14,7 @@ request --> plan --> [ tests first --> build --> verify --> review ] per task --
 
 ## Why you can trust a run
 
-- **It stops at a pull request.** The last step is an opened pull request. Merging is always yours.
+- **It opens a pull request for you to merge.** After it opens, `software-factory watch` can follow up on review comments and base-branch conflicts. [Pull request follow-up guide](docs/follow-up.md)
 - **Tests come first.** For each task, a reviewer writes acceptance tests from the task's scenarios without reading the implementation. They must fail before the coder starts and pass after. The coder cannot change them, and nothing can change the plan once you have approved it.
 - **The author does not review itself.** A separate reviewer role checks the diff. Approval comes from your policy and people, never from a model, and riskier changes (including any change to a prompt) need more human approval.
 - **A model only drafts the pull request text.** A read-only publisher proposes the title and description from your repository's own conventions; the factory validates it, shows it to whoever approves shipping, and alone pushes and opens the pull request, with verification results and risk that it writes itself.

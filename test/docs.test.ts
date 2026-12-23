@@ -83,3 +83,62 @@ describe("control-plane documentation", () => {
     expect(doc).toContain("software-factory reject");
   });
 });
+
+describe("follow-up documentation", () => {
+  // Line wrapping must not decide whether a sentence is found. Read inside each test, so a missing guide fails the tests, not the file.
+  const read = (path: string): string => readFileSync(path, "utf8").replace(/\s+/g, " ");
+  const guide = (): string => read("docs/follow-up.md");
+  const noSandbox = /unsandboxed|\b(no|not|without|missing)\b[^.]{0,80}sandbox|sandbox[^.]{0,80}\b(no|not|missing)\b/i;
+
+  it("tells how to start the watcher // scenario: one-watcher-follows-runs-in-every-repository/single-pass, runs-enrol-when-their-pull-request-opens/reminder-to-start-the-watcher", () => {
+    const doc = guide();
+    expect(doc).toContain("software-factory watch");
+    expect(doc).toContain("watch --once");
+  });
+
+  it("tells what a round does and that it never merges // scenario: follow-up-never-merges-the-pull-request/pull-request-stays-open", () => {
+    const doc = guide();
+    expect(doc).toMatch(/\bround/i);
+    expect(doc).toMatch(/\bcomments?\b/i);
+    expect(doc).toMatch(/\bconflicts?\b/i);
+    expect(doc).toMatch(/\b(never|not|no)\b[^.]{0,80}\bmerg(e|es|ed|ing)\b[^.]{0,80}pull request|pull request[^.]{0,80}\b(never|not)\b[^.]{0,40}\bmerg/i);
+  });
+
+  it("covers approving and rejecting a waiting round // scenario: the-final-checks-and-policy-guard-every-push/sensitive-path-touched, a-person-can-end-a-waiting-round/round-rejected", () => {
+    const doc = guide();
+    expect(doc).toMatch(/\bapprove\b/);
+    expect(doc).toContain("software-factory approve");
+    expect(doc).toContain("software-factory reject");
+  });
+
+  it("covers the settings // scenario: follow-up-settings-are-configurable/defaults, which-comments-are-considered/anyone-by-default", () => {
+    const doc = guide();
+    for (const key of ["followUp", "enabled", "pollMinutes", "settleMinutes", "maxRounds", "comments", "everyone", "trusted"]) {
+      expect(doc, key).toMatch(new RegExp(`\\b${key}\\b`));
+    }
+  });
+
+  it("states the remaining risk of untrusted comments, the trusted setting and the missing sandbox // scenario: which-comments-are-considered/trusted-only", () => {
+    const doc = guide();
+    expect(doc).toMatch(/untrusted|stranger|anyone/i);
+    expect(doc).toMatch(/\brisk/i);
+    expect(doc).toMatch(/\btrusted\b/);
+    expect(doc).toMatch(/write access/i);
+    expect(doc).toMatch(noSandbox);
+  });
+
+  it("is linked from the README, which says the run can be followed up after the pull request opens // scenario: runs-enrol-when-their-pull-request-opens/enrolled-by-default", () => {
+    const readme = read("README.md");
+    expect(readme).toContain("(docs/follow-up.md)");
+    expect(readme).toMatch(/\bwatch\b/);
+    expect(readme).toMatch(/\bcomments?\b/i);
+  });
+
+  it("is reflected in SECURITY.md: comments on the pull request reach agents, without a sandbox // scenario: comments-are-filtered-before-the-coder-starts/harmful-request, which-comments-are-considered/trusted-only", () => {
+    const security = read("SECURITY.md");
+    expect(security).toMatch(/\bcomments?\b/i);
+    expect(security).toMatch(/pull request/i);
+    expect(security).toMatch(/\btrusted\b/);
+    expect(security).toMatch(noSandbox);
+  });
+});
