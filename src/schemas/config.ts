@@ -13,7 +13,6 @@
 // limitations under the License.
 
 import { z } from "zod";
-import { RiskLevel } from "./plan.js";
 
 export const Harness = z.enum(["claude", "codex"]);
 export type Harness = z.infer<typeof Harness>;
@@ -26,9 +25,6 @@ export type RoleBinding = z.infer<typeof RoleBindingSchema>;
 
 export const AgentRole = z.enum(["planner", "coder", "reviewer", "publisher"]);
 export type AgentRole = z.infer<typeof AgentRole>;
-
-export const ApprovalAction = z.enum(["auto", "human", "human_plus_reviewer"]);
-export type ApprovalAction = z.infer<typeof ApprovalAction>;
 
 export const PullRequestConfigSchema = z.object({
   /** A regular expression the drafted pull request title must match, for repositories that want the title rule enforced. */
@@ -122,12 +118,6 @@ export const ConfigSchema = z.object({
   budgets: BudgetsSchema.default(() => BudgetsSchema.parse({})),
   /** Fresh session or resume the previous one when a role is retried. */
   retrySession: z.partialRecord(AgentRole, z.enum(["fresh", "resume"])).default({}),
-  /** Every risk level must be mapped to an action. */
-  policy: z.object({
-    low: ApprovalAction,
-    medium: ApprovalAction,
-    high: ApprovalAction,
-  } satisfies Record<RiskLevel, typeof ApprovalAction>),
 });
 export type Config = z.infer<typeof ConfigSchema>;
 

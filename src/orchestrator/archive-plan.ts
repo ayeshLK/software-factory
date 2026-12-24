@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { actionFor, humansRequired } from "../approval/policy.js";
+import { actionFor, DEFAULT_APPROVAL_POLICY, humansRequired } from "../approval/policy.js";
 import { recordDecision, type ApprovalDecision } from "../approval/channel.js";
 import { collectApprovals, collectDiffFacts } from "../approval/ship-gate.js";
 import { computeRisk, effectiveRisk } from "../approval/risk.js";
@@ -109,7 +109,7 @@ export async function archivePlan(deps: DriveDeps, runId: string): Promise<Archi
 
     const computed = computeRisk({ ...(await collectDiffFacts(ws)), retries: 0, reviewerConcerns: 0 }, config.risk);
     effective = effectiveRisk("low", computed);
-    action = actionFor(config.policy, effective.level);
+    action = actionFor(DEFAULT_APPROVAL_POLICY, effective.level);
     const needed = humansRequired(action);
     log.append({ type: "archive.risk", data: { computed: computed.level, effective: effective.level, action, reasons: effective.reasons.map((r) => r.why).join(" | ") } });
 

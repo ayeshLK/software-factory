@@ -15,6 +15,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { planGate } from "../approval/plan-gate.js";
+import { DEFAULT_APPROVAL_POLICY } from "../approval/policy.js";
 import { shipGate, type ShipGateResult } from "../approval/ship-gate.js";
 import type { ApprovalChannel } from "../approval/channel.js";
 import type { HarnessAdapter } from "../harness/types.js";
@@ -247,7 +248,7 @@ function publisherAgent(deps: DriveDeps): { adapter: HarnessAdapter; model: stri
 
 async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullable<Run["workspace"]>, log: EventLog, prompts: PromptSet): Promise<Run | undefined> {
   const result: ShipGateResult = await shipGate({
-    store: deps.store, runId, workspace: ws, plan, policy: deps.config.policy, riskConfig: deps.config.risk, channel: deps.channel, log,
+    store: deps.store, runId, workspace: ws, plan, policy: DEFAULT_APPROVAL_POLICY, riskConfig: deps.config.risk, channel: deps.channel, log,
     client: deps.prClient, publisher: { agent: publisherAgent(deps), budgets: deps.config.budgets, titlePattern: deps.config.pullRequest.titlePattern, prompts, stepTimeoutMs: deps.stepTimeoutMs }, evidenceDir: runFiles(deps.store, runId).evidence, verifyTimeoutMs: deps.verifyTimeoutMs, clock: deps.clock,
   });
   const out = deps.out ?? (() => {});

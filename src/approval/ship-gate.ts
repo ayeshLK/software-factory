@@ -14,7 +14,7 @@
 
 import type { PathRules } from "../roles/privilege.js";
 import type { RunStore } from "../run/store.js";
-import type { Config, RiskConfig } from "../schemas/config.js";
+import type { RiskConfig } from "../schemas/config.js";
 import type { Plan } from "../schemas/plan.js";
 import type { Run, Workspace } from "../schemas/run.js";
 import type { EventLog } from "../trace/log.js";
@@ -30,7 +30,7 @@ import type { PromptSet } from "../prompts/load.js";
 import type { Budgets } from "../schemas/config.js";
 import { branchFingerprint, git } from "../workspace/git.js";
 import { recordDecision, type AdvisorySummary, type ApprovalChannel, type ApprovalDecision } from "./channel.js";
-import { actionFor, humansRequired } from "./policy.js";
+import { actionFor, humansRequired, type ApprovalPolicy } from "./policy.js";
 import { computeRisk, effectiveRisk, type RiskFacts } from "./risk.js";
 
 /** Read the facts about the finished change straight from git and the run record. No agent is consulted. */
@@ -112,7 +112,7 @@ export async function shipGate(input: {
   runId: string;
   workspace: Workspace;
   plan: Plan;
-  policy: Config["policy"];
+  policy: ApprovalPolicy;
   riskConfig: RiskConfig;
   channel: ApprovalChannel;
   log: EventLog;

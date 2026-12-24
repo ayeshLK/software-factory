@@ -23,7 +23,6 @@ const roles = (h: string) => ({
   coder: { harness: "codex", model: `${h}-coder` },
   reviewer: { harness: "claude", model: `${h}-reviewer` },
 });
-const policy = { low: "auto", medium: "human", high: "human_plus_reviewer" };
 
 let dir: string;
 let repo: string;
@@ -65,27 +64,27 @@ describe("the user's factory directory", () => {
     expect(factoryHome({ HOME: "/home/someone", SOFTWARE_FACTORY_HOME: "/srv/factory" })).toBe("/srv/factory");
   });
   it("reads the user file from the relocated directory", () => {
-    user({ roles: roles("u"), policy });
+    user({ roles: roles("u") });
     expect(resolveIt().config.roles.coder.model).toBe("u-coder");
   });
 });
 
 describe("layered configuration", () => {
   it("uses the project file alone when there is no user file", () => {
-    project({ roles: roles("p"), policy });
+    project({ roles: roles("p") });
     const r = resolveIt();
     expect(r.config.roles.planner.model).toBe("p-planner");
     expect(r.layers.map((l) => l.kind)).toEqual(["project"]);
   });
 
   it("lets the project override the user", () => {
-    user({ roles: roles("u"), policy, budgets: { maxCalls: 10 } });
+    user({ roles: roles("u"), budgets: { maxCalls: 10 } });
     project({ budgets: { maxCalls: 99 } });
     expect(resolveIt().config.budgets.maxCalls).toBe(99);
   });
 
   it("takes from the user what the project omits", () => {
-    user({ roles: roles("u"), policy });
+    user({ roles: roles("u") });
     project({ risk: { mediumDiffLines: 123 } });
     const c = resolveIt().config;
     expect(c.roles.reviewer.model).toBe("u-reviewer");
@@ -93,13 +92,13 @@ describe("layered configuration", () => {
   });
 
   it("merges the sections field by field, so a partial budget keeps the user's other fields", () => {
-    user({ roles: roles("u"), policy, budgets: { maxCalls: 10, maxRetriesPerTask: 1 } });
+    user({ roles: roles("u"), budgets: { maxCalls: 10, maxRetriesPerTask: 1 } });
     project({ budgets: { maxCalls: 20 } });
     expect(resolveIt().config.budgets).toMatchObject({ maxCalls: 20, maxRetriesPerTask: 1 });
   });
 
   it("changes one role without restating the others", () => {
-    user({ roles: roles("u"), policy });
+    user({ roles: roles("u") });
     project({ roles: { reviewer: { harness: "codex", model: "p-reviewer" } } });
     const c = resolveIt().config;
     expect(c.roles.planner.model).toBe("u-planner");
@@ -108,13 +107,13 @@ describe("layered configuration", () => {
   });
 
   it("replaces a list instead of merging it", () => {
-    user({ roles: roles("u"), policy, risk: { sensitivePaths: ["a/**", "b/**"] } });
+    user({ roles: roles("u"),  risk: { sensitivePaths: ["a/**", "b/**"] } });
     project({ risk: { sensitivePaths: ["c/**"] } });
     expect(resolveIt().config.risk.sensitivePaths).toEqual(["c/**"]);
   });
 
   it("does not let a configuration file reach the object prototype", () => {
-    user({ roles: roles("u"), policy });
+    user({ roles: roles("u") });
     project(`{"__proto__": {"polluted": true}, "budgets": {"constructor": {"x": 1}}}`);
     resolveIt();
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
@@ -129,38 +128,63 @@ describe("layered configuration", () => {
 });
 
 describe("validation and error sources", () => {
+  // scenario: the-merged-result-is-validated-and-errors-name-their-source/required-setting-missing-everywhere
   it("fails when no layer sets the required settings, saying where they can go", () => {
     project({ budgets: { maxCalls: 5 } });
     const p = problems(resolveIt).join("\n");
     expect(p).toContain("roles: required, but no configuration file sets it");
-    expect(p).toContain("policy: required, but no configuration file sets it");
     expect(p).toContain(join(repo, ".software-factory", "config.json"));
     expect(p).toContain(join(home, "config.json"));
     expect(p).toContain("software-factory init");
   });
 
-  it("names the project file for an invalid value that it sets", () => {
-    user({ roles: roles("u"), policy });
-    const f = project({ policy: { high: "whenever" } });
-    const p = problems(resolveIt).find((x) => x.startsWith("policy.high"));
+  // scenario: the-merged-result-is-validated-and-errors-name-their-source/invalid-value-in-one-file
+  it("names the project file and the setting for an unknown harness", () => {
+    user({ roles: roles("u") });
+    const f = project({ roles: { coder: { harness: "gemini", model: "x" } } });
+    const p = problems(resolveIt).find((x) => x.startsWith("roles.coder.harness"));
     expect(p).toContain(f);
   });
 
-  it("names the user file for an invalid value that it sets", () => {
-    const f = user({ roles: roles("u"), policy: { ...policy, low: "never" } });
+  // scenario: the-removed-policy-setting-is-rejected/project-file-still-sets-policy
+  it("rejects a project file that still sets policy, naming the file and saying to delete it", () => {
+    user({ roles: roles("u") });
+    const f = project({ policy: { low: "auto", medium: "human", high: "human_plus_reviewer" } });
+    const p = problems(resolveIt).join("\n");
+    expect(p).toContain(f);
+    expect(p).toContain("policy");
+    expect(p).toMatch(/removed/);
+    expect(p).toMatch(/delete/i);
+  });
+
+  // scenario: the-removed-policy-setting-is-rejected/user-file-still-sets-policy
+  it("rejects a user file that still sets policy, naming the user file", () => {
+    const f = user({ roles: roles("u"), policy: { low: "auto", medium: "human", high: "human" } });
     project({ budgets: { maxCalls: 5 } });
-    expect(problems(resolveIt).find((x) => x.startsWith("policy.low"))).toContain(f);
-  });
-
-  it("names the file whose section is incomplete, and says the setting is missing", () => {
-    const f = project({ roles: roles("p"), policy: { low: "auto" } });
-    const p = problems(resolveIt).find((x) => x.startsWith("policy.medium"));
+    const p = problems(resolveIt).join("\n");
     expect(p).toContain(f);
-    expect(p).toContain("required, but no configuration file sets it");
+    expect(p).toMatch(/policy/);
+    expect(p).toMatch(/removed/);
   });
 
+  // scenario: the-removed-policy-setting-is-rejected/project-file-still-sets-policy
+  it("rejects policy even when its value is empty or malformed", () => {
+    user({ roles: roles("u") });
+    const f = project({ policy: null });
+    const p = problems(resolveIt).join("\n");
+    expect(p).toContain(f);
+    expect(p).toMatch(/removed/);
+  });
+
+  // scenario: the-merged-result-is-validated-and-errors-name-their-source/required-setting-missing-everywhere
+  it("does not report a missing policy when roles are missing", () => {
+    project({ budgets: { maxCalls: 5 } });
+    expect(problems(resolveIt).join("\n")).not.toContain("policy");
+  });
+
+  // scenario: the-merged-result-is-validated-and-errors-name-their-source/unreadable-file
   it("names a file that is not valid JSON", () => {
-    user({ roles: roles("u"), policy });
+    user({ roles: roles("u") });
     const f = project("{ not json");
     expect(problems(resolveIt)[0]).toContain(f);
   });
@@ -173,7 +197,7 @@ describe("validation and error sources", () => {
 
 describe("--config", () => {
   it("is read in place of the project file, with the user file still below it", () => {
-    user({ roles: roles("u"), policy, budgets: { maxCalls: 10 } });
+    user({ roles: roles("u"), budgets: { maxCalls: 10 } });
     project({ budgets: { maxCalls: 77 } });
     const other = put(join(dir, "other.json"), { risk: { highDiffLines: 4321 } });
     const r = resolveIt({ configFile: other });
@@ -183,21 +207,21 @@ describe("--config", () => {
   });
 
   it("must exist", () => {
-    user({ roles: roles("u"), policy });
+    user({ roles: roles("u") });
     expect(problems(() => resolveIt({ configFile: join(dir, "missing.json") }))[0]).toContain("missing.json");
   });
 });
 
 describe("one layer when the folders coincide", () => {
   it("reads the file once when the repository is the home directory", () => {
-    const f = put(join(repo, ".software-factory", "config.json"), { roles: roles("h"), policy });
+    const f = put(join(repo, ".software-factory", "config.json"), { roles: roles("h") });
     const r = resolveConfig({ repo, env: { HOME: repo } });
     expect(r.layers).toHaveLength(1);
     expect(r.layers[0]).toMatchObject({ kind: "user", file: f });
   });
 
   it("sees through a symbolic link to the same folder", () => {
-    put(join(home, "config.json"), { roles: roles("h"), policy });
+    put(join(home, "config.json"), { roles: roles("h") });
     mkdirSync(repo, { recursive: true });
     symlinkSync(home, join(repo, ".software-factory"));
     expect(resolveIt().layers).toHaveLength(1);
@@ -206,15 +230,15 @@ describe("one layer when the folders coincide", () => {
 
 describe("the former project folder", () => {
   it("is not read, and the error says where the file belongs now", () => {
-    put(join(repo, ".factory", "config.json"), { roles: roles("old"), policy });
+    put(join(repo, ".factory", "config.json"), { roles: roles("old") });
     const p = problems(resolveIt).join("\n");
     expect(p).toContain(".software-factory");
     expect(p).toContain(join(repo, ".factory", "config.json"));
   });
 
   it("is ignored when a current file exists", () => {
-    put(join(repo, ".factory", "config.json"), { roles: roles("old"), policy });
-    project({ roles: roles("new"), policy });
+    put(join(repo, ".factory", "config.json"), { roles: roles("old") });
+    project({ roles: roles("new") });
     expect(resolveIt().config.roles.coder.model).toBe("new-coder");
   });
 });
@@ -233,33 +257,24 @@ describe("no configuration at all", () => {
 describe("settings the project loosens", () => {
   const base = { roles: roles("u") };
   const loosened = (u: object, pr: object): string[] => {
-    user({ ...base, policy, ...u });
+    user({ ...base,  ...u });
     project(pr);
     return resolveIt().loosened;
   };
 
-  it("lists a less strict approval action, for each risk level", () => {
-    const l = loosened({}, { policy: { low: "auto", medium: "auto", high: "human" } });
-    expect(l).toHaveLength(2);
-    expect(l[0]).toContain("policy.medium");
-    expect(l[1]).toContain("policy.high");
-    expect(l.join()).toContain("human_plus_reviewer");
-  });
-
-  it("lists nothing for equal or stricter actions", () => {
-    expect(loosened({ policy: { low: "auto", medium: "human", high: "human" } }, { policy: { low: "human", medium: "human", high: "human_plus_reviewer" } })).toEqual([]);
-  });
-
+  // scenario: loosened-risk-and-budget-settings-are-visible/larger-budget-or-higher-threshold
   it("lists larger budgets and nothing for smaller ones", () => {
     const l = loosened({ budgets: { maxCalls: 10, maxRetriesPerTask: 2, maxElapsedMs: 1000 } }, { budgets: { maxCalls: 11, maxRetriesPerTask: 1, maxElapsedMs: 2000 } });
     expect(l.map((x) => x.split(":")[0])).toEqual(["budgets.maxCalls", "budgets.maxElapsedMs"]);
   });
 
+  // scenario: loosened-risk-and-budget-settings-are-visible/larger-budget-or-higher-threshold
   it("lists higher risk thresholds and nothing for lower ones", () => {
     const l = loosened({ risk: { mediumDiffLines: 400, highDiffLines: 1500, mediumConcerns: 4 } }, { risk: { mediumDiffLines: 800, highDiffLines: 1000, mediumConcerns: 5 } });
     expect(l.map((x) => x.split(":")[0])).toEqual(["risk.mediumDiffLines", "risk.mediumConcerns"]);
   });
 
+  // scenario: loosened-risk-and-budget-settings-are-visible/sensitive-pattern-dropped
   it("lists a sensitive pattern the project drops, but not one it adds", () => {
     const l = loosened({ risk: { sensitivePaths: ["a/**", "b/**"] } }, { risk: { sensitivePaths: ["b/**", "c/**"] } });
     expect(l).toHaveLength(1);
@@ -268,29 +283,38 @@ describe("settings the project loosens", () => {
     expect(loosened({ risk: { sensitivePaths: ["a/**"] } }, { risk: { sensitivePaths: ["a/**", "c/**"] } })).toEqual([]);
   });
 
+  // scenario: loosened-risk-and-budget-settings-are-visible/stricter-or-equal-settings
   it("lists nothing for budgets and thresholds equal to the user's", () => {
     const same = { budgets: { maxCalls: 10, maxRetriesPerTask: 2, maxElapsedMs: 1000 }, risk: { mediumDiffLines: 400, highDiffLines: 1500, mediumRetries: 3, highRetries: 8, mediumConcerns: 4 } };
     expect(loosened(same, same)).toEqual([]);
   });
 
+  // scenario: loosened-risk-and-budget-settings-are-visible/larger-budget-or-higher-threshold
+  it("mentions nothing about policy in any loosening", () => {
+    const l = loosened({ budgets: { maxCalls: 10 }, risk: { highDiffLines: 100 } }, { budgets: { maxCalls: 50 }, risk: { highDiffLines: 900 } });
+    expect(l.length).toBeGreaterThan(0);
+    expect(l.join("\n")).not.toMatch(/policy/);
+  });
+
+  // scenario: loosened-risk-and-budget-settings-are-visible/nothing-to-compare
   it("lists nothing for a setting the user file does not set", () => {
     expect(loosened({}, { budgets: { maxCalls: 100000 }, risk: { sensitivePaths: [], highDiffLines: 99999 } })).toEqual([]);
   });
 
   it("lists nothing without both layers, or when both levels are one file", () => {
-    project({ roles: roles("p"), policy: { low: "auto", medium: "auto", high: "auto" } });
+    project({ roles: roles("p"), budgets: { maxCalls: 500 } });
     expect(resolveIt().loosened).toEqual([]);
     rmSync(join(repo, ".software-factory"), { recursive: true });
-    user({ roles: roles("u"), policy });
+    user({ roles: roles("u") });
     expect(resolveIt().loosened).toEqual([]);
-    const f = put(join(repo, ".software-factory", "config.json"), { roles: roles("h"), policy: { low: "auto", medium: "auto", high: "auto" }, budgets: { maxCalls: 5 } });
+    const f = put(join(repo, ".software-factory", "config.json"), { roles: roles("h"), budgets: { maxCalls: 5 } });
     expect(resolveConfig({ repo, env: { HOME: repo } }).loosened).toEqual([]);
     expect(f).toContain(".software-factory");
   });
 
   it("compares the explicit --config file, not the repository's own project file", () => {
-    user({ ...base, policy });
-    project({ policy: { low: "auto", medium: "auto", high: "auto" } });
+    user({ ...base });
+    project({ budgets: { maxCalls: 500 } });
     const other = put(join(dir, "other.json"), { budgets: { maxCalls: 1 } });
     expect(resolveIt({ configFile: other }).loosened).toEqual([]);
   });

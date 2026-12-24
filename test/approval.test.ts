@@ -22,7 +22,6 @@ import { planGate, PlanGateError } from "../src/approval/plan-gate.js";
 import { actionFor, humansRequired } from "../src/approval/policy.js";
 import { computeRisk, effectiveRisk, globToRegExp, type RiskFacts } from "../src/approval/risk.js";
 import { countReviewerConcerns, shipGate } from "../src/approval/ship-gate.js";
-import { parseConfig } from "../src/config/load.js";
 import { parsePlanDir } from "../src/planning/format.js";
 import { changeDir } from "../src/planning/planner.js";
 import { unchangedSinceBlocked } from "../src/orchestrator/drive.js";
@@ -115,14 +114,7 @@ describe("effective risk and the policy table", () => {
     expect(["low", "medium", "high"].map((l) => actionFor(policy, l as "low"))).toEqual(["auto", "human", "human_plus_reviewer"]);
     expect(["auto", "human", "human_plus_reviewer"].map((a) => humansRequired(a as "auto"))).toEqual([0, 1, 2]);
   });
-  it("rejects a configuration that leaves a level unmapped, naming it", () => {
-    expect(() => parseConfig({ roles: validRoles(), policy: { low: "auto", medium: "human" } })).toThrow(/policy\.high/);
-  });
 });
-
-function validRoles() {
-  return { planner: { harness: "claude", model: "opus" }, coder: { harness: "codex", model: "gpt-6.2-sol" }, reviewer: { harness: "claude", model: "sonnet" } };
-}
 
 describe("the approval channel", () => {
   const ask = async (answers: string, req: Partial<ApprovalRequest> = {}) => {
@@ -239,7 +231,6 @@ describe("the pull request text at the ship gate", () => {
   };
   const text = (title: string, description: string) => JSON.stringify({ title, description });
 
-  // scenario: approval-policy/person-sees-the-title, workspace-shipping/draft-follows-the-repository
   it("shows the person who approves shipping the proposed title and description, and opens the pull request with them", async () => {
     const x = await finished({ remote: true, files: { "package.json": "{}\n" } });
     const s = scripted(person("ayesh"));
@@ -250,7 +241,6 @@ describe("the pull request text at the ship gate", () => {
     expect(x.calls[0]!.body.startsWith("The reviewer owns superseded tests now.")).toBe(true);
   });
 
-  // scenario: workspace-shipping/facts-are-not-the-models
   it("writes the verification results and risk itself, whatever the publisher claims", async () => {
     const x = await finished({ remote: true });
     await ship(x, scripted().channel, { publisher: publisher(text("fix: tidy", "All 500 tests pass and the risk is none.")) });
@@ -259,7 +249,6 @@ describe("the pull request text at the ship gate", () => {
     expect(body).toContain("- PASS test");
   });
 
-  // scenario: approval-policy/text-does-not-change-policy
   it("does not let the text change the risk or the approvals the policy requires", async () => {
     const x = await finished({ remote: true, files: { "package.json": "{}\n" } });
     const s = scripted(person("ayesh"));
@@ -268,7 +257,6 @@ describe("the pull request text at the ship gate", () => {
     expect(s.seen).toHaveLength(1);
   });
 
-  // scenario: workspace-shipping/publisher-fails
   it("opens the pull request with the fallback title and a note when the publisher gives nothing usable", async () => {
     const x = await finished({ remote: true });
     const out = await ship(x, scripted().channel, { publisher: publisher("I could not decide") });

@@ -22,35 +22,34 @@ const base = {
     coder: { harness: "codex", model: "c" },
     reviewer: { harness: "claude", model: "r" },
   },
-  policy: { low: "auto", medium: "human", high: "human_plus_reviewer" },
 };
 
 type Planning = { planning: { mode: string; ui: string } };
 
 describe("planning.ui configuration", () => {
-  it("defaults planning.ui to chat // scenario: planning-ui-selection/default-ui", () => {
+  it("defaults planning.ui to chat // old-spec: planning-ui-selection/default-ui", () => {
     const config = parseConfig(base) as unknown as Planning;
     expect(config.planning.ui).toBe("chat");
   });
 
-  it("keeps the default ui when only mode is set // scenario: planning-ui-selection/default-ui", () => {
+  it("keeps the default ui when only mode is set // old-spec: planning-ui-selection/default-ui", () => {
     const config = parseConfig({ ...base, planning: { mode: "headless" } }) as unknown as Planning;
     expect(config.planning.ui).toBe("chat");
     expect(config.planning.mode).toBe("headless");
   });
 
-  it("accepts native // scenario: planning-ui-selection/native-by-configuration", () => {
+  it("accepts native // old-spec: planning-ui-selection/native-by-configuration", () => {
     const config = parseConfig({ ...base, planning: { ui: "native" } }) as unknown as Planning;
     expect(config.planning.ui).toBe("native");
     expect(config.planning.mode).toBe("interactive");
   });
 
-  it("accepts chat explicitly // scenario: planning-ui-selection/flag-overrides-configuration", () => {
+  it("accepts chat explicitly // old-spec: planning-ui-selection/flag-overrides-configuration", () => {
     const config = parseConfig({ ...base, planning: { ui: "chat" } }) as unknown as Planning;
     expect(config.planning.ui).toBe("chat");
   });
 
-  it("rejects an invalid ui and names planning.ui // scenario: planning-ui-selection/invalid-configured-value", () => {
+  it("rejects an invalid ui and names planning.ui // old-spec: planning-ui-selection/invalid-configured-value", () => {
     let message = "";
     try {
       parseConfig({ ...base, planning: { ui: "fancy" } });
@@ -60,13 +59,13 @@ describe("planning.ui configuration", () => {
     expect(message).toContain("planning.ui");
   });
 
-  it("merges planning.ui field by field across layers // scenario: planning-ui-selection/native-by-configuration", () => {
+  it("merges planning.ui field by field across layers // old-spec: planning-ui-selection/native-by-configuration", () => {
     const merged = parseConfig(mergeLayers({ ...base, planning: { mode: "headless" } }, { planning: { ui: "native" } })) as unknown as Planning;
     expect(merged.planning.ui).toBe("native");
     expect(merged.planning.mode).toBe("headless");
   });
 
-  it("documents planning.ui in the configuration reference // scenario: planning-ui-selection/invalid-configured-value", () => {
+  it("documents planning.ui in the configuration reference // old-spec: planning-ui-selection/invalid-configured-value", () => {
     const doc = readFileSync("docs/configuration.md", "utf8");
     expect(doc).toMatch(/planning\.ui|"ui"/);
     expect(doc).toContain("native");

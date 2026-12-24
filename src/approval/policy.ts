@@ -12,12 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ApprovalAction, Config } from "../schemas/config.js";
 import type { RiskLevel } from "../schemas/plan.js";
 
-export type ApprovalPolicy = Config["policy"];
+type ApprovalAction = "auto" | "human" | "human_plus_reviewer";
+export type ApprovalPolicy = Readonly<Record<RiskLevel, ApprovalAction>>;
 
-/** What the user's policy table says to do at a risk level. Total by construction: every level is mapped. */
+/** Preserve the former starter defaults until the shipping and archive gates are removed. */
+export const DEFAULT_APPROVAL_POLICY: ApprovalPolicy = { low: "auto", medium: "human", high: "human_plus_reviewer" };
+
+/** Which approval action applies at this risk level. */
 export function actionFor(policy: ApprovalPolicy, level: RiskLevel): ApprovalAction {
   return policy[level];
 }

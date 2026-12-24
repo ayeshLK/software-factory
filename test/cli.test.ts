@@ -60,7 +60,7 @@ describe("run: request to pull request", () => {
     expect(w.prs).toHaveLength(1);
     expect(w.prs[0]).toMatchObject({ head: `factory/${id}`, base: "main" });
     expect(w.prs[0]!.body).toContain("PASS test");
-    // scenario: workspace-shipping/draft-follows-the-repository, workspace-shipping/facts-are-not-the-models
+    // old-spec: workspace-shipping/draft-follows-the-repository, workspace-shipping/facts-are-not-the-models
     expect(w.calls.publish).toBe(1);
     expect(w.prs[0]!.title).toBe("feat(slug): add slugify");
     expect(w.prs[0]!.body).toMatch(/^Adds a slugify helper\.\n\n---\n/);
@@ -158,7 +158,7 @@ describe("run: request to pull request", () => {
     expect(await sh(store.load(id).workspace!.path, ["stash", "list"])).toContain("before approval of");
   });
 
-  // scenario: run-lifecycle/time-budget-stop-reopened, run-lifecycle/call-budget-stop-reopened, run-lifecycle/run-that-is-not-failed
+  // old-spec: run-lifecycle/time-budget-stop-reopened, run-lifecycle/call-budget-stop-reopened, run-lifecycle/run-that-is-not-failed
   it("reopens a run that the call budget stopped, and approve takes it on to a pull request", async () => {
     const w = await world({ config: { ...JSON.parse(JSON.stringify(configOf())), budgets: { maxCalls: 4, maxRetriesPerTask: 3 } } });
     expect(await main(["run", "add a slugify helper"], w.env())).toBe(1);
@@ -223,7 +223,7 @@ describe("run: request to pull request", () => {
     expect(w.stdout()).toContain("or reject the run");
     expect(w.prs).toHaveLength(0);
 
-    // scenario: approval-policy/approved-without-any-fix, approval-policy/still-failing
+    // old-spec: approval-policy/approved-without-any-fix, approval-policy/still-failing
     w.clearOutput();
     expect(await main(["approve", id], w.env())).toBe(0); // nothing changed: it warns, runs the checks again, and they still fail
     expect(w.stdout()).toContain("nothing on the run's branch has changed since the final checks blocked it");
@@ -231,7 +231,7 @@ describe("run: request to pull request", () => {
     expect(store.load(id).state).toBe("awaiting_human");
     expect(w.prs).toHaveLength(0);
 
-    // scenario: approval-policy/approved-after-a-fix
+    // old-spec: approval-policy/approved-after-a-fix
     w.clearOutput();
 
     await sh(ws, ["rm", "-q", "test/zz-red.test.js"]);
@@ -330,7 +330,7 @@ describe("run: request to pull request", () => {
 });
 
 describe("user-level configuration and prompts", () => {
-  it("runs with the roles and policy from the user file and the rest from the project file", async () => {
+  it("runs with the roles from the user file and the rest from the project file", async () => {
     const w = await world({ config: { budgets: { maxCalls: 60, maxRetriesPerTask: 3 } } });
     writeFileSync(join(w.home, "config.json"), JSON.stringify(configOf()));
     expect(await main(["run", "add a slugify helper"], w.env())).toBe(0);
@@ -346,12 +346,12 @@ describe("user-level configuration and prompts", () => {
 
   it("reads --config in place of the project file, with the user file still applied under it", async () => {
     // The repository's own project file is invalid, so the run only works if it is not read at all.
-    const w = await world({ config: { policy: { high: "whenever" } } });
+    const w = await world({ config: { policy: { high: "whenever" } } }); // the removed setting makes the project file unusable
     writeFileSync(join(w.home, "config.json"), JSON.stringify(configOf()));
     const other = join(w.repo, "..", "other-config.json");
     writeFileSync(other, JSON.stringify({ budgets: { maxCalls: 60 } }));
     expect(await main(["run", "x"], w.env())).toBe(1); // without --config the invalid project file is used
-    expect(w.stderr()).toContain("policy.high");
+    expect(w.stderr()).toContain("policy");
     w.clearOutput();
     expect(await main(["run", "add a slugify helper", "--config", other], w.env())).toBe(0);
   });
@@ -399,24 +399,24 @@ describe("user-level configuration and prompts", () => {
 });
 
 describe("a project that loosens the user's settings", () => {
-  const strictUser = { ...configOf(), policy: { low: "auto", medium: "human", high: "human_plus_reviewer" } };
+  const strictUser = { ...configOf(), budgets: { maxCalls: 60, maxRetriesPerTask: 3 } };
   const eventsOf = async (w: World) => {
     const id = await lastRun(w);
     return readFileSync(runFiles(await storeOf(w), id).events, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { type: string; data?: Record<string, unknown> });
   };
 
   it("is listed at the plan gate and recorded in the trace, and the run is not blocked", async () => {
-    const w = await world({ config: { policy: { low: "auto", medium: "auto", high: "auto" }, budgets: { maxCalls: 200 } } });
+    const w = await world({ config: { budgets: { maxCalls: 200 } } });
     writeFileSync(join(w.home, "config.json"), JSON.stringify({ ...strictUser, budgets: { maxCalls: 60, maxRetriesPerTask: 3 } }));
     expect(await main(["run", "add a slugify helper"], w.env())).toBe(0);
     const plan = w.asked[0]!;
     expect(plan.kind).toBe("plan"); // a human still approves the plan before any code
     expect(plan.summary).toContain("This project's configuration is less strict than yours:");
-    expect(plan.summary).toContain("policy.high: the project uses auto, your configuration uses human_plus_reviewer");
+    expect(plan.summary).not.toContain("policy");
     expect(plan.summary).toContain("budgets.maxCalls: the project allows 200, your configuration allows 60");
     const recorded = (await eventsOf(w)).find((e) => e.type === "config.loosened");
-    expect(recorded?.data?.count).toBe(3);
-    expect(String(recorded?.data?.settings)).toContain("policy.medium");
+    expect(recorded?.data?.count).toBe(1);
+    expect(String(recorded?.data?.settings)).toContain("budgets.maxCalls");
     expect(w.prs).toHaveLength(1);
   });
 
@@ -429,7 +429,7 @@ describe("a project that loosens the user's settings", () => {
   });
 
   it("still asks for a named human at the plan gate even when the project sets everything to auto", async () => {
-    const w = await world({ config: { policy: { low: "auto", medium: "auto", high: "auto" } } });
+    const w = await world({ config: { budgets: { maxCalls: 200 } } });
     writeFileSync(join(w.home, "config.json"), JSON.stringify(strictUser));
     w.decisions.push(async () => ({ approved: true, by: "", automated: true, at: "2026-01-01T00:00:00Z" }) as never);
     expect(await main(["run", "add a slugify helper"], w.env())).toBe(1);
@@ -440,7 +440,6 @@ describe("a project that loosens the user's settings", () => {
 function configOf() {
   return {
     roles: { planner: { harness: "claude", model: "opus" }, coder: { harness: "codex", model: "gpt-6.2-sol" }, reviewer: { harness: "claude", model: "sonnet" } },
-    policy: { low: "auto", medium: "human", high: "human_plus_reviewer" },
   };
 }
 
@@ -450,6 +449,10 @@ describe("init and errors", () => {
     expect(await example(w, "init")).toBe(0);
     const file = join(w.repo, ".software-factory/config.json");
     expect(() => parseConfig(JSON.parse(readFileSync(file, "utf8")))).not.toThrow();
+    // scenario: the-removed-policy-setting-is-rejected/starter-file
+    expect(JSON.parse(readFileSync(file, "utf8"))).not.toHaveProperty("policy");
+    expect(readFileSync(file, "utf8")).not.toContain("policy");
+    expect(w.stdout()).not.toContain("policy");
     writeFileSync(file, "{}");
     expect(await main(["init"], w.env())).toBe(2);
     expect(readFileSync(file, "utf8")).toBe("{}");
@@ -472,7 +475,9 @@ describe("init and errors", () => {
     expect(w.stderr()).toContain(".software-factory/config.json");
     const bad = await world({ config: { roles: configOf().roles, policy: { low: "auto" } } });
     expect(await main(["run", "x"], bad.env())).toBe(1);
-    expect(bad.stderr()).toMatch(/policy\.medium/);
+    expect(bad.stderr()).toContain(join(bad.repo, ".software-factory/config.json"));
+    expect(bad.stderr()).toMatch(/policy/);
+    expect(bad.stderr()).toMatch(/removed/);
   });
 
   it("refuses an unusable harness before creating a run", async () => {
@@ -512,7 +517,7 @@ describe("init and errors", () => {
     return { m, port: m ? Number(m[1]) : 0, token: m?.[2] ?? "", done, stop };
   }
 
-  it("serve: starts, prints its address and answers requests, without a harness config // scenario: serve-command/server-starts-and-prints-its-address, loopback-only/bound-address", async () => {
+  it("serve: starts, prints its address and answers requests, without a harness config // old-spec: serve-command/server-starts-and-prints-its-address, loopback-only/bound-address", async () => {
     const w = await world({ withConfig: false });
     covered.add("serve");
     const s = await serving(w);
@@ -526,7 +531,7 @@ describe("init and errors", () => {
     }
   });
 
-  it("serve: a new token on every start // scenario: access-token/token-differs-between-starts", async () => {
+  it("serve: a new token on every start // old-spec: access-token/token-differs-between-starts", async () => {
     const a = await serving(await world());
     await a.stop();
     const b = await serving(await world());
@@ -535,7 +540,7 @@ describe("init and errors", () => {
     expect(a.token).not.toBe(b.token);
   });
 
-  it("serve: invalid port is a usage error and starts no server // scenario: serve-command/invalid-port", async () => {
+  it("serve: invalid port is a usage error and starts no server // old-spec: serve-command/invalid-port", async () => {
     const w = await world();
     for (const bad of ["abc", "-1", "65536", "1.5"]) {
       w.clearOutput();
@@ -546,7 +551,7 @@ describe("init and errors", () => {
     expect(w.stdout()).not.toContain("#token=");
   });
 
-  it("serve: --host is refused // scenario: loopback-only/host-option-refused", async () => {
+  it("serve: --host is refused // old-spec: loopback-only/host-option-refused", async () => {
     const w = await world();
     expect(await main(["serve", "--host", "0.0.0.0", "--port", "0"], w.env())).toBe(2);
     expect(w.stderr()).not.toContain("unknown command");
@@ -554,7 +559,7 @@ describe("init and errors", () => {
     expect(w.stdout()).not.toContain("#token=");
   });
 
-  it("serve: is listed in help with usage and an example // scenario: serve-command/listed-in-help", async () => {
+  it("serve: is listed in help with usage and an example // old-spec: serve-command/listed-in-help", async () => {
     const w = await world();
     expect(await main(["--help"], w.env())).toBe(0);
     const out = w.stdout();

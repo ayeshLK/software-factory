@@ -1,6 +1,6 @@
 ## 1. Configuration
 
-- [ ] 1.1 Remove `policy` and `ApprovalAction` from `src/schemas/config.ts`, add the explicit per-file rejection of a top-level `policy` key in `src/config/load.ts` (error names the file and says to delete it), drop the policy comparison from `src/config/loosening.ts`, and stop `init` in `src/cli.ts` writing `policy` or mentioning it in its hint; update every test config fixture that sets `policy`. Verified by tests in `test/config-layers.test.ts` (project file with `policy` is rejected naming the project file; user file likewise; missing role bindings still name where config goes), loosening tests showing risk and budget loosenings are still listed and nothing about policy, and a `test/cli.test.ts` check that the `init` starter has no `policy` and loads.
+- [x] 1.1 Remove `policy` and `ApprovalAction` from `src/schemas/config.ts`, add the explicit per-file rejection of a top-level `policy` key in `src/config/load.ts` (error names the file and says to delete it), drop the policy comparison from `src/config/loosening.ts`, and stop `init` in `src/cli.ts` writing `policy` or mentioning it in its hint; update every test config fixture that sets `policy`. Verified by tests in `test/config-layers.test.ts` (project file with `policy` is rejected naming the project file; user file likewise; missing role bindings still name where config goes), loosening tests showing risk and budget loosenings are still listed and nothing about policy, and a `test/cli.test.ts` check that the `init` starter has no `policy` and loads.
 
 ## 2. Gates
 

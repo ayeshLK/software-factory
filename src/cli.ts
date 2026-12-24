@@ -92,7 +92,6 @@ const STARTER_CONFIG = {
     coder: { harness: "codex", model: "gpt-6.2-sol" },
     reviewer: { harness: "claude", model: "sonnet" },
   },
-  policy: { low: "auto", medium: "human", high: "human_plus_reviewer" },
   budgets: { maxCalls: 60, maxRetriesPerTask: 3 },
 };
 
@@ -184,7 +183,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         if (existsSync(target)) throw new UsageError(`${target} already exists; it is not overwritten`);
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, JSON.stringify(STARTER_CONFIG, null, 2) + "\n");
-        out(`wrote ${target}. Check the role bindings and the approval policy, then try: software-factory run "<request>"`);
+        out(`wrote ${target}. Check the role bindings, then try: software-factory run "<request>"`);
         return 0;
       }
       case "run": {
