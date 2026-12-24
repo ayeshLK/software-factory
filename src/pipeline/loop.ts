@@ -428,7 +428,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           gate("privilege-tester-verify", false, attempt, testFeedback);
           continue;
         }
-        if (!res.ok && !signal?.aborted) { testFeedback = `The previous attempt failed: ${res.error}`; gate("tester-verify-step", false, attempt, "the tester step failed", undefined, res.error ?? "step failed"); continue; }
+        if (!res.ok && !signal?.aborted) { testFeedback = `The previous attempt failed: ${res.error}`; gate("tester-verify-step", false, attempt, res.error ?? "step failed"); continue; }
         gate("privilege-tester-verify", true, attempt);
         // Tests written in an earlier attempt of this task still count, so rewriting identical tests is fine.
         const tests = changedBetween(taskStart, await snapshot(ws.path)).filter((p) => isTestFile(p, rules));
@@ -528,7 +528,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           const beforeSupersede = await snapshot(ws.path);
           const sup = await step("tester", "supersede", tester, "tester.verify", item.prompts.supersede(nominated), registry.privilegeFor("tester", "verify"), attempt);
           if (!sup.ok && !signal?.aborted) {
-            gate("supersede", false, attempt, "the tester step failed", { nominated: nominated.length }, sup.error ?? "no reason given");
+            gate("supersede", false, attempt, `the tester step failed: ${sup.error ?? "no reason given"}`, { nominated: nominated.length });
           } else {
             const changedBySupersede = changedBetween(beforeSupersede, await snapshot(ws.path));
             if (signal?.aborted) {
