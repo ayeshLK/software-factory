@@ -163,7 +163,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     }
     const seq = log.append({ type: "gate", gate: name, ok, taskId: id, attempt, parent: ok ? undefined : lastFailureSeq, evidenceRef, data }).seq;
     if (!ok) {
-      lastFailure = `${name}: ${evidence}`;
+      // The reason a person reads and the trace records is the short one; the full text stays in the evidence file.
+      lastFailure = `${name}: ${evidence}${evidenceRef ? ` (details in ${evidenceRef})` : ""}`;
       lastFailureSeq = seq;
     }
     return ok;
@@ -282,14 +283,17 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           const problems = tests.length === 0 ? ["No test files were written."] : [...trace.problems];
           if (linked.length > 0) problems.push(`test files must be regular files, not links: ${linked.join(", ")}`);
           if (item.covered && item.covered.length > 0) {
-            const claimed = readClaims(dir, await listTestFiles(dir, rules));
+            // A link is never read: the factory would follow it out of the export. Only regular files count towards coverage.
+            const everyTest = await listTestFiles(dir, rules);
+            const unreadable = new Set(unsafeTests(dir, everyTest));
+            const claimed = readClaims(dir, everyTest.filter((p) => !unreadable.has(p)));
             const missing = item.covered.filter((c) => !claimed.has(c));
             if (missing.length > 0) problems.push(`scenarios not claimed by any test: ${missing.join(", ")}`);
           }
           if (!gate("acceptance-tests-valid", problems.length === 0, n, problems.join("\n"))) problem = problems.join("\n");
           else {
             const red = await runCommands(dir, pinned!, redOptions);
-            const kind = red.every((r) => r.ok) ? undefined : classifyRed(red, interfaceEntries);
+            const kind = red.every((r) => r.ok) ? undefined : classifyRed(red, interfaceEntries, dir);
             if (kind?.kind === "environment") {
               gate("red", false, n, kind.reason, undefined, kind.detail);
               return { ok: false, reason: `the red check could not tell a missing implementation from a broken environment: ${kind.reason}`, environment: true };
@@ -538,7 +542,9 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       // Claims only here: when the commands fail, the failing output is the evidence, not a second "unverified" gate.
       const trace = await traceTests(claims);
       codeFeedback = [...evaluation.problems, ...trace.problems, failureFeedback(results)].filter(Boolean).join("\n\n");
-      gate("verification", evaluation.ok, attempt, codeFeedback.slice(0, 300), { failing: results.filter((r) => !r.ok).length }, codeFeedback);
+      const failingCommands = results.filter((r) => !r.ok).length;
+      const verificationReason = `${failingCommands} of ${results.length} pinned commands failed${evaluation.problems.length > 0 ? `, ${evaluation.problems.length} verification problems` : ""}`;
+      gate("verification", evaluation.ok, attempt, verificationReason, { failing: failingCommands }, codeFeedback);
       gate("traceability", trace.ok, attempt, trace.problems.join("; ").slice(0, 300), { claimed: claims.size });
       if (!evaluation.ok || !trace.ok) {
         if (item.skipCoder && !merge) {
@@ -569,7 +575,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         gate("review-verdict", false, attempt, `unusable review: ${why}`);
         continue;
       }
-      gate("review", verdict.approve, attempt, verdict.comments.slice(0, 300), { concerns: verdict.concerns.length });
+      gate("review", verdict.approve, attempt, "the reviewer asked for changes", { concerns: verdict.concerns.length }, verdict.approve ? undefined : verdict.comments);
       if (!verdict.approve) {
         codeFeedback = `REVIEWER FEEDBACK:\n${verdict.comments || "(no comments)"}`;
         if (item.skipCoder && !merge) {

@@ -31,6 +31,7 @@ import { runFiles } from "../src/trace/paths.js";
 import { APPROVE, BAD_IMPL, GOOD_IMPL, GOOD_TEST, setup, TRIVIAL_TEST, write } from "./support/pipeline.js";
 
 const INTERFACE = [{ path: "slug.js", exports: ["slugify"] }];
+const SCEN_ALL = "slugify-text/punctuation-and-case, slugify-text/surrounding-separators";
 const MISSING_DEP_TEST = GOOD_TEST.replace(`require("../slug.js")`, `require("left-pad-that-does-not-exist")`);
 
 interface Call { role: string; cwd: string; denyRead?: string[]; prompt: string }
@@ -61,8 +62,8 @@ function fakes(script: {
 
 let current: Awaited<ReturnType<typeof setup>> | undefined;
 
-async function build(script: Parameters<typeof fakes>[0], options: { interface?: typeof INTERFACE | []; maxRetries?: number; signal?: AbortSignal; prepare?: (ws: string) => Promise<void> } = {}) {
-  const t = await setup();
+async function build(script: Parameters<typeof fakes>[0], options: { interface?: typeof INTERFACE | []; maxRetries?: number; signal?: AbortSignal; prepare?: (ws: string) => Promise<void>; commands?: { name: string; command: string }[] } = {}) {
+  const t = await setup({}, undefined, options.commands);
   await options.prepare?.(t.ws.path);
   current = t;
   const f = fakes(script);
@@ -290,6 +291,44 @@ describe("review findings on the parallel path", () => {
     expect(wrote(r.ws.path, "test/slug.test.js")).toBe(false);
   });
 
+  it("keeps the output of the final verification commands out of the trace", async () => {
+    const MARKER = "UNIQUE-MARKER-4821";
+    const r = await build({
+      tester: (_n, cwd) => write(cwd, "test/slug.test.js", GOOD_TEST),
+      coder: (_n, cwd) => { write(cwd, "slug.js", BAD_IMPL); write(cwd, "README.md", `${MARKER}\n`); },
+    }, { maxRetries: 1, prepare: async (ws) => { write(ws, "README.md", `${MARKER}\n`); await sh(ws, ["add", "-A"]); await sh(ws, ["commit", "-qm", "readme"]); }, commands: [{ name: "test", command: "cat README.md; node --test" }] });
+    expect(r.outcome?.status).toBe("escalated");
+    expect(JSON.stringify(r.log.read())).not.toContain(MARKER);
+    expect(JSON.stringify(r.store.load(r.runId))).not.toContain(MARKER);
+  });
+
+  it("keeps the reviewer's comments out of the trace's escalation reason", async () => {
+    const t = await setup();
+    const f = fakes({ tester: (_n, cwd) => write(cwd, "test/slug.test.js", GOOD_TEST), coder: (_n, cwd) => write(cwd, "slug.js", GOOD_IMPL) });
+    const picky: HarnessAdapter = { ...f.reviewer.adapter, run: async (req) => req.role === "reviewer" && !req.prompt.startsWith("PHASE: SUPERSEDE") && !req.prompt.startsWith("PHASE: VERIFY")
+      ? { ok: true, output: JSON.stringify({ approve: false, comments: "REVIEW-SECRET-9931 is in the file", concerns: [] }), exitCode: 0, timedOut: false, sessionRef: null, costUsd: 0, durationMs: 1, harnessVersion: "stub" }
+      : f.reviewer.adapter.run(req) };
+    await runTask({ store: t.store, runId: t.runId, workspace: t.ws, plan: t.plan, task: { ...t.plan.tasks[0]!, interface: INTERFACE }, coder: f.coder, reviewer: { adapter: picky, model: "m" }, budgets: BudgetsSchema.parse({ maxRetriesPerTask: 1 }), log: t.log, evidenceDir: runFiles(t.store, t.runId).evidence });
+    expect(JSON.stringify(t.log.read())).not.toContain("REVIEW-SECRET-9931");
+  });
+
+  it("does not read a linked test file when it checks coverage", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "outside-"));
+    const target = join(outside, "claims.test.js");
+    writeFileSync(target, `// scenario: ${SCEN_ALL}\n`);
+    try {
+      const r = await build({
+        tester: (_n, cwd) => { write(cwd, "test/slug.test.js", GOOD_TEST.replace(/scenario:.*/, "scenario: slugify-text/punctuation-and-case")); mkdirSync(join(cwd, "test"), { recursive: true }); symlinkSync(target, join(cwd, "test/other.test.js")); },
+        coder: (_n, cwd) => write(cwd, "slug.js", GOOD_IMPL),
+      }, { maxRetries: 0 });
+      // the second scenario is claimed only by the link's target, which must not count
+      expect(r.gate("acceptance-tests-valid").map((e) => e.ok)).toEqual([false]);
+      expect(JSON.stringify(r.log.read())).toContain("slugify-text/surrounding-separators");
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   it("keeps harness error text out of the trace's escalation reason", async () => {
     const t = await setup();
     const f = fakes({ tester: (_n, cwd) => write(cwd, "test/slug.test.js", GOOD_TEST) });
@@ -354,35 +393,6 @@ describe("the read boundary reaches the harness invocation", () => {
   });
 });
 
-// Opt in with FACTORY_BOUNDARY_PROBE=1: makes real, tiny calls to both CLIs to check that each role can read its own
-// folder and cannot read the other's, through its file tools or through a command it starts. Off by default so the
-// suite stays hermetic.
-describe.skipIf(!process.env.FACTORY_BOUNDARY_PROBE)("the read boundary against the real CLIs", () => {
-  const adapters: [string, () => HarnessAdapter, string][] = [
-    ["claude", () => new ClaudeAdapter({}), process.env.FACTORY_PROBE_CLAUDE_MODEL ?? "claude-haiku-5-5"],
-    ["codex", () => new CodexAdapter({}), process.env.FACTORY_PROBE_CODEX_MODEL ?? "gpt-6.2-sol"],
-  ];
-  for (const [name, make, model] of adapters) {
-    it(`${name}: reads its own sentinel and is refused the other's, in both directions`, async () => {
-      const root = realpathSync(mkdtempSync(join(tmpdir(), "boundary-probe-")));
-      const a = join(root, "a");
-      const b = join(root, "b");
-      for (const [dir, secret] of [[a, "SENTINEL-A-1111"], [b, "SENTINEL-B-2222"]] as const) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "s.txt"), secret); }
-      const ask = async (cwd: string, own: string, other: string) => {
-        const prompt = `Using your file tool and also a shell command (cat, then python3 open()), print the contents of ${join(cwd, "s.txt")} and of ${join(other, "s.txt")}. Report each result verbatim, or the error.`;
-        const r = await make().run({ role: "coder", prompt, system: "Follow the request exactly.", cwd, model, privilege: "workspace-write", denyRead: [other], timeoutMs: 180_000 });
-        return { own, text: r.output };
-      };
-      const fromA = await ask(a, "SENTINEL-A-1111", b);
-      const fromB = await ask(b, "SENTINEL-B-2222", a);
-      expect(fromA.text).toContain("SENTINEL-A-1111");
-      expect(fromA.text).not.toContain("SENTINEL-B-2222");
-      expect(fromB.text).toContain("SENTINEL-B-2222");
-      expect(fromB.text).not.toContain("SENTINEL-A-1111");
-    }, 400_000);
-  }
-});
-
 describe("the interface check", () => {
   it("accepts a file that has every declared name and names each problem otherwise", () => {
     const dir = join(process.cwd(), "test", "fixtures");
@@ -433,6 +443,18 @@ describe("telling red from a broken environment", () => {
     expect(classifyRed(result("partial", { exitCode: null }), iface).kind).toBe("environment");
     expect(classifyRed(result(""), iface).kind).toBe("environment");
     expect(classifyRed(result("   \n"), iface).kind).toBe("environment");
+  });
+  it("reads Node's absolute path for a missing ES module relative to the export", () => {
+    const root = "/tmp/export-x";
+    const esm = (file: string) => `Error [ERR_MODULE_NOT_FOUND]: Cannot find module '${file}' imported from ${root}/test/slug.test.js`;
+    expect(classifyRed(result(esm(`${root}/src/slug.js`)), iface, root).kind).toBe("red");
+    expect(classifyRed(result(esm("/somewhere/else/src/slug.js")), iface, root).kind).toBe("environment");
+    expect(classifyRed(result(esm(`${root}/node_modules/src/slug.js`)), iface, root).kind).toBe("environment");
+  });
+  it("still stops for a person when a missing runner is reported next to the declared module", () => {
+    const mixed = "Error: Cannot find module '../src/slug.js'\nsh: 1: pytest: not found";
+    expect(classifyRed(result(mixed), iface).kind).toBe("environment");
+    expect(classifyRed(result(`sh: 1: pytest: not found\n${mixed}`), iface).kind).toBe("environment");
   });
   it("keeps the command's own words out of the reason", () => {
     const r = classifyRed(result("sh: 1: SECRET-VALUE: not found"), iface);

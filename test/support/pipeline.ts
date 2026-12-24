@@ -75,9 +75,9 @@ export function agents(s: Scripts) {
   return { coder: { adapter: mk("codex"), model: "gpt-6.2-sol" }, reviewer: { adapter: mk("claude"), model: "sonnet" }, counts, prompts, resumes, supersede };
 }
 
-export async function setup(budgets: Record<string, number> = {}, retrySession?: Partial<Record<"coder" | "reviewer", "fresh" | "resume">>) {
+export async function setup(budgets: Record<string, number> = {}, retrySession?: Partial<Record<"coder" | "reviewer", "fresh" | "resume">>, commands = [{ name: "test", command: "node --test" }]) {
   const f = await planFixture();
-  await approvePlan(f.store, f.runId, f.ws, f.change, { approvedBy: "ayesh", commands: [{ name: "test", command: "node --test" }] });
+  await approvePlan(f.store, f.runId, f.ws, f.change, { approvedBy: "ayesh", commands });
   const plan = parsePlanDir(changeDir(f.ws.path, f.change)).plan!;
   const log = new EventLog(runFiles(f.store, f.runId).events, f.runId, { factory: "0.0.0" });
   const go = (a: ReturnType<typeof agents>): Promise<TaskOutcome> =>

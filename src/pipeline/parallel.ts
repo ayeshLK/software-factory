@@ -14,7 +14,7 @@
 
 
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import type { InterfaceEntry } from "../planning/tasks.js";
 import type { CommandResult } from "../verify/commands.js";
@@ -72,7 +72,7 @@ const stripExtension = (path: string) => path.replace(/\\/g, "/").replace(/\.(m|
  * ends in the declared path, or a Python dotted module that does. A bare package name is never one, so creating the
  * declared file would not make it resolve.
  */
-function namesDeclaredFile(missing: string, python: boolean, entries: readonly InterfaceEntry[]): boolean {
+function namesDeclaredFile(missing: string, python: boolean, entries: readonly InterfaceEntry[], root?: string): boolean {
   if (python) {
     const dotted = missing.replace(/\./g, "/");
     return entries.some(({ path }) => {
@@ -81,6 +81,14 @@ function namesDeclaredFile(missing: string, python: boolean, entries: readonly I
     });
   }
   if (!/^(\.{1,2}\/|\/)/.test(missing)) return false;
+  if (missing.startsWith("/")) {
+    // Node's ES module loader names the file by its absolute path. Inside the export it is a path from the export's root;
+    // anywhere else it is some other file and says nothing about the declared one.
+    const inside = [root, root && safeRealpath(root)].filter((r): r is string => !!r).find((r) => missing === r || missing.startsWith(`${r}/`));
+    if (!inside) return false;
+    const fromRoot = stripExtension(missing.slice(inside.length)).replace(/^\/+/, "");
+    return entries.some(({ path }) => stripExtension(path) === fromRoot);
+  }
   const wanted = stripExtension(missing).replace(/^(\.{1,2}\/)+/, "").replace(/^\/+/, "");
   return entries.some(({ path }) => {
     const declared = stripExtension(path);
@@ -88,6 +96,7 @@ function namesDeclaredFile(missing: string, python: boolean, entries: readonly I
   });
 }
 
+const safeRealpath = (path: string) => { try { return realpathSync(path); } catch { return undefined; } };
 const lastLine = (output: string) => output.trim().split("\n").slice(-1)[0]?.slice(0, 200) ?? "";
 const safeName = (text: string) => text.replace(/[^\w@./:-]/g, "?").slice(0, 80);
 
@@ -97,18 +106,19 @@ const safeName = (text: string) => text.replace(/[^\w@./:-]/g, "?").slice(0, 80)
  * that the interface does not name, a command that could not start, one that timed out, and one that failed without
  * saying why are all left to a person: none of them shows the tests failing for lack of the implementation.
  */
-export function classifyRed(results: readonly Pick<CommandResult, "ok" | "output" | "name" | "exitCode" | "timedOut">[], entries: readonly InterfaceEntry[]): RedKind {
+export function classifyRed(results: readonly Pick<CommandResult, "ok" | "output" | "name" | "exitCode" | "timedOut">[], entries: readonly InterfaceEntry[], root?: string): RedKind {
   for (const result of results.filter((r) => !r.ok)) {
     if (result.timedOut) return { kind: "environment", reason: `${result.name} timed out`, detail: lastLine(result.output) };
     if (result.exitCode === null) return { kind: "environment", reason: `${result.name} was stopped before it finished`, detail: lastLine(result.output) };
     if (result.output.trim() === "") return { kind: "environment", reason: `${result.name} failed with no output, so the failure cannot be read` };
-    if (/(command not found|: not found\b|spawn .*ENOENT|permission denied)/i.test(result.output) && !/Cannot find module|No module named/.test(result.output)) {
+    // A missing runner is checked on its own: one command's output can report it next to a missing module.
+    if (/(command not found|: not found\b|spawn .*ENOENT|permission denied)/i.test(result.output)) {
       return { kind: "environment", reason: `${result.name} could not run`, detail: lastLine(result.output) };
     }
     for (const { re, python } of MISSING_MODULE) {
       for (const match of result.output.matchAll(re)) {
         const missing = match[1]!;
-        if (!namesDeclaredFile(missing, python === true, entries)) {
+        if (!namesDeclaredFile(missing, python === true, entries, root)) {
           return { kind: "environment", reason: `${result.name} needs ${safeName(missing)}, which the task's interface does not create`, detail: lastLine(result.output) };
         }
       }
@@ -153,7 +163,7 @@ export function installFile(root: string, rel: string, bytes: Buffer | string, m
 
 /** The tester's files that cannot be copied safely: links, or anything that is not a regular file. */
 export function unsafeTests(from: string, paths: Iterable<string>): string[] {
-  return [...paths].filter((p) => existsSync(join(from, p)) && !isPlain(from, p, "file"));
+  return [...paths].filter((p) => lstatSync(join(from, p), { throwIfNoEntry: false }) !== undefined && !isPlain(from, p, "file"));
 }
 
 /** Put the tester's accepted tests into the run's worktree. A null content means the tester deleted the file. */
