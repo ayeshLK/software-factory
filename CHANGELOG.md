@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.8.0](https://github.com/ayeshLK/software-factory/compare/v0.7.0...v0.8.0) (2026-12-24)
+
+
+### Features
+
+* add a tester role and task interface markers ([#65](https://github.com/ayeshLK/software-factory/issues/65)) ([1b5cf59](https://github.com/ayeshLK/software-factory/commit/1b5cf59d64602cac406eaed1dde51f6a2b2d2adc))
+* build a task's tests and code in parallel when it declares an interface ([#66](https://github.com/ayeshLK/software-factory/issues/66)) ([3c6b820](https://github.com/ayeshLK/software-factory/commit/3c6b820e912db5b98ced018cb37c98ca17d26ea2))
+* **cli:** write a starter that fits the installed harnesses ([#68](https://github.com/ayeshLK/software-factory/issues/68)) ([8094519](https://github.com/ayeshLK/software-factory/commit/80945191ad409fc3815b370e3ef8863f8ab92448))
+
 ## [0.7.0](https://github.com/ayeshLK/software-factory/compare/v0.6.0...v0.7.0) (2026-12-24)
 
 
