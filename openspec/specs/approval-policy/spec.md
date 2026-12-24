@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines how the factory decides which actions need a human, using a configurable policy over declared and computed risk, so that criticality drives review rather than agent opinion.
+Defines where the factory needs a human and how it computes and records risk. A person approves every plan; after that the factory opens the pull request on its own and the person who merges it is the gate. Risk comes from declared and computed signals, never from agent opinion, and is recorded in the trace and shown in the pull request description.
 
 ## Requirements
 
