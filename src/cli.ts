@@ -252,10 +252,9 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       }
       case "archive-plan": {
         const r = await archivePlan(deps(), needRun());
-        if (r.status === "pr_opened") out(`archive pull request opened (${r.risk} risk, ${r.action}): ${r.url}\nThe factory does not merge it; review and merge it yourself.`);
+        if (r.status === "pr_opened") out(`archive pull request opened (${r.risk} risk): ${r.url}\nThe factory does not merge it; review and merge it yourself.`);
         else if (r.status === "no_remote") out(r.message);
-        else if (r.status === "rejected") out(`not opened: rejected by ${r.by}${r.comment ? `: ${r.comment}` : ""}`);
-        return r.status === "rejected" ? 1 : 0;
+        return 0;
       }
       case "archive": {
         const id = needRun();
