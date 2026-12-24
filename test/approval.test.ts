@@ -140,6 +140,7 @@ describe("the approval channel", () => {
     expect(shown).toContain("Advisory (an agent's opinion, not a decision): approve");
     expect(shown).toContain("touches auth");
   });
+  // scenario: approval-channel-interface/decision-recorded
   it("records decisions as trace events, automated ones marked", () => {
     const log = newLog();
     recordDecision(log, { kind: "plan", reviewerIndex: 0 }, person("ayesh", false, "scope"));
@@ -162,6 +163,23 @@ describe("the plan gate", () => {
     await expect(planGate({ store: f.store, runId: f.runId, workspace: f.ws, change: f.change, channel: nobody, log: newLog() })).rejects.toThrow(/named person/);
   });
 
+  // scenario: loosened-risk-and-budget-settings-are-visible/plan-approval-is-still-required
+  it("still needs a named person's approval when the project loosens a risk setting or a budget", async () => {
+    const loosened = ["budgets.maxCalls: 10 -> 100", "risk.highDiffLines: 1500 -> 5000"];
+    const f = await planFixture();
+    const auto: ApprovalChannel = { request: async () => ({ ...person("policy"), automated: true }) };
+    await expect(planGate({ store: f.store, runId: f.runId, workspace: f.ws, change: f.change, channel: auto, log: newLog(), loosened })).rejects.toThrow(PlanGateError);
+    expect(f.run().state).toBe("awaiting_plan_approval"); // nothing is built without the approval
+    expect(f.run().approval).toBeUndefined();
+
+    const s = scripted(person("ayesh"));
+    const r = await planGate({ store: f.store, runId: f.runId, workspace: f.ws, change: f.change, channel: s.channel, log: newLog(), loosened });
+    expect(r.approved).toBe(true);
+    expect(s.seen).toHaveLength(1);
+    expect(s.seen[0]!.summary).toContain("This project's configuration is less strict than yours:");
+    expect(f.run()).toMatchObject({ state: "building", approval: { approvedBy: "ayesh" } });
+  });
+
   it("approves, pins the plan and starts building", async () => {
     const f = await planFixture();
     const s = scripted(person("ayesh"));
@@ -173,6 +191,7 @@ describe("the plan gate", () => {
     expect(log.read().map((e) => [e.type, e.gate, e.ok])).toEqual([["approval", "plan", true]]);
   });
 
+  // scenario: every-plan-needs-a-human/plan-edited-at-the-gate
   it("stores the difference when the human edits the plan before approving", async () => {
     const f = await planFixture();
     const tasks = join(changeDir(f.ws.path, f.change), "tasks.md");
@@ -236,6 +255,17 @@ describe("the pull request text when the pull request opens", () => {
     expect(s.seen).toHaveLength(0);
     expect(x.calls[0]).toMatchObject({ title: "fix(pipeline): give superseded tests an owner" });
     expect(x.calls[0]!.body.startsWith("The reviewer owns superseded tests now.")).toBe(true);
+  });
+
+  // scenario: the-factory-alone-opens-the-pull-request/trace-holds-metadata-only
+  it("records the outcome, the draft count and the title length in the trace, but never the text", async () => {
+    const x = await finished({ remote: true, files: { "package.json": "{}\n" } });
+    const title = "fix(pipeline): give superseded tests an owner";
+    await ship(x, never().channel, { publisher: publisher(text(title, "SECRET-DESCRIPTION")) });
+    expect(x.log.read().find((e) => e.gate === "pr-text")).toMatchObject({ ok: true, data: { drafts: 1, fallback: false, titleLength: title.length } });
+    const all = JSON.stringify(x.log.read());
+    expect(all).not.toContain("SECRET-DESCRIPTION");
+    expect(all).not.toContain(title);
   });
 
   // scenario: pull-request-opens-without-a-human-approval/risk-stays-visible
