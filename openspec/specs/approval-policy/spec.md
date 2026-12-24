@@ -6,17 +6,6 @@ Defines how the factory decides which actions need a human, using a configurable
 
 ## Requirements
 
-### Requirement: Mandatory plan gate
-The factory SHALL require a human approval of every plan before any code is written, regardless of policy configuration.
-
-#### Scenario: Auto-approve configured
-- **WHEN** the policy is configured to auto-approve everything
-- **THEN** the plan gate still requires a human
-
-#### Scenario: Plan edited at the gate
-- **WHEN** the human edits the plan before approving
-- **THEN** the approved version is pinned and the difference from the draft is recorded
-
 ### Requirement: Computed risk
 The factory SHALL compute risk from facts about the change, including paths touched, diff size, retries used, dependency changes and reviewer flags.
 
@@ -39,48 +28,12 @@ The effective risk SHALL be the greater of the planner's declared risk and the c
 - **WHEN** the planner declares high risk and the computed risk is low
 - **THEN** the effective risk is high
 
-### Requirement: Configurable policy table
-The factory SHALL map each effective risk level to an action chosen from auto, human review and human review with an additional reviewer, as set by the user's configuration.
-
-#### Scenario: Low risk auto
-- **WHEN** low risk is mapped to auto and a change has low effective risk
-- **THEN** no human review is requested
-
-#### Scenario: Medium risk human
-- **WHEN** medium risk is mapped to human review and a change has medium effective risk
-- **THEN** the run enters awaiting human until a decision is made
-
-#### Scenario: Invalid policy
-- **WHEN** the configuration leaves a risk level unmapped
-- **THEN** the factory rejects the configuration or applies the strictest action and reports it
-
-### Requirement: Approver is not an agent
-The approval decision SHALL be made by policy and humans only, and an agent MAY supply an advisory summary that does not decide the outcome.
-
-#### Scenario: Advisory summary disagrees
-- **WHEN** an advisory summary recommends approval but policy requires human review
-- **THEN** human review is still requested
-
 ### Requirement: Approval channel interface
-Approval requests and decisions SHALL go through a channel that the first release implements as a command-line prompt and that can later be replaced without changing the policy.
+Approval requests and decisions SHALL go through a channel that the first release implements as a command-line prompt and that can later be replaced without changing when the factory asks.
 
 #### Scenario: Decision recorded
 - **WHEN** a human approves or rejects a request
 - **THEN** the decision, who made it and when are recorded
-
-### Requirement: First release stops at a pull request
-In the first release the factory SHALL open a pull request and SHALL NOT merge it.
-
-#### Scenario: Auto policy outcome
-- **WHEN** the policy action is auto
-- **THEN** the pull request is opened and left for the human to merge
-
-### Requirement: Distinct human reviewers
-When the policy requires an additional reviewer, the factory SHALL require approvals from different named people.
-
-#### Scenario: Same person approves twice
-- **WHEN** the same person gives both approvals
-- **THEN** the second does not count and another reviewer is asked
 
 ### Requirement: No answer is not approval
 The factory SHALL treat a missing, empty or unrecognised answer, including a closed input, as a rejection.
@@ -90,49 +43,15 @@ The factory SHALL treat a missing, empty or unrecognised answer, including a clo
 - **THEN** the request is rejected
 
 ### Requirement: Final checks before asking
-Before asking anyone to approve shipping, the factory SHALL re-run the pinned commands and the final traceability check on the branch to be shipped, and SHALL NOT ask or ship if either fails.
+Before opening a pull request, the factory SHALL re-run the pinned commands and the final traceability check on the branch to be shipped, and SHALL NOT open the pull request if either fails.
 
 #### Scenario: Final branch is red
 - **WHEN** the pinned commands fail on the final branch
-- **THEN** no approval is requested, no pull request is opened and the run awaits a human
+- **THEN** no pull request is opened and the run awaits a human
 
-### Requirement: Loosened configuration is visible
-When the project configuration sets an approval policy, a risk setting or a budget less strictly than the user's configuration sets it, the factory SHALL list each such setting at the plan gate and record it in the trace, and SHALL NOT block the run because of it.
-
-#### Scenario: Project auto-approves what the user reviews
-- **WHEN** the user file maps high risk to human review and the project file maps it to auto
-- **THEN** the plan gate lists that the project loosens the high-risk action, and the trace records it
-
-#### Scenario: Larger budget or higher threshold
-- **WHEN** the project file sets a larger call budget, or a higher risk threshold, than the user file
-- **THEN** each is listed as a loosening
-
-#### Scenario: Sensitive pattern dropped
-- **WHEN** the project's sensitive paths omit a pattern that the user's list has
-- **THEN** the omitted pattern is listed as a loosening
-
-#### Scenario: Stricter or equal settings
-- **WHEN** the project's settings are the same as or stricter than the user's
-- **THEN** nothing is listed
-
-#### Scenario: Nothing to compare
-- **WHEN** the user's configuration does not set the section
-- **THEN** nothing is listed for it
-
-#### Scenario: Plan approval is still required
-- **WHEN** a project loosens the policy
-- **THEN** the plan gate still requires a human approval before any code is written
-
-### Requirement: Archive pull request follows the policy
-The factory SHALL compute the effective risk of a plan-archive pull request from the facts of its change and SHALL apply the configured policy table to it, with no exception that skips the policy.
-
-#### Scenario: Low risk mapped to auto
-- **WHEN** an archive pull request has low computed risk and low risk is mapped to auto
-- **THEN** it is opened without asking a person
-
-#### Scenario: Archive touches a sensitive path
-- **WHEN** the archive changes a path matching a configured sensitive pattern
-- **THEN** the computed risk is at least high and the policy's action for high risk applies
+#### Scenario: Final traceability fails
+- **WHEN** the final traceability check fails on the final branch
+- **THEN** no pull request is opened and the run awaits a human
 
 ### Requirement: A blocked final check explains the way out
 When the final checks block a run, the factory SHALL print what failed and what a person can do next: fix the run's branch and approve, approve without a change to run the checks again (useful after upgrading the factory or repairing the environment), or reject the run.
@@ -140,17 +59,6 @@ When the final checks block a run, the factory SHALL print what failed and what 
 #### Scenario: Final check fails
 - **WHEN** the final checks fail on the branch to be shipped
 - **THEN** the output lists each problem and states the ways to proceed
-
-### Requirement: Ship request shows the pull request text
-The ship request SHALL show the proposed pull request title and description, so the person approving shipping approves the actual text. The text SHALL NOT influence the decision, the risk or the policy.
-
-#### Scenario: Person sees the title
-- **WHEN** a run asks a person to approve shipping
-- **THEN** the request includes the proposed title and the start of the description
-
-#### Scenario: Text does not change policy
-- **WHEN** the proposed text mentions a low risk or an approval
-- **THEN** the effective risk and the required approvals are unchanged
 
 ### Requirement: Approving an unchanged blocked branch re-checks it
 A run blocked by the final checks SHALL record a fingerprint of its branch. When a person approves the run and the branch still matches that fingerprint, the factory SHALL warn that nothing has changed since the block and then run the final checks again, and SHALL NOT refuse.
@@ -223,3 +131,81 @@ When the final checks block a run because scenarios are unclaimed, the factory S
 #### Scenario: Blocked for another reason
 - **WHEN** the final checks block a run only because a verification command fails
 - **THEN** the output does not contain the advice about unclaimed scenarios
+
+### Requirement: Pull request opens without a human approval
+Once a run's final checks pass, the factory SHALL compute the effective risk, record it in the trace, and open the pull request without requesting any approval and without moving the run to awaiting human, whatever the effective risk is.
+
+#### Scenario: High risk change
+- **WHEN** a run with high effective risk passes its final checks
+- **THEN** no approval request is sent to the channel, the run does not enter awaiting human, the pull request is opened and the run is done
+
+#### Scenario: Low risk change
+- **WHEN** a run with low effective risk passes its final checks
+- **THEN** the pull request is opened without any approval request
+
+#### Scenario: Risk stays visible
+- **WHEN** the pull request is opened
+- **THEN** the trace has a risk event with the declared, computed and effective risk, and the pull request description states the effective risk
+
+#### Scenario: No ship decision is recorded
+- **WHEN** a run ships
+- **THEN** the trace contains no approval decision for shipping
+
+### Requirement: Archive pull request opens without a human approval
+After confirming that the run's pull request is merged, the factory SHALL compute the effective risk of the plan-archive change from its facts, record it in the trace, and open the archive pull request without requesting any approval.
+
+#### Scenario: Archive touches a sensitive path
+- **WHEN** the archive changes a path matching a configured sensitive pattern
+- **THEN** the recorded computed risk is at least high and the archive pull request is opened without an approval request
+
+#### Scenario: Original pull request not merged
+- **WHEN** the run's pull request is still open
+- **THEN** the factory refuses to archive and opens nothing
+
+### Requirement: Every plan needs a human
+The factory SHALL require a human approval of every plan before any code is written, regardless of the declared or computed risk and of any configuration.
+
+#### Scenario: Low risk plan
+- **WHEN** the planner declares low risk
+- **THEN** the plan gate still requires a human
+
+#### Scenario: Plan edited at the gate
+- **WHEN** the human edits the plan before approving
+- **THEN** the approved version is pinned and the difference from the draft is recorded
+
+### Requirement: Only named humans approve
+Approval decisions SHALL be made by named humans only, and an agent's output SHALL NOT approve a plan or a blocked run.
+
+#### Scenario: Agent claims approval
+- **WHEN** the planner's output states that the plan is approved
+- **THEN** the plan gate still asks a named human through the approval channel
+
+### Requirement: A run stops at an opened pull request
+The factory SHALL open a pull request and SHALL NOT merge it.
+
+#### Scenario: Pull request left for a person
+- **WHEN** a run ships at any effective risk
+- **THEN** the pull request is opened and left for a person to merge
+
+### Requirement: Loosened risk and budget settings are visible
+When the project configuration sets a risk setting or a budget less strictly than the user's configuration sets it, the factory SHALL list each such setting at the plan gate and record it in the trace, and SHALL NOT block the run because of it.
+
+#### Scenario: Larger budget or higher threshold
+- **WHEN** the project file sets a larger call budget, or a higher risk threshold, than the user file
+- **THEN** each is listed as a loosening
+
+#### Scenario: Sensitive pattern dropped
+- **WHEN** the project's sensitive paths omit a pattern that the user's list has
+- **THEN** the omitted pattern is listed as a loosening
+
+#### Scenario: Stricter or equal settings
+- **WHEN** the project's settings are the same as or stricter than the user's
+- **THEN** nothing is listed
+
+#### Scenario: Nothing to compare
+- **WHEN** the user's configuration does not set the section
+- **THEN** nothing is listed for it
+
+#### Scenario: Plan approval is still required
+- **WHEN** a project loosens a risk setting or a budget
+- **THEN** the plan gate still requires a human approval before any code is written

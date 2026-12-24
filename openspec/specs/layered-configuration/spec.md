@@ -47,11 +47,11 @@ The factory SHALL merge layers per top-level section and SHALL merge the role bi
 The factory SHALL validate the merged configuration against the configuration schema before any run starts, SHALL report each problem with the setting's path, and SHALL name the file a problem came from when it can be attributed to one.
 
 #### Scenario: Required setting missing everywhere
-- **WHEN** no layer sets the role bindings or the approval policy
+- **WHEN** no layer sets the role bindings
 - **THEN** the factory refuses to start, names the missing settings and says where configuration can be placed and that `init` writes a starter
 
 #### Scenario: Invalid value in one file
-- **WHEN** the project file contains an unknown approval action
+- **WHEN** the project file sets a role binding to an unknown harness
 - **THEN** the error names the project file and the setting
 
 #### Scenario: Unreadable file
@@ -103,3 +103,18 @@ The factory SHALL write a starter configuration for the project on `init` and fo
 #### Scenario: Existing file
 - **WHEN** the file already exists
 - **THEN** it is left unchanged and the command says so
+
+### Requirement: The removed policy setting is rejected
+The factory SHALL refuse to load a configuration in which any layer sets `policy`, and the error SHALL name the file that sets it and say that the setting was removed and should be deleted.
+
+#### Scenario: Project file still sets policy
+- **WHEN** the project configuration file contains a `policy` section
+- **THEN** the factory refuses to start and the error names the project file, the `policy` setting, and says to delete it
+
+#### Scenario: User file still sets policy
+- **WHEN** the user configuration file contains a `policy` section
+- **THEN** the error names the user file
+
+#### Scenario: Starter file
+- **WHEN** `init` writes a starter configuration
+- **THEN** the file has no `policy` section and loads without error
