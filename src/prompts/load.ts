@@ -73,12 +73,25 @@ function classify(name: string): { stem: string; harness?: Harness } | undefined
   return { stem };
 }
 
+/** The prompt the tester used before it was a role of its own. A project's file under this name still applies. */
+const OLD_TESTER_STEM = "reviewer.verify";
+
 function loadDir(dir: string, origin: Origin, allowReplace: boolean, problems: string[]): PromptFile[] {
   if (!existsSync(dir)) return [];
   const files: PromptFile[] = [];
-  for (const name of readdirSync(dir).sort()) {
-    const c = classify(name);
+  const names = readdirSync(dir).sort();
+  for (const name of names) {
+    let c = classify(name);
     if (!c) continue;
+    // An old name is used only when the directory has no file under the new name for the same harness, so the new name wins.
+    if (c.stem === OLD_TESTER_STEM) {
+      const superseded = names.some((other) => {
+        const o = classify(other);
+        return o?.stem === "tester.verify" && o.harness === c!.harness;
+      });
+      if (superseded) continue;
+      c = { ...c, stem: "tester.verify" };
+    }
     const label = join(dir, name);
     if (c.stem === "core" || c.stem.startsWith("core.") || c.stem === "factory") {
       problems.push(`${label}: the factory core layer cannot be replaced, removed or reordered by a prompt file`);

@@ -110,7 +110,7 @@ describe("layered assembly", () => {
 
   it("keeps who owns superseded tests in the core, where files cannot remove it", () => {
     const s = builtInPromptSet();
-    const reviewer = assemble(s, "reviewer.verify", { runInput: "" }).layers[0]!.text;
+    const reviewer = assemble(s, "tester.verify", { runInput: "" }).layers[0]!.text;
     expect(reviewer).toContain("REQUIREMENTS THIS PLAN REMOVES");
     expect(reviewer).toContain("they are yours");
     expect(reviewer).toContain("Never weaken or delete a test that still describes behavior the plan keeps");
@@ -202,7 +202,7 @@ describe("variables", () => {
   });
 
   it("collects every problem before any run starts", () => {
-    const project = files(dir(), { "coder.md": "{{nope}}", "reviewer.verify.md": "{{also_nope}}", "core.md": "x" });
+    const project = files(dir(), { "coder.md": "{{nope}}", "tester.verify.md": "{{also_nope}}", "core.md": "x" });
     expect(problems({ projectDir: project })).toHaveLength(3);
   });
 
@@ -260,8 +260,9 @@ describe("prompts show", () => {
 
   it("expands a role to its prompts, and names the choices on a mistake", () => {
     const out = showPrompt(builtInPromptSet(), "reviewer");
-    expect(out).toContain("##### reviewer.verify");
     expect(out).toContain("##### reviewer.review");
+    expect(out).toContain("##### reviewer.triage");
+    expect(showPrompt(builtInPromptSet(), "tester")).toContain("##### tester.verify");
     expect(() => showPrompt(builtInPromptSet(), "approver")).toThrow(/known: planner\.openspec/);
   });
 

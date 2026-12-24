@@ -25,11 +25,14 @@ const reg = defaultRegistry();
 const paths = (role: string, files: string[]) => findViolations(reg.get(role), files, rules).map((v) => v.path);
 
 describe("path privileges", () => {
-  it("rejects a reviewer step that changes a non-test file", () => {
-    expect(paths("reviewer", ["src/a.ts", "test/a.test.ts", "tests/b.py", "pkg/test_c.py", "x/y_test.go"])).toEqual(["src/a.ts"]);
+  // scenario: role-execution/tester-writes-source
+  it("rejects a tester step that changes a non-test file", () => {
+    expect(paths("tester", ["src/a.ts", "test/a.test.ts", "tests/b.py", "pkg/test_c.py", "x/y_test.go"])).toEqual(["src/a.ts"]);
   });
 
   it("rejects a planner step that changes anything outside the plan directory", () => {
+    // scenario: role-execution/reviewer-writes-source
+    expect(paths("reviewer", ["test/a.test.ts"])).toEqual(["test/a.test.ts"]);
     expect(paths("planner", ["openspec/changes/x/proposal.md", "src/a.ts", "openspec-notes.md"])).toEqual(["src/a.ts", "openspec-notes.md"]);
   });
 
@@ -37,11 +40,11 @@ describe("path privileges", () => {
     expect(paths("coder", ["src/a.ts", "test/a.test.ts", "openspec/changes/x/tasks.md"])).toEqual(["openspec/changes/x/tasks.md"]);
   });
 
-  it("never lets the reviewer write the plan, even where the plan's layout looks like a test directory", () => {
+  it("never lets the tester write the plan, even where the plan's layout looks like a test directory", () => {
     const planSpec = "openspec/changes/add-slugify/specs/text-utils/spec.md";
     expect(isTestFile(planSpec, rules)).toBe(false);
     expect(isTestFile("specs/user_spec.rb", rules)).toBe(true); // a real specs/ test directory outside the plan
-    expect(paths("reviewer", [planSpec, "test/a.test.ts"])).toEqual([planSpec]);
+    expect(paths("tester", [planSpec, "test/a.test.ts"])).toEqual([planSpec]);
   });
 
   // scenario: role-execution/publisher-cannot-write
@@ -76,7 +79,7 @@ describe("snapshots in a real git repository", () => {
     put(dir, "test/earlier.test.ts", "edited again\n"); // already-dirty file, edited again
     const changed = changedBetween(before, await snapshot(dir));
     expect(changed).toEqual(["keep.ts", "src/new.ts", "test/earlier.test.ts"]);
-    expect(findViolations(reg.get("reviewer"), changed, rules).map((v) => v.path)).toEqual(["keep.ts", "src/new.ts"]);
+    expect(findViolations(reg.get("tester"), changed, rules).map((v) => v.path)).toEqual(["keep.ts", "src/new.ts"]);
   });
 
   it("reports nothing when a step changes nothing", async () => {
@@ -88,9 +91,9 @@ describe("snapshots in a real git repository", () => {
 
 describe("role registry", () => {
   // scenario: role-execution/role-set
-  it("defines the five roles with phase privileges for the reviewer", () => {
-    expect(reg.list().map((r) => r.name)).toEqual(["planner", "coder", "reviewer", "publisher", "approver"]);
-    expect(reg.privilegeFor("reviewer", "verify")).toBe("workspace-write");
+  it("defines the six roles with phase privileges for the tester and the reviewer", () => {
+    expect(reg.list().map((r) => r.name)).toEqual(["planner", "coder", "tester", "reviewer", "publisher", "approver"]);
+    expect(reg.privilegeFor("tester", "verify")).toBe("workspace-write");
     expect(reg.privilegeFor("reviewer", "review")).toBe("read-only");
     expect(reg.get("approver").agent).toBe(false);
   });
@@ -99,7 +102,7 @@ describe("role registry", () => {
     const fresh = defaultRegistry();
     const before = JSON.stringify(fresh.list());
     fresh.register({ name: "docs", agent: true, privileges: { default: "workspace-write" }, writes: "anything-but-plan" });
-    expect(JSON.stringify(fresh.list().slice(0, 5))).toBe(before);
+    expect(JSON.stringify(fresh.list().slice(0, 6))).toBe(before);
     expect(fresh.list().map((r) => r.name)).toContain("docs");
     expect(() => fresh.register({ name: "docs", agent: true, privileges: { default: "read-only" }, writes: "nothing" })).toThrow();
   });

@@ -186,12 +186,18 @@ export function parsePlanDir(changeDir: string): ParsedPlan {
   const tasksText = read("tasks.md");
   const tasks = tasksText ? parseTasks(tasksText) : [];
   if (tasks.length === 0) problems.push("tasks.md: no tasks found (expected '- [ ] 1.1 description' lines)");
+  for (const task of tasks) {
+    for (const entry of task.interfaceProblems) {
+      problems.push(`tasks.md: task ${task.id} has an unreadable interface entry "${entry}"; write (interface: <path> exports <name>, <name>; <path> exports <name>)`);
+    }
+    if (task.hasInterfaceMarker && task.verifyOnly) problems.push(`tasks.md: verification-only task ${task.id} must remove its (interface: ...) marker`);
+  }
 
   if (problems.length > 0) return { problems };
   const parsed = PlanSchema.safeParse({
     version: 1, name, purpose, requirements, removed, risk, verificationCommands, assumptions,
     ...(brief === undefined ? {} : { brief }),
-    tasks: tasks.map(({ id, description, dependsOn, covers, hasCoversMarker, verifyOnly }) => ({ id, description, dependsOn, covers, hasCoversMarker, verifyOnly })),
+    tasks: tasks.map(({ id, description, dependsOn, covers, hasCoversMarker, interface: taskInterface, verifyOnly }) => ({ id, description, dependsOn, covers, hasCoversMarker, interface: taskInterface, verifyOnly })),
   });
   if (!parsed.success) {
     return { problems: parsed.error.issues.map((i) => `${i.path.join(".") || "plan"}: ${i.message}`) };

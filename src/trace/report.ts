@@ -41,7 +41,7 @@ export interface RoleStats {
   rate: number | null;
 }
 
-export type RoleStep = "planner" | "reviewer-verify" | "coder" | "reviewer-review";
+export type RoleStep = "planner" | "tester-verify" | "coder" | "reviewer-review";
 
 export interface AggregateReport {
   runs: number;
@@ -73,7 +73,7 @@ export interface RoleUnit {
 export function roleUnits(run: RunData): Record<RoleStep, RoleUnit[]> & Partial<Record<string, RoleUnit[]>> {
   const units: Record<RoleStep, RoleUnit[]> = {
     planner: [],
-    "reviewer-verify": [],
+    "tester-verify": [],
     coder: [],
     "reviewer-review": [],
   };
@@ -103,7 +103,7 @@ export function roleUnits(run: RunData): Record<RoleStep, RoleUnit[]> & Partial<
   for (const [taskId, events] of tasks) {
     const firstCall = (phase: string) => events.find((e) => e.type === "step" && e.attempt === 1 && e.data?.phase === phase);
     const red = events.find((e) => e.gate === "red");
-    if (red) add("reviewer-verify", red, red.ok === true && red.attempt === 1, firstCall("verify"), taskId);
+    if (red) add("tester-verify", red, red.ok === true && red.attempt === 1, firstCall("verify"), taskId);
     const done = events.find((e) => e.type === "task.done");
     if (done) add("coder", done, done.attempt === 1, firstCall("code"), taskId);
     const review = events.find((e) => e.gate === "review");
@@ -119,7 +119,7 @@ export function roleUnits(run: RunData): Record<RoleStep, RoleUnit[]> & Partial<
 export function aggregate(runs: RunData[]): AggregateReport {
   const firstPass: AggregateReport["firstPass"] = {
     planner: { units: 0, firstPass: 0, rate: null },
-    "reviewer-verify": { units: 0, firstPass: 0, rate: null },
+    "tester-verify": { units: 0, firstPass: 0, rate: null },
     coder: { units: 0, firstPass: 0, rate: null },
     "reviewer-review": { units: 0, firstPass: 0, rate: null },
   };
@@ -176,7 +176,7 @@ export function renderAggregate(r: AggregateReport): string {
     "",
     "First-pass rate (accepted on the first attempt):",
     `  planner           ${pct(r.firstPass.planner)}`,
-    `  reviewer (verify) ${pct(r.firstPass["reviewer-verify"])}`,
+    `  tester (verify)   ${pct(r.firstPass["tester-verify"])}`,
     `  coder             ${pct(r.firstPass.coder)}`,
     `  reviewer (review) ${pct(r.firstPass["reviewer-review"])}`,
     "",

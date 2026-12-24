@@ -17,6 +17,12 @@ import type { Plan, PlanTask } from "../schemas/plan.js";
 
 // The role instructions and rules live in src/prompts (core layer) and assets/prompts. These build the run input.
 
+/** The files a task creates or changes and the names they export, so tests and code agree on them. */
+function interfaceSection(task: PlanTask): string {
+  if (task.interface.length === 0) return "";
+  return `\nINTERFACE (use exactly these paths and names):\n${task.interface.map((entry) => `  ${entry.path} exports ${entry.exports.join(", ")}`).join("\n")}`;
+}
+
 export function planContext(plan: Plan, task?: PlanTask): string {
   const reqs = plan.requirements
     .map((r) => `### ${r.name}\n${r.text}\n${r.scenarios.map((s) => `- scenario id \`${s.id}\`: ${s.name}\n    WHEN ${s.when}\n    THEN ${s.then}`).join("\n")}`)
@@ -24,7 +30,7 @@ export function planContext(plan: Plan, task?: PlanTask): string {
   const removed = plan.removed.length
     ? `\n\nREQUIREMENTS THIS PLAN REMOVES (existing behavior and tests for these no longer hold)\n${plan.removed.map((r) => `- ${r.name}${r.reason ? `: ${r.reason}` : ""}`).join("\n")}`
     : "";
-  return `PLAN: ${plan.name}\n${plan.purpose}\n\nREQUIREMENTS AND SCENARIOS\n${reqs}${removed}${task ? `\n\nTASK ${task.id}: ${task.description}` : ""}`;
+  return `PLAN: ${plan.name}\n${plan.purpose}\n\nREQUIREMENTS AND SCENARIOS\n${reqs}${removed}${task ? `\n\nTASK ${task.id}: ${task.description}${interfaceSection(task)}` : ""}`;
 }
 
 const section = (title: string, body: string | undefined) => (body ? `\n\n${title}:\n${body}` : "");

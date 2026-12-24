@@ -41,7 +41,7 @@ import { lockRun } from "../run/lock.js";
 import { transition } from "../run/state.js";
 import { allDone, blockedTasks, eligibleTasks } from "../run/tasks.js";
 import { TerminalRunError, type RunStore } from "../run/store.js";
-import { publisherBinding, type Config } from "../schemas/config.js";
+import { publisherBinding, testerBinding, type Config } from "../schemas/config.js";
 import type { Plan } from "../schemas/plan.js";
 import type { Run } from "../schemas/run.js";
 import { EventLog } from "../trace/log.js";
@@ -239,7 +239,10 @@ async function driveLocked(deps: DriveDeps, runId: string): Promise<Run> {
   const log = new EventLog(files.events, runId, { factory: FACTORY_VERSION }, clock);
   const prompts = loadPrompts(deps);
   const ws = await reuseWorkspace(requireWorkspace(store.load(runId)));
-  const binding = (role: "planner" | "coder" | "reviewer") => ({ adapter: deps.adapters[config.roles[role].harness], model: config.roles[role].model });
+  const binding = (role: "planner" | "coder" | "tester" | "reviewer") => {
+    const { harness, model } = role === "tester" ? testerBinding(config.roles) : config.roles[role];
+    return { adapter: deps.adapters[harness], model };
+  };
 
   for (;;) {
     deps.signal?.throwIfAborted();
@@ -319,7 +322,7 @@ async function driveLocked(deps: DriveDeps, runId: string): Promise<Run> {
         const task = plan.tasks.find((t) => t.id === next.id)!;
         out(`task ${task.id}: ${task.description}`);
         const outcome = await runTask({
-          store, runId, workspace: ws, plan, task, coder: binding("coder"), reviewer: binding("reviewer"), budgets: config.budgets, log, retrySession: config.retrySession,
+          store, runId, workspace: ws, plan, task, coder: binding("coder"), tester: binding("tester"), reviewer: binding("reviewer"), budgets: config.budgets, log, retrySession: config.retrySession,
           prompts, evidenceDir: files.evidence, verifyTimeoutMs: deps.verifyTimeoutMs, stepTimeoutMs: deps.stepTimeoutMs, clock,
         });
         if (outcome.status === "done") out(`  done in ${outcome.attempts} attempt(s)`);
@@ -361,12 +364,12 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
   const active = followUp.active!;
   if (active.stage === "reply") return replyToFollowUp(deps, run, log, clock);
   const plan = () => makePlanner(run.plannerKind ?? "builtin", prompts, deps.openspecBin).load(ws.path, run.approval!.change);
-  const agent = (role: "coder" | "reviewer") => {
-    const { harness, model } = config.roles[role];
+  const agent = (role: "coder" | "tester" | "reviewer") => {
+    const { harness, model } = role === "tester" ? testerBinding(config.roles) : config.roles[role];
     return { adapter: deps.adapters[harness], model };
   };
   const workItem: WorkItemInput = {
-    store, runId: run.id, workspace: ws, coder: agent("coder"), reviewer: agent("reviewer"),
+    store, runId: run.id, workspace: ws, coder: agent("coder"), tester: agent("tester"), reviewer: agent("reviewer"),
     budgets: config.budgets, log, retrySession: config.retrySession, prompts, evidenceDir: runFiles(store, run.id).evidence,
     verifyTimeoutMs: deps.verifyTimeoutMs, stepTimeoutMs: deps.stepTimeoutMs, clock, signal: deps.signal,
   };

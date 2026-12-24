@@ -179,7 +179,7 @@ export async function mergeFollowUpBase(input: WorkItemInput, loadPlan: () => Pl
         const testFiles = conflicts.filter((path) => isTestFile(path, rules));
         const sourceFiles = conflicts.filter((path) => !isTestFile(path, rules));
 
-        for (const [role, paths] of [["reviewer", testFiles], ["coder", sourceFiles]] as const) {
+        for (const [role, paths] of [["tester", testFiles], ["coder", sourceFiles]] as const) {
           if (!paths.length) continue;
           const before = await mergeSnapshot();
           const prompt = `PHASE: MERGE RESOLVE\n${context}\n\nResolve only these conflicted files: ${JSON.stringify(paths)}. Preserve behavior and test coverage from both parents. If a resolution keeps an unchanged file, stage that file to confirm your choice. The factory commits the merge. Do not commit or change any other files.${feedback ? `\n\nLAST ATTEMPT:\n${feedback}` : ""}`;

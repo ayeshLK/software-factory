@@ -32,7 +32,7 @@ function run(events: (Partial<FactoryEvent> & Pick<FactoryEvent, "type">)[]): Ru
 
 const cases: { step: RoleStep; call: Partial<FactoryEvent> & Pick<FactoryEvent, "type">; outcome: Partial<FactoryEvent> & Pick<FactoryEvent, "type"> }[] = [
   { step: "planner", call: { type: "plan.attempt" }, outcome: { type: "gate", gate: "plan-valid", ok: true } },
-  { step: "reviewer-verify", call: { type: "step", data: { phase: "verify" } }, outcome: { type: "gate", gate: "red", ok: true } },
+  { step: "tester-verify", call: { type: "step", data: { phase: "verify" } }, outcome: { type: "gate", gate: "red", ok: true } },
   { step: "coder", call: { type: "step", data: { phase: "code" } }, outcome: { type: "task.done" } },
   { step: "reviewer-review", call: { type: "step", data: { phase: "review" } }, outcome: { type: "gate", gate: "review", ok: true } },
 ];

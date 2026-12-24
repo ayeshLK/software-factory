@@ -307,7 +307,7 @@ describe("reports", () => {
     const a = aggregate([r1, r2]);
     expect(a.runs).toBe(2);
     expect(a.firstPass.planner).toEqual({ units: 2, firstPass: 1, rate: 0.5 }); // r2's plan failed validation once
-    expect(a.firstPass["reviewer-verify"]).toEqual({ units: 3, firstPass: 2, rate: 2 / 3 });
+    expect(a.firstPass["tester-verify"]).toEqual({ units: 3, firstPass: 2, rate: 2 / 3 });
     expect(a.firstPass.coder).toEqual({ units: 3, firstPass: 2, rate: 2 / 3 });
     expect(a.firstPass["reviewer-review"]).toEqual({ units: 3, firstPass: 2, rate: 2 / 3 });
     expect(a.retriesPerGate).toEqual({ red: { failures: 1, runs: 1 }, verification: { failures: 2, runs: 1 }, review: { failures: 1, runs: 1 }, "plan-valid": { failures: 1, runs: 1 } });
@@ -403,11 +403,11 @@ describe("roleUnits", () => {
   // old-spec: low-first-pass-rate-per-role/rate-shown-per-binding
   it("returns units per role step with run id, task id, timestamp and the step's binding", () => {
     const u = roleUnits(r);
-    expect(Object.keys(u).sort()).toEqual(["coder", "planner", "reviewer-review", "reviewer-verify"]);
+    expect(Object.keys(u).sort()).toEqual(["coder", "planner", "reviewer-review", "tester-verify"]);
     expect(u.planner).toHaveLength(1);
     expect(u.planner![0]).toMatchObject({ runId: "ru", firstPass: false, harness: "claude", model: "opus", ts: "2026-02-01T00:00:00Z" });
-    expect(u["reviewer-verify"]!.map((x) => [x.taskId, x.firstPass])).toEqual([["1.1", true], ["1.2", false]]);
-    expect(u["reviewer-verify"]![0]).toMatchObject({ runId: "ru", harness: "claude", model: "sonnet" });
+    expect(u["tester-verify"]!.map((x) => [x.taskId, x.firstPass])).toEqual([["1.1", true], ["1.2", false]]);
+    expect(u["tester-verify"]![0]).toMatchObject({ runId: "ru", harness: "claude", model: "sonnet" });
     expect(u.coder!.map((x) => [x.taskId, x.firstPass])).toEqual([["1.1", true], ["1.2", false]]);
     expect(u.coder![0]).toMatchObject({ harness: "codex", model: "gpt-6.2-sol", ts: "2026-02-01T01:02:00Z" });
     // binding comes from the first attempt's step, not the retry
@@ -437,13 +437,13 @@ describe("roleUnits", () => {
   it("agrees with aggregate() on units and first pass", () => {
     const u = roleUnits(r);
     const a = aggregate([r]);
-    for (const role of ["planner", "reviewer-verify", "coder", "reviewer-review"] as const) {
+    for (const role of ["planner", "tester-verify", "coder", "reviewer-review"] as const) {
       expect(a.firstPass[role]).toMatchObject({ units: u[role]!.length, firstPass: u[role]!.filter((x) => x.firstPass).length });
     }
   });
 
   it("gives empty lists for a run with no events", () => {
     const u = roleUnits(run("empty", []));
-    for (const role of ["planner", "reviewer-verify", "coder", "reviewer-review"]) expect(u[role]).toEqual([]);
+    for (const role of ["planner", "tester-verify", "coder", "reviewer-review"]) expect(u[role]).toEqual([]);
   });
 });

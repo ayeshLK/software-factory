@@ -141,7 +141,7 @@ describe("task pipeline: red, green, review", () => {
     expect(t.events().at(-1)).toMatchObject({ type: "escalated", ok: false });
   });
 
-  it("reverts and rejects a reviewer that writes anything but tests", async () => {
+  it("reverts and rejects a tester that writes anything but tests", async () => {
     const t = await setup();
     const a = agents({
       verify: (n, ws) => { write(ws, "test/slugify.test.js", GOOD_TEST); if (n === 1) write(ws, "slug.js", GOOD_IMPL); },
@@ -149,7 +149,7 @@ describe("task pipeline: red, green, review", () => {
     });
     expect(await t.go(a)).toMatchObject({ status: "done", attempts: 2 });
     expect(a.prompts.verify![1]).toContain("You may only write test files");
-    expect(t.gates("privilege-reviewer-verify")).toEqual([false, true]);
+    expect(t.gates("privilege-tester-verify")).toEqual([false, true]);
   });
 
   it("rejects acceptance tests that claim no scenario or an unknown one", async () => {
