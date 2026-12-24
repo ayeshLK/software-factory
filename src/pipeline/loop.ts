@@ -45,12 +45,14 @@ export interface WorkItemInput {
   runId: string;
   workspace: Workspace;
   coder: RoleAgent;
+  /** Writes and retires tests. The reviewer's agent when this is not set. */
+  tester?: RoleAgent;
   reviewer: RoleAgent;
   budgets: Budgets;
   log: EventLog;
   rules?: PathRules;
   /** Per role: continue the previous session of the same step when it is retried, or start fresh (the default). */
-  retrySession?: Partial<Record<"coder" | "reviewer", "fresh" | "resume">>;
+  retrySession?: Partial<Record<"coder" | "tester" | "reviewer", "fresh" | "resume">>;
   /** Where failing evidence (command output, feedback) is kept, referenced from gate events. Under the run directory. */
   evidenceDir?: string;
   /** Prompt layers. Defaults to the built-in prompts only. */
@@ -71,7 +73,7 @@ export interface WorkItem {
   editTests?: boolean;
   skipCoder?: boolean;
   merge?: {
-    resolve(step: (role: "coder" | "reviewer", prompt: string) => Promise<StepResult>, feedback?: string): Promise<{ reason: string; blocked?: boolean } | undefined>;
+    resolve(step: (role: "coder" | "tester", prompt: string) => Promise<StepResult>, feedback?: string): Promise<{ reason: string; blocked?: boolean } | undefined>;
     snapshot(): Promise<Awaited<ReturnType<typeof snapshot>>>;
     reviewDiff(): Promise<string | undefined>;
     abort(): Promise<void>;
@@ -104,7 +106,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   const clock = input.clock ?? (() => new Date());
   const prompts = input.prompts ?? builtInPromptSet();
   const registry = defaultRegistry();
-  const reviewerRole = registry.get("reviewer");
+  const testerRole = registry.get("tester");
+  const tester = input.tester ?? input.reviewer;
   const coderRole = registry.get("coder");
   const noWrites: RoleDefinition = { name: "reviewer (review phase)", agent: true, privileges: { default: "read-only" }, writes: "nothing" };
   const initialRun = store.load(runId);
@@ -135,7 +138,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   }
 
   const taskStart = merge ? new Map<string, string>() : await snapshot(ws.path);
-  // Protected tests and their content. A null value means the reviewer deleted the file.
+  // Protected tests and their content. A null value means the tester deleted the file.
   const acceptance = new Map<string, string | null>();
   let needsTests = item.testsFirst || item.editTests;
   let testFeedback: string | undefined;
@@ -162,7 +165,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
 
   const lastSession = new Map<string, string>();
 
-  async function step(role: "coder" | "reviewer", phase: string, agent: RoleAgent, key: PromptKey, runInput: string, privilege: Privilege, attempt: number): Promise<StepResult> {
+  async function step(role: "coder" | "tester" | "reviewer", phase: string, agent: RoleAgent, key: PromptKey, runInput: string, privilege: Privilege, attempt: number): Promise<StepResult> {
     signal?.throwIfAborted();
     const run = recordCall(store.load(runId));
     store.save(run);
@@ -221,8 +224,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       log.append({ type: "attempt", taskId: id, attempt, parent: lastFailureSeq });
 
       if (merge) {
-        const failure = await merge.resolve((role, prompt) => role === "reviewer"
-          ? step(role, "merge-resolve", input.reviewer, "reviewer.verify", prompt, registry.privilegeFor(role, "verify"), attempt)
+        const failure = await merge.resolve((role, prompt) => role === "tester"
+          ? step(role, "merge-resolve", tester, "tester.verify", prompt, registry.privilegeFor(role, "verify"), attempt)
           : step(role, "merge-resolve", input.coder, "coder", prompt, "workspace-write", attempt), codeFeedback);
         signal?.throwIfAborted();
         gate("merge-resolution", !failure, attempt, failure?.reason);
@@ -236,21 +239,21 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         }
       }
 
-      // ── VERIFY: the reviewer writes acceptance tests that must fail before any implementation exists ──
+      // ── VERIFY: the tester writes acceptance tests that must fail before any implementation exists ──
       if (needsTests) {
         const before = await snapshot(ws.path);
-        const res = await step("reviewer", "verify", input.reviewer, "reviewer.verify", item.prompts.verify(testFeedback), registry.privilegeFor("reviewer", "verify"), attempt);
+        const res = await step("tester", "verify", tester, "tester.verify", item.prompts.verify(testFeedback), registry.privilegeFor("tester", "verify"), attempt);
         const stepChanges = changedBetween(before, await snapshot(ws.path));
-        const violations = findViolations(reviewerRole, stepChanges, rules);
+        const violations = findViolations(testerRole, stepChanges, rules);
         if (violations.length > 0) await revertPaths(ws, violations.map((v) => v.path));
         signal?.throwIfAborted();
         if (violations.length > 0) {
           testFeedback = `You may only write test files. These changes were reverted: ${violations.map((v) => v.path).join(", ")}`;
-          gate("privilege-reviewer-verify", false, attempt, testFeedback);
+          gate("privilege-tester-verify", false, attempt, testFeedback);
           continue;
         }
-        if (!res.ok && !signal?.aborted) { testFeedback = `The previous attempt failed: ${res.error}`; gate("reviewer-verify-step", false, attempt, res.error ?? "step failed"); continue; }
-        gate("privilege-reviewer-verify", true, attempt);
+        if (!res.ok && !signal?.aborted) { testFeedback = `The previous attempt failed: ${res.error}`; gate("tester-verify-step", false, attempt, res.error ?? "step failed"); continue; }
+        gate("privilege-tester-verify", true, attempt);
         // Tests written in an earlier attempt of this task still count, so rewriting identical tests is fine.
         const tests = changedBetween(taskStart, await snapshot(ws.path)).filter((p) => isTestFile(p, rules));
         const claims = readClaims(ws.path, tests);
@@ -295,7 +298,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         const violations = findViolations(coderRole, changedByCoder, rules);
         const tampered = [...acceptance].filter(([p, content]) => readOrNull(ws.path, p) !== content).map(([p]) => p);
         // Existing tests that are not acceptance tests are not the coder's to edit or delete either: if the plan supersedes one, the
-        // coder names it and the reviewer decides. New test files are fine.
+        // coder names it and the tester decides. New test files are fine.
         const editedExisting: string[] = [];
         for (const p of changedByCoder) {
           if (isTestFile(p, rules) && !acceptance.has(p) && (await existsInCommit(ws.path, p))) editedExisting.push(p);
@@ -321,24 +324,24 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         if (!coded.ok && !signal?.aborted) { codeFeedback = `The previous attempt failed: ${coded.error}`; gate("coder-step", false, attempt, coded.error ?? "step failed"); continue; }
         gate("privilege-coder", true, attempt);
 
-        // ── SUPERSEDE: the coder may name existing tests the plan makes obsolete; the reviewer decides, never the coder ──
+        // ── SUPERSEDE: the coder may name existing tests the plan makes obsolete; the tester decides, never the coder ──
         const nominated = await nominatedTests(coded.output, ws.path, acceptance, rules);
         if (nominated.length > 0) {
-          await git(ws.path, ["add", "-A"]); // so that undoing a non-test change by the reviewer restores the coder's version, not the last commit's
+          await git(ws.path, ["add", "-A"]); // so that undoing a non-test change by the tester restores the coder's version, not the last commit's
           const beforeSupersede = await snapshot(ws.path);
-          const sup = await step("reviewer", "supersede", input.reviewer, "reviewer.verify", item.prompts.supersede(nominated), registry.privilegeFor("reviewer", "verify"), attempt);
+          const sup = await step("tester", "supersede", tester, "tester.verify", item.prompts.supersede(nominated), registry.privilegeFor("tester", "verify"), attempt);
           if (!sup.ok && !signal?.aborted) {
-            gate("supersede", false, attempt, `the reviewer step failed: ${sup.error ?? "no reason given"}`, { nominated: nominated.length });
+            gate("supersede", false, attempt, `the tester step failed: ${sup.error ?? "no reason given"}`, { nominated: nominated.length });
           } else {
             const changedBySupersede = changedBetween(beforeSupersede, await snapshot(ws.path));
             if (signal?.aborted) {
               await revertPaths(ws, changedBySupersede, "index");
               signal.throwIfAborted();
             }
-            const bad = findViolations(reviewerRole, changedBySupersede, rules).map((v) => v.path);
+            const bad = findViolations(testerRole, changedBySupersede, rules).map((v) => v.path);
             if (bad.length > 0) await revertPaths(ws, bad, "index");
             const kept = changedBySupersede.filter((p) => !bad.includes(p));
-            for (const p of kept) acceptance.set(p, readOrNull(ws.path, p)); // from here on the reviewer's decision is protected
+            for (const p of kept) acceptance.set(p, readOrNull(ws.path, p)); // from here on the tester's decision is protected
             gate("supersede", true, attempt, "", { nominated: nominated.length, changed: kept.length, paths: kept.join(", ").slice(0, 300) });
           }
         }

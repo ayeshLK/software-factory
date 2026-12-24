@@ -23,7 +23,7 @@ export const RoleBindingSchema = z.object({
 });
 export type RoleBinding = z.infer<typeof RoleBindingSchema>;
 
-export const AgentRole = z.enum(["planner", "coder", "reviewer", "publisher"]);
+export const AgentRole = z.enum(["planner", "coder", "tester", "reviewer", "publisher"]);
 export type AgentRole = z.infer<typeof AgentRole>;
 
 export const PullRequestConfigSchema = z.object({
@@ -119,6 +119,8 @@ export const ConfigSchema = z.object({
     planner: RoleBindingSchema,
     coder: RoleBindingSchema,
     reviewer: RoleBindingSchema,
+    /** Writes the acceptance tests and decides which old tests the plan retires. The reviewer's binding is used when this is not set. */
+    tester: RoleBindingSchema.optional(),
     /** Drafts the pull request text. The reviewer's binding is used when this is not set. */
     publisher: RoleBindingSchema.optional(),
   }),
@@ -129,6 +131,11 @@ export const ConfigSchema = z.object({
   retrySession: z.partialRecord(AgentRole, z.enum(["fresh", "resume"])).default({}),
 });
 export type Config = z.infer<typeof ConfigSchema>;
+
+/** The tester's harness and model: its own binding when the project sets one, the reviewer's otherwise. */
+export function testerBinding(roles: Config["roles"]): RoleBinding {
+  return roles.tester ?? roles.reviewer;
+}
 
 /** The publisher's harness and model: its own binding when the project sets one, the reviewer's otherwise. */
 export function publisherBinding(roles: Config["roles"]): RoleBinding {

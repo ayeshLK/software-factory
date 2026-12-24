@@ -15,7 +15,7 @@ request --> plan --> [ tests first --> build --> verify --> review ] per task --
 ## Why you can trust a run
 
 - **It opens a pull request for you to merge.** After it opens, `software-factory watch` can follow up on review comments and base-branch conflicts. [Pull request follow-up guide](docs/follow-up.md)
-- **Tests come first.** For each task, a reviewer writes acceptance tests from the task's scenarios without reading the implementation. They must fail before the coder starts and pass after. The coder cannot change them, and nothing can change the plan once you have approved it.
+- **Tests come first.** For each task, a tester writes acceptance tests from the task's scenarios without reading the implementation. They must fail before the coder starts and pass after. The coder cannot change them, and nothing can change the plan once you have approved it.
 - **The author does not review itself.** A separate reviewer role checks the diff. A named human approves every plan before coding starts. After the final checks pass, the factory opens the pull request without approval. Merging is the human gate.
 - **A model only drafts the pull request text.** A read-only publisher proposes the title and description from your repository's own conventions. The factory validates the draft, adds verification results and effective risk, and alone pushes and opens the pull request.
 - **A run cannot loosen its own rules.** The safety core of every prompt cannot be overridden, prompt files cannot change limits or budgets, and where a project's configuration is less strict than yours, the plan gate says so.

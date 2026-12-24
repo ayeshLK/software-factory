@@ -38,20 +38,29 @@ export type SuggestionReport =
 
 const roles: Record<RoleStep, AgentRole> = {
   planner: "planner",
-  "reviewer-verify": "reviewer",
+  "tester-verify": "tester",
   coder: "coder",
   "reviewer-review": "reviewer",
 };
+
+/** Gates that earlier runs recorded under the reviewer's name, now the tester's. They count with the new names. */
+const renamedGates = new Map([
+  ["reviewer-verify-step", "tester-verify-step"],
+  ["privilege-reviewer-verify", "privilege-tester-verify"],
+]);
 
 const gateSteps = new Map<string, RoleStep>([
   ["plan-exists", "planner"],
   ["plan-valid", "planner"],
   ["plan-purpose", "planner"],
   ["planner-plan-dir-only", "planner"],
-  ["reviewer-verify-step", "reviewer-verify"],
-  ["privilege-reviewer-verify", "reviewer-verify"],
-  ["acceptance-tests-valid", "reviewer-verify"],
-  ["red", "reviewer-verify"],
+  // Runs recorded before the tester was a role of its own used the reviewer's names for the same gates.
+  ["reviewer-verify-step", "tester-verify"],
+  ["privilege-reviewer-verify", "tester-verify"],
+  ["tester-verify-step", "tester-verify"],
+  ["privilege-tester-verify", "tester-verify"],
+  ["acceptance-tests-valid", "tester-verify"],
+  ["red", "tester-verify"],
   ["coder-step", "coder"],
   ["spec-immutable", "coder"],
   ["privilege-coder", "coder"],
@@ -64,14 +73,14 @@ const gateSteps = new Map<string, RoleStep>([
 ]);
 
 const stepPrompts = {
-  "reviewer-verify": "reviewer.verify.md",
+  "tester-verify": "tester.verify.md",
   coder: "coder.md",
   "reviewer-review": "reviewer.review.md",
 } satisfies Record<Exclude<RoleStep, "planner">, string>;
 
 const stepDescriptions: Record<RoleStep, string> = {
   planner: "planner",
-  "reviewer-verify": "reviewer writing acceptance tests (reviewer-verify)",
+  "tester-verify": "tester writing acceptance tests (tester-verify)",
   coder: "coder",
   "reviewer-review": "reviewer assessing the implementation (reviewer-review)",
 };
@@ -137,10 +146,11 @@ function recurringGateFailures(runs: RunData[]): Suggestion[] {
   for (const run of runs) {
     for (const event of run.events) {
       if (event.type !== "gate" || event.ok !== false || !event.gate) continue;
-      let failures = failuresByGate.get(event.gate);
+      const gate = renamedGates.get(event.gate) ?? event.gate;
+      let failures = failuresByGate.get(gate);
       if (!failures) {
         failures = { count: 0, runs: new Map() };
-        failuresByGate.set(event.gate, failures);
+        failuresByGate.set(gate, failures);
       }
       failures.count++;
       failures.runs.set(run.id, run);
@@ -222,7 +232,7 @@ function callStep(event: FactoryEvent): RoleStep | undefined {
   if (event.type === "plan.step") return "planner";
   if (event.type !== "step") return;
   switch (event.data?.phase) {
-    case "verify": return "reviewer-verify";
+    case "verify": return "tester-verify";
     case "code": return "coder";
     case "review": return "reviewer-review";
   }
@@ -231,7 +241,7 @@ function callStep(event: FactoryEvent): RoleStep | undefined {
 function cheaperModelHints(runs: RunData[], units: Record<RoleStep, RoleUnit[]>, steps: RoleStep[]): Suggestion[] {
   const costByStep: Record<RoleStep, number> = {
     planner: 0,
-    "reviewer-verify": 0,
+    "tester-verify": 0,
     coder: 0,
     "reviewer-review": 0,
   };
@@ -288,13 +298,13 @@ function cheaperModelHints(runs: RunData[], units: Record<RoleStep, RoleUnit[]>,
 export function suggest(runs: RunData[]): SuggestionReport {
   const units: Record<RoleStep, RoleUnit[]> = {
     planner: [],
-    "reviewer-verify": [],
+    "tester-verify": [],
     coder: [],
     "reviewer-review": [],
   };
   const promptNames: Record<RoleStep, Set<string>> = {
     planner: new Set(),
-    "reviewer-verify": new Set([stepPrompts["reviewer-verify"]]),
+    "tester-verify": new Set([stepPrompts["tester-verify"]]),
     coder: new Set([stepPrompts.coder]),
     "reviewer-review": new Set([stepPrompts["reviewer-review"]]),
   };

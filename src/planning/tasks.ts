@@ -14,6 +14,11 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 
+export interface InterfaceEntry {
+  path: string;
+  exports: string[];
+}
+
 export interface ParsedTask {
   id: string;
   description: string;
@@ -21,6 +26,12 @@ export interface ParsedTask {
   dependsOn: string[];
   covers: string[];
   hasCoversMarker?: true;
+  /** From the `(interface: ...)` marker: the files the task creates or changes and the names they export. */
+  interface: InterfaceEntry[];
+  /** True when the line has an `(interface: ...)` marker, even a malformed one. */
+  hasInterfaceMarker?: true;
+  /** Entries of the interface marker that could not be read, as written. */
+  interfaceProblems: string[];
   /** Marked `(verify-only)`: changes nothing, and is judged by the pinned commands alone. */
   verifyOnly: boolean;
   /** 1-based line in tasks.md. */
@@ -30,13 +41,15 @@ export interface ParsedTask {
 const TASK_LINE = /^- \[( |x|X)\] (\S+) (.*)$/;
 const DEPENDS = /\s*\(depends:\s*([^)]*)\)\s*$/i;
 const COVERS = /\s*\(covers:\s*([^)]*)\)\s*$/i;
+const INTERFACE = /\s*\(interface:\s*([^)]*)\)\s*$/i;
 const VERIFY_ONLY = /\s*\(verify-only\)\s*$/i;
 
 /**
  * Parse tasks.md checkbox lines (`- [ ] 1.1 description`). A task depends on the one before it unless the line
  * ends with `(depends: 1.1, 1.2)` or `(depends: none)`, which is how independent tasks are declared. A trailing
  * `(verify-only)` declares a task that only needs the pinned commands to pass. A trailing `(covers: ...)` lists
- * requirement or scenario ids. Trailing markers can appear in any order.
+ * requirement or scenario ids. A trailing `(interface: src/a.ts exports f, g; src/b.ts exports h)` lists the files a task
+ * creates or changes and the names they export. Trailing markers can appear in any order.
  */
 export function parseTasks(text: string): ParsedTask[] {
   const tasks: ParsedTask[] = [];
@@ -48,6 +61,9 @@ export function parseTasks(text: string): ParsedTask[] {
     let covers: string[] = [];
     let hasCoversMarker = false;
     let verifyOnly = false;
+    let interfaceEntries: InterfaceEntry[] = [];
+    let interfaceProblems: string[] = [];
+    let hasInterfaceMarker = false;
     for (;;) {
       const v = VERIFY_ONLY.exec(description);
       if (v) { description = description.slice(0, v.index).trim(); verifyOnly = true; continue; }
@@ -57,6 +73,13 @@ export function parseTasks(text: string): ParsedTask[] {
         description = description.slice(0, c.index).trim();
         const list = c[1]!.trim();
         covers = /^none$/i.test(list) ? [] : list.split(/[,\s]+/).filter(Boolean);
+        continue;
+      }
+      const f = INTERFACE.exec(description);
+      if (f) {
+        hasInterfaceMarker = true;
+        description = description.slice(0, f.index).trim();
+        ({ entries: interfaceEntries, problems: interfaceProblems } = parseInterface(f[1]!));
         continue;
       }
       const d = DEPENDS.exec(description);
@@ -72,11 +95,29 @@ export function parseTasks(text: string): ParsedTask[] {
       dependsOn: dependsOn ?? (tasks.length > 0 ? [tasks[tasks.length - 1]!.id] : []),
       covers,
       ...(hasCoversMarker ? { hasCoversMarker: true } : {}),
+      interface: interfaceEntries,
+      ...(hasInterfaceMarker ? { hasInterfaceMarker: true } : {}),
+      interfaceProblems,
       verifyOnly,
       line: i + 1,
     });
   });
   return tasks;
+}
+
+/** `src/a.ts exports f, g; src/b.ts exports h`. An entry needs a path and at least one name. */
+function parseInterface(list: string): { entries: InterfaceEntry[]; problems: string[] } {
+  const entries: InterfaceEntry[] = [];
+  const problems: string[] = [];
+  const parts = list.split(";").map((part) => part.trim()).filter(Boolean);
+  if (parts.length === 0) problems.push("(empty)");
+  for (const part of parts) {
+    const m = /^(\S+)\s+exports\s+(.+)$/i.exec(part);
+    const names = m ? m[2]!.split(/[,\s]+/).filter(Boolean) : [];
+    if (!m || names.length === 0) problems.push(part);
+    else entries.push({ path: m[1]!, exports: names });
+  }
+  return { entries, problems };
 }
 
 export function readTasks(tasksFile: string): ParsedTask[] {

@@ -55,13 +55,10 @@ export function defaultRegistry(): RoleRegistry {
   const reg = new RoleRegistry();
   reg.register({ name: "planner", agent: true, privileges: { default: "plan-write" }, writes: "plan-directory" });
   reg.register({ name: "coder", agent: true, privileges: { default: "workspace-write" }, writes: "anything-but-plan" });
-  // The reviewer writes acceptance tests in its verify phase, and only reads in the triage and review phases.
-  reg.register({
-    name: "reviewer",
-    agent: true,
-    privileges: { default: "workspace-write", verify: "workspace-write", review: "read-only", triage: "read-only" },
-    writes: "tests",
-  });
+  // The tester writes acceptance tests, and decides which existing tests the plan retires, and nothing else.
+  reg.register({ name: "tester", agent: true, privileges: { default: "workspace-write", verify: "workspace-write" }, writes: "tests" });
+  // The reviewer only reads: it reviews the diff and filters pull request comments.
+  reg.register({ name: "reviewer", agent: true, privileges: { default: "read-only", review: "read-only", triage: "read-only" }, writes: "nothing" });
   // The publisher drafts the pull request text and nothing else: it cannot write, and the factory alone pushes and opens the PR.
   reg.register({ name: "publisher", agent: true, privileges: { default: "read-only" }, writes: "nothing" });
   reg.register({ name: "approver", agent: false, privileges: {}, writes: "nothing" });

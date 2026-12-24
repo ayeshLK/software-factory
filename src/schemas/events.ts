@@ -38,7 +38,7 @@ export const EventSchema = z.object({
   type: z.string().min(1),
   taskId: z.string().optional(),
   attempt: z.number().int().positive().optional(),
-  role: z.enum(["planner", "coder", "reviewer", "publisher", "approver"]).optional(),
+  role: z.enum(["planner", "coder", "tester", "reviewer", "publisher", "approver"]).optional(),
   harness: z.enum(["claude", "codex"]).optional(),
   model: z.string().optional(),
   /** seq of the event that caused this one, e.g. the failing gate behind a retry. */

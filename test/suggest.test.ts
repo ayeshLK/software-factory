@@ -169,9 +169,9 @@ describe("recurring gate failure", () => {
     expect(report.status).toBe("some");
     const out = renderSuggestions(report);
     expect(out).toContain("red");
-    expect(out).toMatch(/reviewer/i);
+    expect(out).toMatch(/tester/i);
     expect(out).toMatch(/acceptance test/i);
-    expect(out).toContain(".software-factory/prompts/reviewer.verify.md");
+    expect(out).toContain(".software-factory/prompts/tester.verify.md");
     expect(out).toMatch(/3 failures/);
     expect(out).toMatch(/3 runs/);
     for (const id of ["run-a", "run-b", "run-c"]) expect(out).toContain(id);

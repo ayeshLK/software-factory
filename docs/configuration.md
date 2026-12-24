@@ -76,7 +76,7 @@ The `policy` setting was removed. You must delete it from every configuration fi
 
 ## Role binding
 
-Each of `planner`, `coder` and `reviewer` is bound to a harness (`claude` or `codex`) and a model. The model is passed to the harness CLI as given. Any role can use either harness. The optional `publisher` (below, under [Pull request text](#pull-request-text)) uses the reviewer's binding unless you bind it.
+Each of `planner`, `coder` and `reviewer` is bound to a harness (`claude` or `codex`) and a model. The model is passed to the harness CLI as given. Any role can use either harness. The optional `tester` and `publisher` use the reviewer's binding unless you bind them. The tester writes the acceptance tests and decides which old tests a plan retires; the reviewer reads the diff and filters pull request comments and cannot write files. The publisher is described below, under [Pull request text](#pull-request-text).
 
 Use model IDs from the harnesses' own documentation, and check a binding works with a tiny call before a long run (`run --probe` does this for every binding). On a ChatGPT-account Codex login, for example, `gpt-6.2-sol` works and the bare name `sol` does not. Claude Code accepts the aliases `opus`, `sonnet` and `haiku`.
 
@@ -111,9 +111,13 @@ If you upgrade while a run is awaiting plan approval, use `software-factory stat
 
 ### Tasks that only verify
 
-Every task in a plan goes through the same pipeline: the reviewer writes tests that must fail, then the coder makes them pass. A task that changes nothing, such as "run the project's checks and confirm they pass", has nothing to test, so the pipeline cannot finish it. Plans should not contain such tasks, because the factory runs the pinned verification commands itself before it opens a pull request, and the planner is told so.
+Every task in a plan goes through the same pipeline: the tester writes tests that must fail, then the coder makes them pass. A task that changes nothing, such as "run the project's checks and confirm they pass", has nothing to test, so the pipeline cannot finish it. Plans should not contain such tasks, because the factory runs the pinned verification commands itself before it opens a pull request, and the planner is told so.
 
 For the rare task that truly changes nothing, end its line in `tasks.md` with `(verify-only)`, for example `- [ ] 3.1 Confirm the generated docs match the checked-in copy (verify-only)`. The factory then runs no reviewer or coder step for it: the pinned commands decide, a failure waits for a person straight away (no agent could repair it), and the commands may not leave any file changed. The plan summary you approve marks these tasks. The marker does not excuse a task from tests: every scenario in the plan must still be claimed by a test before anything ships. A plan that is already approved cannot be edited, so a run stuck on such a task needs a new plan.
+
+### Declaring an interface
+
+A task line can end with `(interface: src/slug.ts exports slugify, truncate; src/text.ts exports words)`: the files the task creates or changes and the names they export, with names only and no signatures. The planner writes it for tasks that add something other code or tests import. Both the tester and the coder see it and are told to use exactly those paths and names, and the plan gate shows it under the task. A marker on a `(verify-only)` task or one with an entry that has no path or no name is rejected. To drop a marker, edit `tasks.md` at the plan gate before approving.
 
 ## Pull request text
 
@@ -135,6 +139,7 @@ If the publisher fails, runs out of call budget, or cannot produce a valid draft
 }
 ```
 
+- `roles.tester`: optional; without it the tester runs on the reviewer's harness and model.
 - `roles.publisher`: optional; without it the publisher runs on the reviewer's harness and model.
 - `pullRequest.titlePattern`: optional regular expression the drafted title must match, for repositories that want the rule enforced and not just described. A title that does not match is sent back once, then replaced by the fallback.
 
@@ -268,7 +273,7 @@ software-factory prompts show reviewer.review --harness codex
 | User | `~/.software-factory/prompts` (`$SOFTWARE_FACTORY_HOME/prompts` when set) |
 | Project | `.software-factory/prompts` (set with `risk.promptDir`) |
 
-A file is named after the prompt it adds to: `planner.openspec.md`, `planner.builtin.md`, `coder.md`, `reviewer.verify.md`, `reviewer.review.md`, `reviewer.triage.md`, `publisher.md`. Add `.claude` or `.codex` before `.md` for a variant that applies only when the role runs on that harness (`coder.codex.md`); with no variant, the plain file applies. A file with any other name is rejected, so a typo is not silently ignored.
+A file is named after the prompt it adds to: `planner.openspec.md`, `planner.builtin.md`, `coder.md`, `tester.verify.md`, `reviewer.review.md`, `reviewer.triage.md`, `publisher.md`. A project that still has `reviewer.verify.md` keeps it working as `tester.verify.md`, unless a file under the new name exists. Add `.claude` or `.codex` before `.md` for a variant that applies only when the role runs on that harness (`coder.codex.md`); with no variant, the plain file applies. A file with any other name is rejected, so a typo is not silently ignored.
 
 Files are markdown. By default they are appended to the built-in role guidance, user files first and project files last, so the project has the last word. Changes to project prompt files raise the computed risk to at least high.
 
@@ -276,7 +281,7 @@ Files are markdown. By default they are appended to the built-in role guidance, 
 
 A plan can remove or change behavior that older tests still check. Those tests would pass until the task is built and then fail, and the coder is not allowed to edit them, so the factory gives them an owner: the reviewer. The plan keeps the requirements its change removes, and the reviewer and coder are shown them as "REQUIREMENTS THIS PLAN REMOVES". While verifying, the reviewer updates or deletes the tests the plan supersedes (and drops their `scenario:` claims for ids that are not in the plan), and does not weaken tests for behavior the plan keeps.
 
-If one is missed, the coder does not edit it. It adds a line `SUPERSEDED: <path>` to its reply, and the factory asks the reviewer, once per attempt, to decide. If the reviewer updates or deletes the test, that decision becomes a protected acceptance test; if it leaves the test alone, the coder has to make it pass. A coder that edits or deletes an existing test itself has the change undone and the attempt fails with these instructions. New test files are always allowed.
+If one is missed, the coder does not edit it. It adds a line `SUPERSEDED: <path>` to its reply, and the factory asks the tester, once per attempt, to decide. If the tester updates or deletes the test, that decision becomes a protected acceptance test; if it leaves the test alone, the coder has to make it pass. A coder that edits or deletes an existing test itself has the change undone and the attempt fails with these instructions. New test files are always allowed.
 
 ### Replacing a role prompt
 

@@ -75,6 +75,7 @@ export function summarizePlan(runPlan: ReturnType<typeof parsePlanDir>["plan"] &
     ...runPlan.tasks.flatMap((t) => [
       `  ${t.id}  ${t.description}${t.dependsOn.length ? `  (after ${t.dependsOn.join(", ")})` : "  (independent)"}${t.verifyOnly ? "  [verify-only: no tests, judged by the pinned commands]" : ""}`,
       ...coveredScenarios(runPlan, t).map((id) => `    Covers ${id}`),
+      ...t.interface.map((entry) => `    Interface ${entry.path} exports ${entry.exports.join(", ")}`),
     ]),
     "Verification commands the factory will run (and trust only by exit status):",
     ...runPlan.verificationCommands.map((c) => `  ${c.name}: ${c.command}`),

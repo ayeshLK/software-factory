@@ -1,19 +1,19 @@
 ## 1. The tester role
 
-- [ ] 1.1 Add `tester` to `AgentRole`, the role registry and the privilege rules in `src/schemas/config.ts`, `src/roles/registry.ts` and `src/roles/privilege.ts`: tests only for the tester, nothing for the reviewer
-- [ ] 1.2 Add the optional `roles.tester` binding that falls back to the reviewer's, with the merge-per-role behavior, the config schema, the loosening check and the unavailable-harness report
-- [ ] 1.3 Rename the core prompt `reviewer.verify` to `tester.verify` in `src/prompts/core.ts` and `assets/prompts/`, keep reading a project's `reviewer.verify.md` when there is no `tester.verify.md`, and record that in the trace
-- [ ] 1.4 Run the verify and supersede phases as the tester in `src/pipeline/loop.ts`, with gate names `tester-verify` and `privilege-tester-verify`
-- [ ] 1.5 Make the tuning report, the dashboard and the trace readers count the historical gate names `reviewer-verify`, `reviewer-verify-step` and `privilege-reviewer-verify` as the tester's, and update the suggestion text to `tester.verify.md`
-- [ ] 1.6 Move test-file conflict resolution and the restated-request input in follow-up rounds to the tester, and update their prompts
-- [ ] 1.7 Test the role: privilege violation by the tester and by the reviewer, binding fallback and override, the old prompt file name, old trace names in the report, and mixed history in which two old failures and one new failure reach the three-run threshold together
+- [x] 1.1 Add `tester` to `AgentRole`, the role registry and the privilege rules in `src/schemas/config.ts`, `src/roles/registry.ts` and `src/roles/privilege.ts`: tests only for the tester, nothing for the reviewer
+- [x] 1.2 Add the optional `roles.tester` binding that falls back to the reviewer's, with the merge-per-role behavior, the config schema, the loosening check and the unavailable-harness report
+- [x] 1.3 Rename the core prompt `reviewer.verify` to `tester.verify` in `src/prompts/core.ts` and `assets/prompts/`, keep reading a project's `reviewer.verify.md` when there is no `tester.verify.md`, and record that in the trace
+- [x] 1.4 Run the verify and supersede phases as the tester in `src/pipeline/loop.ts`, with gate names `tester-verify` and `privilege-tester-verify`
+- [x] 1.5 Make the tuning report, the dashboard and the trace readers count the historical gate names `reviewer-verify`, `reviewer-verify-step` and `privilege-reviewer-verify` as the tester's, and update the suggestion text to `tester.verify.md`
+- [x] 1.6 Move test-file conflict resolution and the restated-request input in follow-up rounds to the tester, and update their prompts
+- [x] 1.7 Test the role: privilege violation by the tester and by the reviewer, binding fallback and override, the old prompt file name, old trace names in the report, and mixed history in which two old failures and one new failure reach the three-run threshold together
 
 ## 2. Interface markers in plans
 
-- [ ] 2.1 Parse and record `(interface: <path> exports <name>, ...; ...)` in `src/planning/format.ts`, in any order with `depends` and `covers`, and reject malformed markers and markers on verification-only tasks
-- [ ] 2.2 Add the interface guidance to the core planner prompt and show a task's interface in the plan summary at the plan gate
-- [ ] 2.3 Pass a task's interface to the tester and the coder inputs
-- [ ] 2.4 Test parsing, rejection, the plan summary and the planner prompt's core-layer guidance
+- [x] 2.1 Parse and record `(interface: <path> exports <name>, ...; ...)` in `src/planning/format.ts`, in any order with `depends` and `covers`, and reject malformed markers and markers on verification-only tasks
+- [x] 2.2 Add the interface guidance to the core planner prompt and show a task's interface in the plan summary at the plan gate
+- [x] 2.3 Pass a task's interface to the tester and the coder inputs
+- [x] 2.4 Test parsing, rejection, the plan summary and the planner prompt's core-layer guidance
 
 ## 3. Parallel build
 

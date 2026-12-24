@@ -46,6 +46,8 @@ export const PlanTaskSchema = z.object({
   covers: z.array(Id).default([]),
   /** Retains marker presence even when it lists no ids. */
   hasCoversMarker: z.literal(true).optional(),
+  /** The files this task creates or changes and the names they export. Empty when the task declares none. */
+  interface: z.array(z.object({ path: z.string().min(1), exports: z.array(z.string().min(1)).min(1) })).default([]),
   /** Changes nothing; judged by the pinned commands alone, with no agent steps. */
   verifyOnly: z.boolean().default(false),
 });

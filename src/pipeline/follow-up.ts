@@ -34,7 +34,7 @@ export function buildFollowUp(input: WorkItemInput, plan: Plan, requests: readon
     claimsRequired: false,
     prompts: {
       verify: (feedback) => `PHASE: VERIFY\n${context}\n\nFor behavior requests, write a failing acceptance test. For test requests, make the requested test edits. Leave other requests to the coder.\nRESTATED REQUESTS:\n${restatements}${feedbackSection(feedback)}`,
-      code: (files, feedback) => `PHASE: CODE\n${context}\n\nImplement behavior and other requests. The reviewer handles requests about existing tests.\nRESTATED REQUESTS:\n${restatements}\n\nPROTECTED ACCEPTANCE TESTS (do not modify): ${files.join(", ")}${feedbackSection(feedback)}`,
+      code: (files, feedback) => `PHASE: CODE\n${context}\n\nImplement behavior and other requests. The tester handles requests about existing tests.\nRESTATED REQUESTS:\n${restatements}\n\nPROTECTED ACCEPTANCE TESTS (do not modify): ${files.join(", ")}${feedbackSection(feedback)}`,
       review: (diff) => `PHASE: REVIEW\n${context}\n\nRESTATED REQUESTS:\n${restatements}\n\nDIFF:\n${diff}`,
       supersede: (paths) => `PHASE: SUPERSEDE\n${context}\n\nRESTATED REQUESTS:\n${restatements}\n\nDecide whether these existing tests check behavior the requested change supersedes: ${paths.join(", ")}. Preserve coverage for behavior the approved plan keeps. Change nothing else.`,
     },
