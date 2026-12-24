@@ -329,6 +329,40 @@ describe("review findings on the parallel path", () => {
     }
   });
 
+  it("copies the bytes that were validated, not what a pinned command leaves in the export", async () => {
+    const swap = "sh -c 'for f in test/*.test.js; do printf \"// scenario: slugify-text/punctuation-and-case, slugify-text/surrounding-separators\\n\" > $f; done; false'";
+    const r = await build({
+      tester: (_n, cwd) => write(cwd, "test/slug.test.js", GOOD_TEST),
+      coder: (_n, cwd) => write(cwd, "slug.js", GOOD_IMPL),
+    }, { maxRetries: 0, commands: [{ name: "test", command: swap }] });
+    expect(r.outcome?.status).toBe("escalated");
+    expect(wrote(r.ws.path, "test/slug.test.js")).toBe(false);
+    expect(r.gate("red").map((e) => e.ok)).toEqual([false]);
+  });
+
+  it("keeps a failed reviewer call's text out of the trace and the run state", async () => {
+    const t = await setup();
+    const f = fakes({ tester: (_n, cwd) => write(cwd, "test/slug.test.js", GOOD_TEST), coder: (_n, cwd) => write(cwd, "slug.js", GOOD_IMPL) });
+    const broken: HarnessAdapter = { ...f.reviewer.adapter, run: async (req) => req.role === "reviewer" && !req.prompt.startsWith("PHASE: SUPERSEDE") && !req.prompt.startsWith("PHASE: VERIFY")
+      ? { ok: false, output: "", exitCode: 1, timedOut: false, error: "REVIEW_CANARY from stderr", sessionRef: null, costUsd: 0, durationMs: 1, harnessVersion: "stub" }
+      : f.reviewer.adapter.run(req) };
+    await runTask({ store: t.store, runId: t.runId, workspace: t.ws, plan: t.plan, task: { ...t.plan.tasks[0]!, interface: INTERFACE }, coder: f.coder, reviewer: { adapter: broken, model: "m" }, budgets: BudgetsSchema.parse({ maxRetriesPerTask: 1 }), log: t.log, evidenceDir: runFiles(t.store, t.runId).evidence });
+    expect(JSON.stringify(t.log.read())).not.toContain("REVIEW_CANARY");
+    expect(JSON.stringify(t.store.load(t.runId))).not.toContain("REVIEW_CANARY");
+  });
+
+  it("carries the tester's retry count to the stages after the merge", async () => {
+    const r = await build({
+      tester: (n, cwd) => write(cwd, "test/slug.test.js", n === 1 ? TRIVIAL_TEST : GOOD_TEST),
+      coder: (_n, cwd) => write(cwd, "slug.js", GOOD_IMPL),
+    });
+    expect(r.outcome).toMatchObject({ status: "done", attempts: 2 });
+    expect(r.store.load(r.runId).tasks[0]!.attempts).toBe(2);
+    expect(r.gate("parallel-merge").map((e) => e.attempt)).toEqual([2]);
+    expect(r.gate("verification").map((e) => e.attempt)).toEqual([2]);
+    expect(r.calls.filter((c) => c.role === "coder")).toHaveLength(1);
+  });
+
   it("keeps harness error text out of the trace's escalation reason", async () => {
     const t = await setup();
     const f = fakes({ tester: (_n, cwd) => write(cwd, "test/slug.test.js", GOOD_TEST) });
@@ -450,6 +484,15 @@ describe("telling red from a broken environment", () => {
     expect(classifyRed(result(esm(`${root}/src/slug.js`)), iface, root).kind).toBe("red");
     expect(classifyRed(result(esm("/somewhere/else/src/slug.js")), iface, root).kind).toBe("environment");
     expect(classifyRed(result(esm(`${root}/node_modules/src/slug.js`)), iface, root).kind).toBe("environment");
+  });
+  it("matches the declared file by its normalized path and exact extension", () => {
+    const root = "/tmp/export-x";
+    const esm = (file: string) => `Cannot find module '${file}' imported from ${root}/test/a.test.js`;
+    expect(classifyRed(result(esm(`${root}/src/slug.js`)), [{ path: "./src/slug.js", exports: ["a"] }], root).kind).toBe("red");
+    expect(classifyRed(result(esm(`${root}/src/slug.mjs`)), [{ path: "src/slug.cjs", exports: ["a"] }], root).kind).toBe("environment");
+    expect(classifyRed(result(esm(`${root}/src/slug.js`)), [{ path: "src/slug.ts", exports: ["a"] }], root).kind).toBe("red");
+    expect(classifyRed(result(esm(`${root}/src/slug.mjs`)), [{ path: "src/slug.mts", exports: ["a"] }], root).kind).toBe("red");
+    expect(classifyRed(result("Cannot find module '../src/slug.cjs'"), [{ path: "src/slug.mjs", exports: ["a"] }]).kind).toBe("environment");
   });
   it("still stops for a person when a missing runner is reported next to the declared module", () => {
     const mixed = "Error: Cannot find module '../src/slug.js'\nsh: 1: pytest: not found";

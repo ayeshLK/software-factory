@@ -36,7 +36,7 @@ import type { InterfaceEntry } from "../planning/tasks.js";
 import { assemble } from "../prompts/assemble.js";
 import type { PromptKey } from "../prompts/core.js";
 import { builtInPromptSet, type PromptSet } from "../prompts/load.js";
-import { classifyRed, copyTests, installFile, interfaceProblems, unsafeTests } from "./parallel.js";
+import { classifyRed, copyTests, freezeTests, installFile, interfaceProblems, testsChangedSince, unsafeTests, type AcceptedTests } from "./parallel.js";
 import { parseVerdict } from "./verdict.js";
 
 export interface RoleAgent {
@@ -213,7 +213,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   // ── Parallel build: the tester and the coder start from the same commit and see only the plan and the interface ──
   const useParallel = !merge && item.testsFirst && !item.skipCoder && (item.interface?.length ?? 0) > 0;
   let boundary: boolean | undefined;
-  let build: { dir: string; accepted?: Map<string, string | null> } | undefined;
+  let build: { dir: string; accepted?: AcceptedTests } | undefined;
   let preCoded: { res: StepResult; before: Awaited<ReturnType<typeof snapshot>>; changed: string[]; overwritten: string[] } | undefined;
   /** Set once a task has gone through the parallel path: from then on its declared interface is checked after every coder step. */
   let parallelBuilt = false;
@@ -258,7 +258,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     signal?.addEventListener("abort", forward, { once: true });
     const redOptions = { ...verifyOptions, signal: ctl.signal };
 
-    type TesterOutcome = { ok: true; accepted: Map<string, string | null> } | { ok: false; reason: string; environment?: boolean };
+    type TesterOutcome = { ok: true; accepted: AcceptedTests } | { ok: false; reason: string; environment?: boolean };
     const testerRun = async (): Promise<TesterOutcome> => {
       let n = attempt;
       let feedback = testFeedback;
@@ -292,7 +292,22 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           }
           if (!gate("acceptance-tests-valid", problems.length === 0, n, problems.join("\n"))) problem = problems.join("\n");
           else {
+            // What was validated is what is merged: the bytes are taken now, before any pinned command runs in the export.
+            const frozen = freezeTests(dir, tests);
             const red = await runCommands(dir, pinned!, redOptions);
+            const changedByRed = await testsChangedSince(dir, frozen, rules);
+            if (changedByRed.length > 0) {
+              problem = `The pinned commands changed your test files (${changedByRed.join(", ")}). Tests must not be changed by running them.`;
+              gate("red", false, n, "the pinned commands changed the accepted test files", { changed: changedByRed.length });
+              feedback = problem;
+              const run = store.load(runId);
+              const work = run.tasks.find((x) => x.id === id)!;
+              if (!canRetry(work, budgets)) return { ok: false, reason: problem };
+              store.save(startAttempt(run, id));
+              n = work.attempts + 1;
+              log.append({ type: "attempt", taskId: id, attempt: n, parent: lastFailureSeq });
+              continue;
+            }
             const kind = red.every((r) => r.ok) ? undefined : classifyRed(red, interfaceEntries, dir);
             if (kind?.kind === "environment") {
               gate("red", false, n, kind.reason, undefined, kind.detail);
@@ -303,7 +318,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
               gate("red", false, n, problem);
             } else {
               gate("red", true, n, "", { tests: tests.length });
-              return { ok: true, accepted: new Map(tests.map((p) => [p, readOrNull(dir, p)] as const)) };
+              return { ok: true, accepted: frozen };
             }
           }
         }
@@ -372,7 +387,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         log.append({ type: "escalated", ok: false, taskId: id, parent: lastFailureSeq, data: active ? undefined : { reason: lastFailure.slice(0, 300) } });
         return { status: "escalated", reason: stopped.reason ?? lastFailure, attempts: work.attempts };
       }
-      const attempt = work.attempts + 1;
+      let attempt = work.attempts + 1;
       store.save(active && followUp
         ? { ...run, followUp: { ...followUp, active: { ...active, attempts: attempt } } }
         : startAttempt(run, id));
@@ -396,6 +411,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
 
       if (needsTests && useParallel && (await boundarySupported())) {
         if ((await buildInParallel(attempt)) === "continue") continue;
+        // The tester may have been asked again while the coder worked; the stages after the merge carry the count the task now has.
+        attempt = store.load(runId).tasks.find((x) => x.id === id)?.attempts ?? attempt;
       }
 
       // ── VERIFY: the tester writes acceptance tests that must fail before any implementation exists ──
@@ -411,7 +428,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           gate("privilege-tester-verify", false, attempt, testFeedback);
           continue;
         }
-        if (!res.ok && !signal?.aborted) { testFeedback = `The previous attempt failed: ${res.error}`; gate("tester-verify-step", false, attempt, res.error ?? "step failed"); continue; }
+        if (!res.ok && !signal?.aborted) { testFeedback = `The previous attempt failed: ${res.error}`; gate("tester-verify-step", false, attempt, "the tester step failed", undefined, res.error ?? "step failed"); continue; }
         gate("privilege-tester-verify", true, attempt);
         // Tests written in an earlier attempt of this task still count, so rewriting identical tests is fine.
         const tests = changedBetween(taskStart, await snapshot(ws.path)).filter((p) => isTestFile(p, rules));
@@ -494,7 +511,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           }
         }
         if (prebuilt && build?.accepted) {
-          copyTests(build.dir, ws.path, build.accepted);
+          copyTests(ws.path, build.accepted);
           for (const p of build.accepted.keys()) acceptance.set(p, readOrNull(ws.path, p));
           gate("parallel-merge", true, attempt, "", { tests: build.accepted.size, overwritten: prebuilt.overwritten.join(", ").slice(0, 300) });
           removeTree(build.dir);
@@ -511,7 +528,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           const beforeSupersede = await snapshot(ws.path);
           const sup = await step("tester", "supersede", tester, "tester.verify", item.prompts.supersede(nominated), registry.privilegeFor("tester", "verify"), attempt);
           if (!sup.ok && !signal?.aborted) {
-            gate("supersede", false, attempt, `the tester step failed: ${sup.error ?? "no reason given"}`, { nominated: nominated.length });
+            gate("supersede", false, attempt, "the tester step failed", { nominated: nominated.length }, sup.error ?? "no reason given");
           } else {
             const changedBySupersede = changedBetween(beforeSupersede, await snapshot(ws.path));
             if (signal?.aborted) {
@@ -572,7 +589,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       if (!verdict || typeof verdict === "string") {
         const why = !rev.ok ? rev.error : reviewWrites.length > 0 ? "the review step changed files" : String(verdict);
         codeFeedback = undefined;
-        gate("review-verdict", false, attempt, `unusable review: ${why}`);
+        gate("review-verdict", false, attempt, "the review was unusable", undefined, why); // what the reviewer or the CLI said goes to evidence only
         continue;
       }
       gate("review", verdict.approve, attempt, "the reviewer asked for changes", { concerns: verdict.concerns.length }, verdict.approve ? undefined : verdict.comments);

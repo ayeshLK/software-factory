@@ -15,7 +15,8 @@
 
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, sep } from "node:path";
+import { basename, dirname, join, posix, sep } from "node:path";
+import { isTestFile, snapshot, type PathRules } from "../roles/privilege.js";
 import type { InterfaceEntry } from "../planning/tasks.js";
 import type { CommandResult } from "../verify/commands.js";
 
@@ -65,35 +66,42 @@ const MISSING_MODULE: MissingModule[] = [
   { re: /Could not resolve "([^"]+)"/g },
 ];
 
-const stripExtension = (path: string) => path.replace(/\\/g, "/").replace(/\.(m|c)?[jt]sx?$|\.py$|\.go$|\.rs$|\.rb$/, "");
+const EXTENSION = /\.(?:[cm]?[jt]sx?|py|go|rs|rb)$/;
+/** An import may name the compiled file for a declared source file; no other extension stands for another. */
+const COMPILED_FROM: Record<string, string[]> = { ".ts": [".js"], ".tsx": [".js", ".jsx"], ".mts": [".mjs"], ".cts": [".cjs"] };
+
+interface FilePath { base: string; ext: string }
+function split(path: string): FilePath {
+  const clean = posix.normalize(path.replace(/\\/g, "/")).replace(/^(\.\/)+/, "");
+  const ext = EXTENSION.exec(clean)?.[0] ?? "";
+  return { base: clean.slice(0, clean.length - ext.length), ext };
+}
+/** Same file: the same path, with the same extension, or no extension at all in the import, or the compiled form of a source file. */
+const sameFile = (missing: FilePath, declared: FilePath, suffix: boolean) =>
+  (missing.base === declared.base || (suffix && declared.base.endsWith(`/${missing.base}`)))
+  && (missing.ext === "" || missing.ext === declared.ext || (COMPILED_FROM[declared.ext] ?? []).includes(missing.ext));
 
 /**
  * A missing module is expected only when it points at a file the declared interface creates: a relative import that
- * ends in the declared path, or a Python dotted module that does. A bare package name is never one, so creating the
- * declared file would not make it resolve.
+ * ends in the declared path, an absolute path inside the export that is the declared path, or a Python dotted module
+ * that is. A bare package name is never one, so creating the declared file would not make it resolve.
  */
 function namesDeclaredFile(missing: string, python: boolean, entries: readonly InterfaceEntry[], root?: string): boolean {
   if (python) {
-    const dotted = missing.replace(/\./g, "/");
-    return entries.some(({ path }) => {
-      const declared = stripExtension(path);
-      return declared === dotted || declared.endsWith(`/${dotted}`);
-    });
+    const wanted = split(missing.replace(/\./g, "/"));
+    return entries.some(({ path }) => sameFile({ ...wanted, ext: "" }, split(path), true));
   }
   if (!/^(\.{1,2}\/|\/)/.test(missing)) return false;
   if (missing.startsWith("/")) {
     // Node's ES module loader names the file by its absolute path. Inside the export it is a path from the export's root;
     // anywhere else it is some other file and says nothing about the declared one.
-    const inside = [root, root && safeRealpath(root)].filter((r): r is string => !!r).find((r) => missing === r || missing.startsWith(`${r}/`));
+    const inside = [root, root && safeRealpath(root)].filter((r): r is string => !!r).find((r) => missing.startsWith(`${r}/`));
     if (!inside) return false;
-    const fromRoot = stripExtension(missing.slice(inside.length)).replace(/^\/+/, "");
-    return entries.some(({ path }) => stripExtension(path) === fromRoot);
+    const fromRoot = split(missing.slice(inside.length).replace(/^\/+/, ""));
+    return entries.some(({ path }) => sameFile(fromRoot, split(path), false));
   }
-  const wanted = stripExtension(missing).replace(/^(\.{1,2}\/)+/, "").replace(/^\/+/, "");
-  return entries.some(({ path }) => {
-    const declared = stripExtension(path);
-    return declared === wanted || declared.endsWith(`/${wanted}`);
-  });
+  const wanted = split(missing.replace(/^(\.{1,2}\/)+/, ""));
+  return entries.some(({ path }) => sameFile(wanted, split(path), true));
 }
 
 const safeRealpath = (path: string) => { try { return realpathSync(path); } catch { return undefined; } };
@@ -166,20 +174,44 @@ export function unsafeTests(from: string, paths: Iterable<string>): string[] {
   return [...paths].filter((p) => lstatSync(join(from, p), { throwIfNoEntry: false }) !== undefined && !isPlain(from, p, "file"));
 }
 
-/** Put the tester's accepted tests into the run's worktree. A null content means the tester deleted the file. */
-export function copyTests(from: string, to: string, accepted: ReadonlyMap<string, string | null>): string[] {
+/** The exact bytes of each accepted test file. A null entry means the tester deleted the file. */
+export type AcceptedTests = Map<string, { bytes: Buffer; mode: number } | null>;
+
+/** Take the accepted tests' bytes now, so later changes to the export cannot alter what is merged. */
+export function freezeTests(from: string, paths: Iterable<string>): AcceptedTests {
+  const frozen: AcceptedTests = new Map();
+  for (const path of paths) {
+    const stat = lstatSync(join(from, path), { throwIfNoEntry: false });
+    if (!stat) frozen.set(path, null);
+    else if (isPlain(from, path, "file")) frozen.set(path, { bytes: readFileSync(join(from, path)), mode: stat.mode & 0o777 });
+    else throw new Error(`the tester's file ${path} is not a regular file`);
+  }
+  return frozen;
+}
+
+/** The accepted tests that no longer match what was frozen, and any test file that appeared or disappeared since. */
+export async function testsChangedSince(from: string, frozen: AcceptedTests, rules: PathRules): Promise<string[]> {
+  const changed: string[] = [];
+  for (const [path, entry] of frozen) {
+    const stat = lstatSync(join(from, path), { throwIfNoEntry: false });
+    const same = entry === null ? !stat : !!stat && isPlain(from, path, "file") && readFileSync(join(from, path)).equals(entry.bytes);
+    if (!same) changed.push(path);
+  }
+  for (const path of (await snapshot(from)).keys()) {
+    if (isTestFile(path, rules) && !frozen.has(path) && lstatSync(join(from, path), { throwIfNoEntry: false })) changed.push(path);
+  }
+  return changed.sort();
+}
+
+/** Put the tester's accepted tests into the run's worktree exactly as they were accepted. */
+export function copyTests(to: string, accepted: AcceptedTests): string[] {
   const written: string[] = [];
-  for (const [path, content] of accepted) {
-    if (content === null) {
-      if (isPlain(to, path, "any")) rmSync(join(to, path), { force: true });
-      else {
-        ensureDirectories(to, path); // drops a link standing where a parent folder should be
-        rmSync(join(to, path), { force: true });
-      }
+  for (const [path, entry] of accepted) {
+    if (entry === null) {
+      ensureDirectories(to, path); // drops a link standing where a parent folder should be
+      rmSync(join(to, path), { force: true });
     } else {
-      if (!isPlain(from, path, "file")) throw new Error(`the tester's file ${path} is not a regular file`);
-      const stat = lstatSync(join(from, path));
-      installFile(to, path, readFileSync(join(from, path)), stat.mode & 0o777);
+      installFile(to, path, entry.bytes, entry.mode);
     }
     written.push(path);
   }
