@@ -202,7 +202,12 @@ describe("building a task in parallel", () => {
     const controller = new AbortController();
     const r = await build({
       tester: (_n, cwd) => write(cwd, "test/slug.test.js", GOOD_TEST),
-      coder: (_n, cwd) => { write(cwd, "slug.js", GOOD_IMPL); controller.abort(); },
+      coder: async (_n, cwd, calls) => {
+        write(cwd, "slug.js", GOOD_IMPL);
+        // stop only once the tester has started too, so both roles are working when the task stops
+        for (let i = 0; i < 100 && !calls.some((c) => c.role === "tester" || c.prompt.startsWith("PHASE: VERIFY")); i++) await new Promise((res) => setTimeout(res, 20));
+        controller.abort();
+      },
     }, { signal: controller.signal });
     expect(r.error).toBeDefined();
     expect(wrote(r.ws.path, "slug.js")).toBe(false);
