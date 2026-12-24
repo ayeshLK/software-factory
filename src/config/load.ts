@@ -90,6 +90,9 @@ function readLayer(kind: ConfigLayer["kind"], file: string): ConfigLayer {
     throw new ConfigError([`${file}: ${(e as Error).message}`]);
   }
   if (!isObject(raw)) throw new ConfigError([`${file}: the file must contain a JSON object`]);
+  if (Object.hasOwn(raw, "policy")) {
+    throw new ConfigError([`${file}: the "policy" setting was removed. Delete it from this file.`]);
+  }
   return { kind, file, raw };
 }
 

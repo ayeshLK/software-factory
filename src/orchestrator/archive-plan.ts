@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { actionFor, humansRequired } from "../approval/policy.js";
-import { recordDecision, type ApprovalDecision } from "../approval/channel.js";
-import { collectApprovals, collectDiffFacts } from "../approval/ship-gate.js";
+import { collectDiffFacts } from "../approval/ship-gate.js";
 import { computeRisk, effectiveRisk } from "../approval/risk.js";
 import { OpenSpecPlanner } from "../planning/openspec.js";
 import { finishClosedFollowUp } from "../run/follow-up.js";
@@ -31,9 +29,8 @@ import type { DriveDeps } from "./drive.js";
 export class ArchivePlanError extends Error {}
 
 export type ArchivePlanResult =
-  | { status: "pr_opened"; url: string; risk: string; action: string }
+  | { status: "pr_opened"; url: string; risk: string }
   | { status: "no_remote"; message: string }
-  | { status: "rejected"; by: string; comment?: string }
   | { status: "already_archived" }
   | { status: "nothing_to_archive" };
 
@@ -53,8 +50,8 @@ async function archivedCopyAt(repo: string, ref: string, change: string): Promis
 }
 
 /**
- * Archive a run's plan after its pull request has merged: on a fresh branch from the fetched base, with a pull
- * request of its own that goes through the approval policy like any other.
+ * Archive a run's plan after its pull request has merged. Open a pull request from a fresh branch based on
+ * the fetched base, leaving it for a person to review and merge.
  */
 export async function archivePlan(deps: DriveDeps, runId: string): Promise<ArchivePlanResult> {
   const lock = lockRun(deps.store, runId);
@@ -109,7 +106,7 @@ async function archivePlanLocked(deps: DriveDeps, runId: string): Promise<Archiv
     if (e instanceof GitError) throw new ArchivePlanError(`could not create the archive branch factory/${runId}-archive (an earlier attempt may have left it behind): ${e.message}`);
     throw e;
   }
-  // Until the branch is pushed nothing has left this machine, so a refusal or a failure removes the branch and
+  // Until the branch is pushed nothing has left this machine, so a preparation failure removes the branch and
   // worktree again and leaves nothing behind to trip a retry.
   const discard = async (): Promise<void> => {
     await git(repo, ["worktree", "remove", "--force", ws.path]).catch(() => "");
@@ -117,7 +114,6 @@ async function archivePlanLocked(deps: DriveDeps, runId: string): Promise<Archiv
   };
   const log = new EventLog(runFiles(store, runId).events, runId, { factory: FACTORY_VERSION }, clock);
   let effective: ReturnType<typeof effectiveRisk>;
-  let action: ReturnType<typeof actionFor>;
   try {
     out(`archiving ${change} on ${ws.branch}, from ${ref}`);
     const fin = await new OpenSpecPlanner(deps.openspecBin).finalize(ws.path, change);
@@ -126,26 +122,7 @@ async function archivePlanLocked(deps: DriveDeps, runId: string): Promise<Archiv
 
     const computed = computeRisk({ ...(await collectDiffFacts(ws)), retries: 0, reviewerConcerns: 0 }, config.risk);
     effective = effectiveRisk("low", computed);
-    action = actionFor(config.policy, effective.level);
-    const needed = humansRequired(action);
-    log.append({ type: "archive.risk", data: { computed: computed.level, effective: effective.level, action, reasons: effective.reasons.map((r) => r.why).join(" | ") } });
-
-    if (needed === 0) {
-      const decision: ApprovalDecision = { approved: true, by: "policy", at: clock().toISOString(), automated: true };
-      recordDecision(log, { kind: "ship", reviewerIndex: 0 }, decision);
-    } else {
-      const asked = await collectApprovals({
-        channel: deps.channel, log, runId, needed,
-        title: `Open the plan-archive pull request for run ${runId}?`,
-        summary: [`Archive the approved plan ${change} on ${ws.branch}, into ${base}.`, "This moves the plan into the archive and merges its delta specs into the main specs."].join("\n"),
-        risk: { level: effective.level, reasons: effective.reasons.map((r) => r.why) },
-      });
-      if (!asked.approved) {
-        log.append({ type: "archive.rejected", ok: false, data: { by: asked.by, comment: asked.comment ?? null } });
-        await discard();
-        return { status: "rejected", by: asked.by, comment: asked.comment };
-      }
-    }
+    log.append({ type: "risk", data: { computed: computed.level, effective: effective.level, reasons: effective.reasons.map((r) => r.why).join(" | ") } });
   } catch (e) {
     await discard();
     throw e;
@@ -161,5 +138,5 @@ async function archivePlanLocked(deps: DriveDeps, runId: string): Promise<Archiv
   );
   if (result.status === "no_remote") return { status: "no_remote", message: result.message };
   log.append({ type: "archive.pr", ok: true, data: { url: result.url, change } });
-  return { status: "pr_opened", url: result.url, risk: effective.level, action };
+  return { status: "pr_opened", url: result.url, risk: effective.level };
 }

@@ -54,7 +54,7 @@ async function shippedRun(options: Parameters<typeof world>[0] = {}): Promise<{ 
 }
 
 describe.skipIf(!HAS_OPENSPEC)("archive-plan: archive the plan once its pull request has merged", () => {
-  it("archives on a fresh branch from the merged base and opens a pull request that the policy lets through", async () => {
+  it("archives on a fresh branch from the merged base and opens a pull request without asking anyone", async () => {
     const { w, id } = await shippedRun();
     const store = await storeOf(w);
     expect(w.prs).toHaveLength(1);
@@ -68,14 +68,13 @@ describe.skipIf(!HAS_OPENSPEC)("archive-plan: archive the plan once its pull req
     w.clearOutput();
     expect(await main(["archive-plan", id], w.env())).toBe(0);
 
-    expect(w.stdout()).toContain("archive pull request opened (low risk, auto)");
+    expect(w.stdout()).toContain("archive pull request opened");
     expect(w.prs).toHaveLength(2);
     expect(w.prs[1]).toMatchObject({ head: `factory/${id}-archive`, base: "main" });
-    // scenario: workspace-shipping/archive-title
     expect(w.prs[1]!.title).toBe("docs(openspec): archive add-slugify");
     expect(checkTitle(w.prs[1]!.title)).toBeNull(); // the repository's own title check accepts it
     expect(w.calls.publish).toBe(1); // only the run's pull request had text drafted, never the archive's
-    expect(w.asked).toEqual([]); // low risk is mapped to auto: nobody was asked
+    expect(w.asked).toEqual([]); // nobody was asked
 
     // The branch holds exactly one commit on top of the merged base: no commits of the original run.
     const ws = w.prs[1]!.cwd;
@@ -90,13 +89,16 @@ describe.skipIf(!HAS_OPENSPEC)("archive-plan: archive the plan once its pull req
     expect(store.load(id).state).toBe("done");
     const ev = await events(w, id);
     expect(ev.find((e) => e.type === "archive.pr")?.data).toEqual({ url: "https://example.test/pr/2", change: "add-slugify" });
-    expect(ev.filter((e) => e.type === "approval").at(-1)?.data).toMatchObject({ by: "policy", automated: true });
+    // scenario: archive-pull-request-is-opened-never-merged/archive-succeeds
+    expect(ev.filter((e) => e.type === "approval" && e.data?.gate === "ship")).toEqual([]);
+    expect(w.asked).toEqual([]);
     expect(JSON.stringify(ev.filter((e) => e.type.startsWith("archive")))).not.toContain("slugify(");
     w.clearOutput();
     await main(["status", id], w.env());
     expect(w.stdout()).not.toContain("plan not archived");
   });
 
+  // scenario: archive-pull-request-opens-without-a-human-approval/original-pull-request-not-merged
   it("refuses, and archives nothing, while the pull request is open, closed unmerged, or unreadable", async () => {
     const { w, id } = await shippedRun();
     const before = await sh(w.bare, ["branch", "--list"]);
@@ -140,25 +142,23 @@ describe.skipIf(!HAS_OPENSPEC)("archive-plan: archive the plan once its pull req
     expect(w.prs).toHaveLength(2);
   });
 
-  it("asks people when the policy says so for what the archive touches, and opens nothing if one says no", async () => {
-    // A project that treats openspec/ as sensitive: archiving is high risk and needs two different people.
+  // scenario: archive-pull-request-opens-without-a-human-approval/archive-touches-a-sensitive-path
+  it("records high computed risk for a sensitive archive and opens the pull request without asking", async () => {
     const config = { ...CONFIG, risk: { sensitivePaths: ["openspec/**"] } };
     const { w, id } = await shippedRun({ config });
     await squashMerge(w, `factory/${id}`, "feat: slugify (#1)");
     w.prState = () => ({ state: "merged" });
     w.asked.length = 0;
-    w.decisions.push((r) => ({ approved: false, by: "ayesh", at: "2026-01-01T00:00:00Z", comment: `no: ${r.title.slice(0, 8)}` }));
     w.clearOutput();
-    expect(await main(["archive-plan", id], w.env())).toBe(1);
-    expect(w.asked.map((r) => [r.kind, r.reviewerIndex, r.risk?.level])).toEqual([["ship", 0, "high"]]);
-    expect(w.stdout()).toContain("not opened: rejected by ayesh");
-    expect(w.prs).toHaveLength(1);
-
-    w.asked.length = 0;
-    expect(await sh(w.repo, ["branch", "--list", `factory/${id}-archive`])).toBe(""); // the refusal left nothing behind: a retry works
     expect(await main(["archive-plan", id], w.env())).toBe(0);
-    expect(w.asked.map((r) => [r.kind, r.reviewerIndex])).toEqual([["ship", 0], ["ship", 1]]);
+    expect(w.asked).toEqual([]);
     expect(w.prs).toHaveLength(2);
+    expect(w.prs[1]).toMatchObject({ head: `factory/${id}-archive` });
+    const ev = await events(w, id);
+    const risk = ev.filter((e) => e.type === "risk").at(-1);
+    expect(risk).toBeDefined();
+    expect(JSON.stringify(risk!.data)).toContain("high");
+    expect(ev.filter((e) => e.type === "approval" && e.data?.gate === "ship")).toEqual([]);
   });
 
   it("says there is nothing to archive for the built-in planner, without asking the host anything", async () => {

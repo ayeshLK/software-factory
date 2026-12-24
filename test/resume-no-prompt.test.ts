@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
@@ -23,7 +23,6 @@ import { RunStore } from "../src/run/store.js";
 import { readEvents } from "../src/trace/events.js";
 import { runFiles } from "../src/trace/paths.js";
 import { factoryDir } from "../src/workspace/git.js";
-import { sh } from "./support/git.js";
 import { world, type World } from "./support/e2e.js";
 
 const storeOf = async (w: World) => new RunStore(join(await factoryDir(w.repo), "runs"));
@@ -49,41 +48,6 @@ describe("resume --no-prompt", () => {
     expect(existsSync(join(runFiles(store, id).dir, "plan-feedback.txt"))).toBe(false);
     expect(w.calls.code).toBe(0);
     expect(w.stdout()).toContain(`resume ${id}`);
-  });
-
-  it("scenario: resume-without-a-prompt/ship-approval-reached-without-a-prompt", async () => {
-    const w = await world();
-    w.decisions.push(
-      (r) => ({ approved: true, by: "ayesh", at: "2026-01-01T00:00:00Z", comment: r.kind }),
-      () => {
-        throw new Error("terminal went away");
-      },
-    );
-    const coder = w.env().adapters!.codex;
-    const original = coder.run.bind(coder);
-    coder.run = async (req) => {
-      const r = await original(req);
-      if (req.prompt.includes("task 1.1") || req.prompt.includes("TASK 1.1")) {
-        mkdirSync(join(req.cwd, "src/auth"), { recursive: true });
-        writeFileSync(join(req.cwd, "src/auth/login.js"), "exports.login = () => true;\n");
-      }
-      return r;
-    };
-    await main(["run", "add a slugify helper"], w.env()).catch(() => 1);
-    const store = await storeOf(w);
-    const id = store.list().at(-1)!;
-    expect(store.load(id)).toMatchObject({ state: "awaiting_human", resumeTo: "shipping" });
-    expect(w.prs).toHaveLength(0);
-    const asked = w.asked.length;
-    const before = approvals(store, id).length;
-
-    expect(await main(["resume", id, "--no-prompt"], w.env())).toBe(0);
-    expect(store.load(id)).toMatchObject({ state: "awaiting_human", resumeTo: "shipping" });
-    expect(w.prs).toHaveLength(0);
-    expect(w.asked).toHaveLength(asked);
-    expect(approvals(store, id)).toHaveLength(before);
-    void sh;
-    void readFileSync;
   });
 
   it("scenario: resume-without-a-prompt/listed-in-help", () => {

@@ -15,13 +15,14 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { COMMANDS, helpText, main } from "../src/cli.js";
 import { parseConfig } from "../src/config/load.js";
 import { openspecAvailable } from "../src/planning/select.js";
 import { RunStore } from "../src/run/store.js";
 import { runFiles } from "../src/trace/paths.js";
 import { factoryDir } from "../src/workspace/git.js";
+import { countedTest } from "./support/flag.js";
 import { put, sh } from "./support/git.js";
 import { words, world, type World } from "./support/e2e.js";
 
@@ -52,8 +53,8 @@ describe("run: request to pull request", () => {
     expect(run.workspace!.path).not.toContain(`${join(w.repo, ".git")}`);
     expect(run.workspace!.path.split("/")).not.toContain(".git");
     expect(run.workspace!.path.startsWith(realpathSync(process.env.XDG_DATA_HOME!))).toBe(true);
-    expect(w.asked.map((r) => r.kind)).toEqual(["plan"]); // low risk: the policy ships without asking
-    expect(w.stdout()).toContain("pull request opened (low risk, auto)");
+    expect(w.asked.map((r) => r.kind)).toEqual(["plan"]); // nothing is asked when the pull request opens
+    expect(w.stdout()).toContain("pull request opened (low risk");
     expect(w.stdout()).toContain("The factory does not merge it");
 
     // The pull request, the branch, and the base branch.
@@ -188,24 +189,14 @@ describe("run: request to pull request", () => {
 
   it("explains a blocked final check, warns and re-checks an unchanged branch, and ships once the branch is fixed", async () => {
     const w = await world();
-    // The plan ask is answered; the ship ask then fails like a closed terminal would, leaving the run at shipping.
-    w.decisions.push(
-      (r) => ({ approved: true, by: "ayesh", at: "2026-01-01T00:00:00Z", comment: r.kind }),
-      () => { throw new Error("terminal went away"); },
-    );
-    const coder = w.env().adapters!.codex;
-    const original = coder.run.bind(coder);
-    coder.run = async (req) => {
-      const r = await original(req);
-      if (req.prompt.includes("task 1.1") || req.prompt.includes("TASK 1.1")) { // a sensitive path, so the policy asks a person
-        mkdirSync(join(req.cwd, "src/auth"), { recursive: true });
-        writeFileSync(join(req.cwd, "src/auth/login.js"), "exports.login = () => true;\n");
-      }
-      return r;
-    };
-    await main(["run", "add a slugify helper"], w.env()).catch(() => 1);
+    // scenario: final-checks-before-asking/final-branch-is-red
+    // A run from before the gate was removed, left waiting at shipping, still ships on approve once the checks pass.
+    await main(["run", "add a slugify helper"], w.env());
     const store = await storeOf(w);
     const id = await lastRun(w);
+    expect(w.prs).toHaveLength(1);
+    store.save({ ...store.load(id), state: "awaiting_human", resumeTo: "shipping", reason: "older run", pullRequestUrl: undefined });
+    w.prs.length = 0;
     expect(store.load(id)).toMatchObject({ state: "awaiting_human", resumeTo: "shipping" });
     const ws = store.load(id).workspace!.path;
     mkdirSync(join(ws, "test"), { recursive: true });
@@ -236,30 +227,28 @@ describe("run: request to pull request", () => {
     expect(w.stdout()).not.toContain("nothing on the run's branch has changed");
     expect(store.load(id).state).toBe("done");
     expect(w.prs).toHaveLength(1);
+    expect(w.asked.filter((r) => (r.kind as string) === "ship")).toEqual([]);
   });
 
   // scenario: a-block-on-unclaimed-scenarios-explains-the-fix/unclaimed-scenario-at-the-ship-gate, a-block-on-unclaimed-scenarios-explains-the-fix/blocked-for-another-reason
   it("explains how to claim unclaimed scenarios when the final checks block for them, and only then", async () => {
     const w = await world();
-    // The plan ask is answered; the ship ask fails like a closed terminal would, leaving the run at shipping.
-    w.decisions.push(
-      (r) => ({ approved: true, by: "ayesh", at: "2026-01-01T00:00:00Z", comment: r.kind }),
-      () => { throw new Error("terminal went away"); },
-    );
+    // The three tasks run this test five times and the final checks run it a sixth, so only they see it fail and the
+    // run waits at shipping.
+    const flag = countedTest(5);
+    onTestFinished(flag.cleanup);
     const coder = w.env().adapters!.codex;
     const original = coder.run.bind(coder);
     coder.run = async (req) => {
       const r = await original(req);
-      if (req.prompt.includes("task 1.1") || req.prompt.includes("TASK 1.1")) { // a sensitive path, so the policy asks a person
-        mkdirSync(join(req.cwd, "src/auth"), { recursive: true });
-        writeFileSync(join(req.cwd, "src/auth/login.js"), "exports.login = () => true;\n");
-      }
+      if (req.prompt.includes("task 1.1") || req.prompt.includes("TASK 1.1")) writeFileSync(join(req.cwd, "test/zz-count.test.js"), flag.source);
       return r;
     };
     await main(["run", "add a slugify helper"], w.env()).catch(() => 1);
     const store = await storeOf(w);
     const id = await lastRun(w);
-    expect(store.load(id)).toMatchObject({ state: "awaiting_human", resumeTo: "shipping" });
+    expect(store.load(id)).toMatchObject({ state: "awaiting_human", resumeTo: "building" });
+    flag.cleanup();
     const ws = store.load(id).workspace!.path;
 
     // Built by concatenation, so this file does not itself claim a fixture scenario.
@@ -351,7 +340,7 @@ describe("run: request to pull request", () => {
     expect((await storeOf(w)).list()).toEqual([]);
   });
 
-  it("asks a human before shipping when the change is risky, and the pull request still waits for them", async () => {
+  it("opens the pull request without asking when the change is risky, and leaves it for a person to merge", async () => {
     const w = await world();
     w.script.badCode = undefined;
     // A coder that also touches an authentication path makes the change high risk: two different people must agree.
@@ -365,10 +354,12 @@ describe("run: request to pull request", () => {
       }
       return r;
     };
+    // scenario: pull-request-opens-without-a-human-approval/high-risk-change, every-plan-needs-a-human/low-risk-plan, a-run-stops-at-an-opened-pull-request/pull-request-left-for-a-person
     expect(await main(["run", "add a slugify helper"], w.env())).toBe(0);
-    expect(w.asked.map((r) => [r.kind, r.reviewerIndex])).toEqual([["plan", 0], ["ship", 0], ["ship", 1]]);
-    expect(w.asked[1]!.risk?.level).toBe("high");
-    expect(w.asked[1]!.risk?.reasons.join()).toContain("sensitive paths");
+    expect(w.asked.map((r) => [r.kind, r.reviewerIndex])).toEqual([["plan", 0]]);
+    const run = (await storeOf(w)).load(await lastRun(w));
+    expect(run.state).toBe("done");
+    expect(w.stdout()).not.toContain("awaiting");
     expect(w.prs).toHaveLength(1);
   });
 
@@ -387,24 +378,13 @@ describe("run: request to pull request", () => {
 
   it.skipIf(!HAS_OPENSPEC)("continues after approve when shipping stopped for a person, because the plan was never moved", async () => {
     const w = await world();
-    // The first ask is the plan; the ship ask then fails like a closed terminal would, leaving the run waiting at shipping.
-    w.decisions.push(
-      (r) => ({ approved: true, by: "ayesh", at: "2026-01-01T00:00:00Z", comment: r.kind }),
-      () => { throw new Error("terminal went away"); },
-    );
-    const claude = w.env().adapters!.codex;
-    const original = claude.run.bind(claude);
-    claude.run = async (req) => {
-      const r = await original(req);
-      if (req.prompt.includes("task 1.1") || req.prompt.includes("TASK 1.1")) {
-        mkdirSync(join(req.cwd, "src/auth"), { recursive: true });
-        writeFileSync(join(req.cwd, "src/auth/login.js"), "exports.login = () => true;\n");
-      }
-      return r;
-    };
-    await main(["run", "add a slugify helper", "--planner", "openspec"], w.env()).catch(() => 1);
+    // scenario: pull-request-on-ship/plan-stays-in-place
+    // A run from before the gate was removed is left waiting at shipping; approve must still continue it.
+    await main(["run", "add a slugify helper", "--planner", "openspec"], w.env());
     const store = await storeOf(w);
     const id = await lastRun(w);
+    store.save({ ...store.load(id), state: "awaiting_human", resumeTo: "shipping", reason: "older run", pullRequestUrl: undefined });
+    w.prs.length = 0;
     expect(store.load(id)).toMatchObject({ state: "awaiting_human", resumeTo: "shipping" });
     expect(w.prs).toHaveLength(0);
 
@@ -417,7 +397,7 @@ describe("run: request to pull request", () => {
 });
 
 describe("user-level configuration and prompts", () => {
-  it("runs with the roles and policy from the user file and the rest from the project file", async () => {
+  it("runs with the roles from the user file and the rest from the project file", async () => {
     const w = await world({ config: { budgets: { maxCalls: 60, maxRetriesPerTask: 3 } } });
     writeFileSync(join(w.home, "config.json"), JSON.stringify(configOf()));
     expect(await main(["run", "add a slugify helper"], w.env())).toBe(0);
@@ -433,12 +413,12 @@ describe("user-level configuration and prompts", () => {
 
   it("reads --config in place of the project file, with the user file still applied under it", async () => {
     // The repository's own project file is invalid, so the run only works if it is not read at all.
-    const w = await world({ config: { policy: { high: "whenever" } } });
+    const w = await world({ config: { policy: { high: "whenever" } } }); // the removed setting makes the project file unusable
     writeFileSync(join(w.home, "config.json"), JSON.stringify(configOf()));
     const other = join(w.repo, "..", "other-config.json");
     writeFileSync(other, JSON.stringify({ budgets: { maxCalls: 60 } }));
     expect(await main(["run", "x"], w.env())).toBe(1); // without --config the invalid project file is used
-    expect(w.stderr()).toContain("policy.high");
+    expect(w.stderr()).toContain("policy");
     w.clearOutput();
     expect(await main(["run", "add a slugify helper", "--config", other], w.env())).toBe(0);
   });
@@ -486,24 +466,24 @@ describe("user-level configuration and prompts", () => {
 });
 
 describe("a project that loosens the user's settings", () => {
-  const strictUser = { ...configOf(), policy: { low: "auto", medium: "human", high: "human_plus_reviewer" } };
+  const strictUser = { ...configOf(), budgets: { maxCalls: 60, maxRetriesPerTask: 3 } };
   const eventsOf = async (w: World) => {
     const id = await lastRun(w);
     return readFileSync(runFiles(await storeOf(w), id).events, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { type: string; data?: Record<string, unknown> });
   };
 
   it("is listed at the plan gate and recorded in the trace, and the run is not blocked", async () => {
-    const w = await world({ config: { policy: { low: "auto", medium: "auto", high: "auto" }, budgets: { maxCalls: 200 } } });
+    const w = await world({ config: { budgets: { maxCalls: 200 } } });
     writeFileSync(join(w.home, "config.json"), JSON.stringify({ ...strictUser, budgets: { maxCalls: 60, maxRetriesPerTask: 3 } }));
     expect(await main(["run", "add a slugify helper"], w.env())).toBe(0);
     const plan = w.asked[0]!;
     expect(plan.kind).toBe("plan"); // a human still approves the plan before any code
     expect(plan.summary).toContain("This project's configuration is less strict than yours:");
-    expect(plan.summary).toContain("policy.high: the project uses auto, your configuration uses human_plus_reviewer");
+    expect(plan.summary).not.toContain("policy");
     expect(plan.summary).toContain("budgets.maxCalls: the project allows 200, your configuration allows 60");
     const recorded = (await eventsOf(w)).find((e) => e.type === "config.loosened");
-    expect(recorded?.data?.count).toBe(3);
-    expect(String(recorded?.data?.settings)).toContain("policy.medium");
+    expect(recorded?.data?.count).toBe(1);
+    expect(String(recorded?.data?.settings)).toContain("budgets.maxCalls");
     expect(w.prs).toHaveLength(1);
   });
 
@@ -516,7 +496,7 @@ describe("a project that loosens the user's settings", () => {
   });
 
   it("still asks for a named human at the plan gate even when the project sets everything to auto", async () => {
-    const w = await world({ config: { policy: { low: "auto", medium: "auto", high: "auto" } } });
+    const w = await world({ config: { budgets: { maxCalls: 200 } } });
     writeFileSync(join(w.home, "config.json"), JSON.stringify(strictUser));
     w.decisions.push(async () => ({ approved: true, by: "", automated: true, at: "2026-01-01T00:00:00Z" }) as never);
     expect(await main(["run", "add a slugify helper"], w.env())).toBe(1);
@@ -527,7 +507,6 @@ describe("a project that loosens the user's settings", () => {
 function configOf() {
   return {
     roles: { planner: { harness: "claude", model: "opus" }, coder: { harness: "codex", model: "gpt-6.2-sol" }, reviewer: { harness: "claude", model: "sonnet" } },
-    policy: { low: "auto", medium: "human", high: "human_plus_reviewer" },
   };
 }
 
@@ -537,6 +516,10 @@ describe("init and errors", () => {
     expect(await example(w, "init")).toBe(0);
     const file = join(w.repo, ".software-factory/config.json");
     expect(() => parseConfig(JSON.parse(readFileSync(file, "utf8")))).not.toThrow();
+    // scenario: the-removed-policy-setting-is-rejected/starter-file
+    expect(JSON.parse(readFileSync(file, "utf8"))).not.toHaveProperty("policy");
+    expect(readFileSync(file, "utf8")).not.toContain("policy");
+    expect(w.stdout()).not.toContain("policy");
     writeFileSync(file, "{}");
     expect(await main(["init"], w.env())).toBe(2);
     expect(readFileSync(file, "utf8")).toBe("{}");
@@ -559,7 +542,9 @@ describe("init and errors", () => {
     expect(w.stderr()).toContain(".software-factory/config.json");
     const bad = await world({ config: { roles: configOf().roles, policy: { low: "auto" } } });
     expect(await main(["run", "x"], bad.env())).toBe(1);
-    expect(bad.stderr()).toMatch(/policy\.medium/);
+    expect(bad.stderr()).toContain(join(bad.repo, ".software-factory/config.json"));
+    expect(bad.stderr()).toMatch(/policy/);
+    expect(bad.stderr()).toMatch(/removed/);
   });
 
   it("refuses an unusable harness before creating a run", async () => {

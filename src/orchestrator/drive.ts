@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { planGate } from "../approval/plan-gate.js";
 import { pushFollowUp } from "../approval/follow-up-push.js";
 import { shipGate } from "../approval/ship-gate.js";
-import { NoPromptChannel, NoPromptError, type ApprovalChannel } from "../approval/channel.js";
+import { NoPromptError, type ApprovalChannel } from "../approval/channel.js";
 import type { HarnessAdapter } from "../harness/types.js";
 import { preflight, type AdapterSet } from "../harness/preflight.js";
 import { recordSessionExistence } from "../harness/session.js";
@@ -231,7 +231,7 @@ export async function checkWatchedRun(deps: DriveDeps, runId: string): Promise<"
   }
 }
 
-async function driveLocked(deps: DriveDeps, runId: string, canAsk = false): Promise<Run> {
+async function driveLocked(deps: DriveDeps, runId: string): Promise<Run> {
   const { store, config } = deps;
   const out = deps.out ?? (() => {});
   const clock = deps.clock ?? (() => new Date());
@@ -245,7 +245,7 @@ async function driveLocked(deps: DriveDeps, runId: string, canAsk = false): Prom
     deps.signal?.throwIfAborted();
     const run = store.load(runId);
     if (run.followUp?.active && (run.state === "building" || run.state === "shipping")) {
-      const stopped = await advanceRound(deps, run, requireWorkspace(run), prompts, log, clock, canAsk);
+      const stopped = await advanceRound(deps, run, requireWorkspace(run), prompts, log, clock);
       if (stopped) return stopped;
       continue;
     }
@@ -355,7 +355,7 @@ const NEXT_ROUND_STAGE = {
 } as const;
 
 /** Checkpoint each stage before advancing to the next one. */
-async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["workspace"]>, prompts: PromptSet, log: EventLog, clock: () => Date, canAsk: boolean): Promise<Run | undefined> {
+async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["workspace"]>, prompts: PromptSet, log: EventLog, clock: () => Date): Promise<Run | undefined> {
   const { store, config } = deps;
   const followUp = run.followUp!;
   const active = followUp.active!;
@@ -377,7 +377,7 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
     log.append({ type: "follow-up.waiting", data: { budget: breach.kind } });
     return stopped;
   }
-  if (active.stage === "ship") return pushFollowUp(deps, run, ws, plan, log, clock, canAsk);
+  if (active.stage === "ship") return pushFollowUp(deps, run, ws, plan, log, clock);
   if (active.stage === "sync") {
     const remoteHead = await fetchFollowUpHead(ws, deps.signal);
     const reason = await checkFollowUpHead(run, ws, remoteHead) ?? await mergeFollowUpHead(ws, remoteHead, deps.signal);
@@ -511,17 +511,13 @@ function publisherAgent(deps: DriveDeps): { adapter: HarnessAdapter; model: stri
 
 async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullable<Run["workspace"]>, log: EventLog, prompts: PromptSet): Promise<Run | undefined> {
   const result = await shipGate({
-    store: deps.store, runId, workspace: ws, plan, policy: deps.config.policy, riskConfig: deps.config.risk, channel: deps.channel, log,
-    client: deps.prClient, publisher: { agent: publisherAgent(deps), budgets: deps.config.budgets, titlePattern: deps.config.pullRequest.titlePattern, prompts, stepTimeoutMs: deps.stepTimeoutMs },
-    evidenceDir: runFiles(deps.store, runId).evidence, verifyTimeoutMs: deps.verifyTimeoutMs, clock: deps.clock,
-  }).catch((error: unknown) => {
-    if (!(error instanceof NoPromptError)) throw error;
+    store: deps.store, runId, workspace: ws, plan, riskConfig: deps.config.risk, log,
+    client: deps.prClient, publisher: { agent: publisherAgent(deps), budgets: deps.config.budgets, titlePattern: deps.config.pullRequest.titlePattern, prompts, stepTimeoutMs: deps.stepTimeoutMs }, evidenceDir: runFiles(deps.store, runId).evidence, verifyTimeoutMs: deps.verifyTimeoutMs, clock: deps.clock,
   });
-  if (!result) return stopForShipApproval(deps, deps.store.load(runId));
   const out = deps.out ?? (() => {});
   switch (result.status) {
     case "pr_opened":
-      out(`pull request opened (${result.risk} risk, ${result.action}): ${result.url}${result.note ? `\n${result.note}` : ""}\nThe factory does not merge it; review and merge it yourself.`);
+      out(`pull request opened (${result.risk} risk): ${result.url}${result.note ? `\n${result.note}` : ""}\nThe factory does not merge it; review and merge it yourself.`);
       if (deps.config.followUp.enabled) {
         try {
           enrolRun(deps.home, deps.repo, runId);
@@ -548,15 +544,7 @@ async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullab
       ].join("\n"));
       return deps.store.load(runId);
     }
-    case "rejected":
-      out(`not shipped: rejected by ${result.by}${result.comment ? `: ${result.comment}` : ""}`);
-      return deps.store.load(runId);
   }
-}
-
-function stopForShipApproval(deps: DriveDeps, run: Run): Run {
-  deps.out?.(`Answer the ship approval in a terminal with \`software-factory approve ${run.id}\`.`);
-  return run;
 }
 
 /**
@@ -593,10 +581,8 @@ export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock"
 export async function approveAndContinue(deps: DriveDeps, runId: string, decider: HumanDecider): Promise<Run> {
   const lock = lockRun(deps.store, runId);
   try {
-    const inFollowUp = Boolean(deps.store.load(runId).followUp?.active);
     await approveRun(deps, runId, decider);
-    // A follow-up round may need the person's answer to its push, so it can ask; other runs stop at ship approvals.
-    return await driveLocked(deps, runId, inFollowUp);
+    return await driveLocked(deps, runId);
   } finally {
     lock.release();
   }
@@ -667,7 +653,6 @@ export async function resumeRun(deps: DriveDeps, runId: string): Promise<Run> {
   try {
     const run = deps.store.load(runId);
     if (run.state === "awaiting_human") {
-      if (run.resumeTo === "shipping" && deps.channel instanceof NoPromptChannel) return stopForShipApproval(deps, run);
       throw new Error(`run ${runId} is waiting for a person (${run.reason ?? "no reason recorded"}); use approve or reject`);
     }
     if (run.state === "done" || run.state === "failed") {

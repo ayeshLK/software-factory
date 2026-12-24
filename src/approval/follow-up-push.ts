@@ -14,7 +14,6 @@
 
 import type { DriveDeps } from "../orchestrator/drive.js";
 import { evaluateBudgets } from "../run/budgets.js";
-import { replyMarker } from "../run/comments.js";
 import { checkFollowUpHead, fetchFollowUpHead, isAncestor, mergeFollowUpHead } from "../run/follow-up.js";
 import { transition } from "../run/state.js";
 import type { Plan } from "../schemas/plan.js";
@@ -25,10 +24,8 @@ import { runCommands } from "../verify/commands.js";
 import { checkFinalTraceability } from "../verify/traceability.js";
 import { PullRequestReadError } from "../workspace/ship.js";
 import { git } from "../workspace/git.js";
-import { recordDecision } from "./channel.js";
-import { actionFor, humansRequired } from "./policy.js";
 import { computeRisk } from "./risk.js";
-import { collectApprovals, collectDiffFacts } from "./ship-gate.js";
+import { collectDiffFacts } from "./ship-gate.js";
 
 type Round = NonNullable<NonNullable<Run["followUp"]>["active"]>;
 
@@ -55,15 +52,14 @@ async function roundRisk(ws: Workspace, round: Round, head: string, config: Driv
   }, config);
 }
 
-/** Verify and push a follow-up to its existing pull request. Only an explicit approve may ask the channel. */
+/** Verify and push a follow-up to its existing pull request. Nobody is asked: a person merges the pull request. */
 export async function pushFollowUp(
-  { store, config, channel, prClient, verifyTimeoutMs, out, signal }: DriveDeps,
+  { store, config, prClient, verifyTimeoutMs, out, signal }: DriveDeps,
   initial: Run,
   ws: Workspace,
   loadPlan: () => Plan,
   log: EventLog,
   clock: () => Date,
-  canAsk: boolean,
 ): Promise<Run | undefined> {
   let run = initial;
   let round = run.followUp!.active!;
@@ -147,30 +143,8 @@ export async function pushFollowUp(
     }
 
     const risk = await roundRisk(ws, round, head, config.risk);
-    const action = actionFor(config.policy, risk.level);
-    const needed = humansRequired(action);
     const reasons = risk.reasons.map(({ why }) => why);
-    log.append({ type: "risk", data: { computed: risk.level, effective: risk.level, action, reasons: reasons.join(" | ") } });
-    if (needed && !canAsk) {
-      const reason = `waiting for ${needed} human approval(s) to push the follow-up (${risk.level} risk)`;
-      const marker = replyMarker(`approval/${run.id}/${head}`);
-      const facts = await prClient.facts(url, ws.repo);
-      if (facts.state === "unreadable") throw new PullRequestReadError(facts.reason);
-      if (facts.state === "open" && !facts.comments.some(({ author, body }) =>
-        facts.viewerLogin && author.login.toLowerCase() === facts.viewerLogin.toLowerCase() && body.includes(marker)
-      )) {
-        await prClient.reply(url, { kind: "conversation" }, `Follow-up is waiting for approval (${risk.level} risk). Run \`software-factory approve ${run.id}\` to continue.\n\n${marker}`, ws.repo);
-      }
-      return wait(reason);
-    }
-    if (needed) {
-      const asked = await collectApprovals({
-        channel, log, runId: run.id, needed, risk: { level: risk.level, reasons },
-        title: `Push follow-up for run ${run.id}?`,
-        summary: [`Pull request: ${url}`, `Branch ${ws.branch} at ${head}`, ...results.map(({ name }) => `  PASS ${name}`)].join("\n"),
-      });
-      if (!asked.approved) return wait(`follow-up push rejected by ${asked.by}`);
-    }
+    log.append({ type: "risk", data: { computed: risk.level, effective: risk.level, reasons: reasons.join(" | ") } });
 
     if (await fetchFollowUpHead(ws, signal) !== remote) continue;
     if (await git(cwd, ["rev-parse", "HEAD"]) !== head || await git(cwd, ["status", "--porcelain"])) {
@@ -178,8 +152,6 @@ export async function pushFollowUp(
     }
     const exhausted = evaluateBudgets(run, config.budgets, clock());
     if (exhausted) return wait(exhausted.message);
-    if (!needed) recordDecision(log, { kind: "ship", reviewerIndex: 0 }, { approved: true, by: "policy", at: clock().toISOString(), automated: true });
-
     checkpoint({ pushing: head });
     try {
       await git(cwd, ["push", "--no-force", "--no-follow-tags", "origin", `${head}:refs/heads/${ws.branch}`], signal);

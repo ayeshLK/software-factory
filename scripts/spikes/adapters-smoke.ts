@@ -39,7 +39,6 @@ const config = parseConfig({
     coder: { harness: "codex", model: process.env.SMOKE_CODEX_MODEL ?? "gpt-6.2-sol" },
     reviewer: { harness: "claude", model: "haiku" },
   },
-  policy: { low: "auto", medium: "human", high: "human_plus_reviewer" },
 });
 console.log("preflight problems:", await preflight(config, { probe: true, cwd }));
 process.exitCode = c.ok && x.ok ? 0 : 1;

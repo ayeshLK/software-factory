@@ -144,7 +144,6 @@ describe("configuration and preflight", () => {
       coder: { harness: "codex", model: "gpt-6.2-sol" },
       reviewer: { harness: "claude", model: "sonnet" },
     },
-    policy: { low: "auto", medium: "human", high: "human_plus_reviewer" },
   });
 
   it("rejects an unknown harness before any run, naming the setting", () => {

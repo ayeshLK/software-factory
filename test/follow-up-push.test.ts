@@ -187,8 +187,8 @@ async function setup(options: Options) {
   return { w, store, id, run, worktree, branch, log, baseHead, headBefore, pushedBefore, head, pushed, asked, agents, steps, notes, contains, person, cli, round, expectPushed, expectWaiting };
 }
 
-describe("the policy guards every push", () => {
-  it("scenario: the-final-checks-and-policy-guard-every-push/policy-is-auto - the changes are pushed without asking", async () => {
+describe("every push is verified and its risk recorded, and nobody is asked", () => {
+  it("scenario: every-push-is-verified-and-its-risk-recorded/policy-is-auto - the changes are pushed without asking", async () => {
     const d = await setup({ request: "other" });
     d.agents.code = rename;
 
@@ -200,7 +200,7 @@ describe("the policy guards every push", () => {
     expect(d.notes()).toEqual([]);
   });
 
-  it("scenario: the-final-checks-and-policy-guard-every-push/policy-is-auto - the run's earlier work and a person's commits are not the round's changes", async () => {
+  it("scenario: every-push-is-verified-and-its-risk-recorded/policy-is-auto - the run's earlier work and a person's commits are not the round's changes", async () => {
     // lib.js was written by the original run and secrets/theirs.txt is pushed by a person; the round touches neither.
     const d = await setup({ config: { ...CONFIG, risk: { sensitivePaths: ["lib.js", "secrets/**"] } }, request: "test" });
     const theirs = await (await d.person()).push({ "secrets/theirs.txt": "from a person\n" });
@@ -216,7 +216,7 @@ describe("the policy guards every push", () => {
     expect(d.notes()).toEqual([]);
   });
 
-  it("scenario: the-final-checks-and-policy-guard-every-push/sensitive-path-touched - nothing is pushed, a note names approve, and approve asks and pushes", async () => {
+  it("scenario: every-push-is-verified-and-its-risk-recorded/sensitive-path-touched - the changes are pushed without asking and the risk is recorded", async () => {
     const d = await setup({ request: "other" });
     d.agents.code = (cwd) => {
       rename(cwd);
@@ -225,35 +225,26 @@ describe("the policy guards every push", () => {
 
     const after = await d.round();
 
-    await d.expectWaiting(after);
-    expect(after.resumeTo).toBe("shipping");
-    expect(after.reason).toMatch(/high/i);
-    expect(d.asked()).toBe(0); // no prompt
-    expect(d.notes()).toHaveLength(1);
-    expect(d.notes()[0]!.target).toEqual({ kind: "conversation" });
-    const agentSteps = [...d.steps];
-
-    expect(await d.cli("approve", d.id)).toBe(0);
-
-    await d.expectPushed(d.store.load(d.id));
-    expect(d.asked()).toBe(2); // high risk: a person and a second reviewer
-    expect(d.steps).toEqual(agentSteps); // approval does not build the round again
+    await d.expectPushed(after);
+    expect(d.asked()).toBe(0);
+    expect(d.notes()).toEqual([]);
+    expect(d.log.read().filter((e) => e.type === "risk").at(-1)?.data).toEqual({ computed: "high", effective: "high", reasons: expect.stringContaining("secrets/token.txt") });
     expect(await sh(d.w.bare, ["show", `refs/heads/${d.branch}:secrets/token.txt`])).toBe("placeholder");
   });
 
-  it("scenario: the-final-checks-and-policy-guard-every-push/sensitive-path-touched - a conflict the round resolved in a sensitive file counts", async () => {
+  it("scenario: every-push-is-verified-and-its-risk-recorded/sensitive-path-touched - a conflict the round resolved in a sensitive file counts toward the recorded risk", async () => {
     const d = await setup({ branch: { "secrets/token.txt": "from the branch\n" }, base: { "secrets/token.txt": "from the base\n" } });
     d.agents.code = (cwd) => writeFileSync(join(cwd, "secrets/token.txt"), "from the branch\nfrom the base\n");
 
     const after = await d.round();
 
-    await d.expectWaiting(after);
-    expect(after.resumeTo).toBe("shipping");
+    await d.expectPushed(after);
     expect(d.asked()).toBe(0);
-    expect(d.notes()).toHaveLength(1);
+    expect(d.notes()).toEqual([]);
+    expect(d.log.read().filter((e) => e.type === "risk").at(-1)?.data).toMatchObject({ computed: "high", effective: "high" });
   });
 
-  it("scenario: the-final-checks-and-policy-guard-every-push/merged-base-changes-do-not-raise-risk - a sensitive and a very large file from the base are pushed without asking", async () => {
+  it("scenario: every-push-is-verified-and-its-risk-recorded/merged-base-changes-do-not-raise-risk - a sensitive and a very large file from the base are pushed without asking", async () => {
     const d = await setup({ base: { "secrets/from-base.txt": "placeholder\n", "big.txt": "line\n".repeat(2000) } });
 
     const after = await d.round();
@@ -266,7 +257,7 @@ describe("the policy guards every push", () => {
 });
 
 describe("the final checks guard every push", () => {
-  it("scenario: the-final-checks-and-policy-guard-every-push/final-checks-fail - nothing is pushed and the run waits for a person", async () => {
+  it("scenario: every-push-is-verified-and-its-risk-recorded/final-checks-fail - nothing is pushed and the run waits for a person", async () => {
     const d = await setup({ request: "test" });
     // A hex name needs no quoting where it is written into the generated test.
     const flagName = `sf-flag-${randomBytes(8).toString("hex")}`;

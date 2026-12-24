@@ -26,7 +26,6 @@ import { SLUG_FIXTURE } from "./workspace.js";
 export const SCENARIOS = "slugify-text/punctuation-and-case, slugify-text/surrounding-separators, truncate-by-words/text-longer-than-the-limit, truncate-by-words/invalid-limit";
 export const CONFIG = {
   roles: { planner: { harness: "claude", model: "opus" }, coder: { harness: "codex", model: "gpt-6.2-sol" }, reviewer: { harness: "claude", model: "sonnet" } },
-  policy: { low: "auto", medium: "human", high: "human_plus_reviewer" },
   budgets: { maxCalls: 60, maxRetriesPerTask: 3 },
 };
 

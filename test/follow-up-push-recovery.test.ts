@@ -87,7 +87,7 @@ async function setup(duringCode: (clone: string) => Promise<void>) {
   return { clone, path, push, remoteHead, cli, log, load: () => store.load(id) };
 }
 
-it("scenario: the-final-checks-and-policy-guard-every-push/final-checks-fail - passing commands cannot replace a lost scenario claim", async () => {
+it("scenario: every-push-is-verified-and-its-risk-recorded/final-checks-fail - passing commands cannot replace a lost scenario claim", async () => {
   const d = await setup(async (clone) => {
     const tests = (await sh(clone, ["ls-files", "test"])).split("\n");
     for (const test of tests) {

@@ -79,27 +79,24 @@ describe("run, event and config schemas", () => {
       coder: { harness: "codex", model: "m" },
       reviewer: { harness: "claude", model: "sonnet" },
     },
-    policy: { low: "auto", medium: "human", high: "human_plus_reviewer" },
   });
 
-  it("applies budget defaults and rejects an unknown harness or an unmapped risk level", () => {
+  it("applies budget defaults and rejects an unknown harness", () => {
     const c = ConfigSchema.parse(config());
     expect(c.budgets.maxRetriesPerTask).toBe(3);
     const badHarness = config();
     (badHarness.roles.coder as { harness: string }).harness = "gemini";
     expect(ConfigSchema.safeParse(badHarness).success).toBe(false);
-    const { high: _h, ...partial } = config().policy;
-    expect(ConfigSchema.safeParse({ ...config(), policy: partial }).success).toBe(false);
   });
 
-  // scenario: role-execution/default-binding
+  // old-spec: role-execution/default-binding
   it("runs the publisher on the reviewer's harness and model when no binding is configured", () => {
     const c = ConfigSchema.parse(config());
     expect(c.roles.publisher).toBeUndefined();
     expect(publisherBinding(c.roles)).toEqual({ harness: "claude", model: "sonnet" });
   });
 
-  // scenario: role-execution/project-binding
+  // old-spec: role-execution/project-binding
   it("uses a bound publisher for the publisher only", () => {
     const c = ConfigSchema.parse({ ...config(), roles: { ...config().roles, publisher: { harness: "codex", model: "small" } } });
     expect(publisherBinding(c.roles)).toEqual({ harness: "codex", model: "small" });

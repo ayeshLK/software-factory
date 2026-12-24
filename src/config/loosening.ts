@@ -16,10 +16,7 @@ import type { ConfigLayer } from "./load.js";
 
 type Json = Record<string, unknown>;
 
-/** Approval actions from least to most strict. */
-const ACTION_RANK: Record<string, number> = { auto: 0, human: 1, human_plus_reviewer: 2 };
-
-/** Settings where a larger number is less strict. */
+/** Settings where a larger number is less strict: more calls, more retries, more time, higher risk thresholds. */
 const LARGER_IS_LOOSER: { section: string; keys: string[] }[] = [
   { section: "budgets", keys: ["maxCalls", "maxRetriesPerTask", "maxElapsedMs"] },
   { section: "risk", keys: ["mediumDiffLines", "highDiffLines", "mediumRetries", "highRetries", "mediumConcerns"] },
@@ -38,18 +35,6 @@ export function findLoosenings(layers: readonly ConfigLayer[]): string[] {
   const project = layers.find((l) => l.kind === "project")?.raw;
   if (!user || !project) return [];
   const found: string[] = [];
-
-  const userPolicy = obj(user.policy);
-  const projectPolicy = obj(project.policy);
-  if (userPolicy && projectPolicy) {
-    for (const level of ["low", "medium", "high"]) {
-      const u = userPolicy[level];
-      const p = projectPolicy[level];
-      if (typeof u === "string" && typeof p === "string" && (ACTION_RANK[p] ?? Infinity) < (ACTION_RANK[u] ?? -Infinity)) {
-        found.push(`policy.${level}: the project uses ${p}, your configuration uses ${u}`);
-      }
-    }
-  }
 
   for (const { section, keys } of LARGER_IS_LOOSER) {
     const u = obj(user[section]);

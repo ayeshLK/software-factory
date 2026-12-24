@@ -18,7 +18,7 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { main } from "../src/cli.js";
 import type { StepRequest, StepResult } from "../src/harness/types.js";
 import { openspecAvailable } from "../src/planning/select.js";
@@ -29,11 +29,11 @@ import { EventLog } from "../src/trace/log.js";
 import { runFiles } from "../src/trace/paths.js";
 import { factoryDir } from "../src/workspace/git.js";
 import type { PullRequestClient, PullRequestComment } from "../src/workspace/ship.js";
+import { breakableTest } from "./support/flag.js";
 import { put, sh } from "./support/git.js";
 import { CONFIG, world, type World } from "./support/e2e.js";
 
 const HAS_OPENSPEC = await openspecAvailable();
-const SENSITIVE = { ...CONFIG, risk: { sensitivePaths: ["secrets/**"] } };
 
 const comment = (id: string): PullRequestComment => ({
   id, body: `Please look at this (${id}).`, url: `https://example.test/pr/1#comment-${id}`,
@@ -61,11 +61,13 @@ async function shipped(w: World, args: string[] = []) {
 }
 
 /**
- * A round over `comments` in which the filter answers with `decisions`. The coder's change also touches a sensitive
- * path, so a round that builds something stops before the push and waits for a person.
+ * A round over `comments` in which the filter answers with `decisions`. The final checks fail once the round's review is
+ * done, so a round that builds something stops before the push and waits for a person.
  */
 async function withRound(comments: PullRequestComment[], decisions: object[]) {
-  const w = await world({ config: SENSITIVE });
+  const w = await world({ config: CONFIG });
+  const flag = breakableTest();
+  onTestFinished(flag.cleanup);
   const d = await shipped(w);
   const { branch, path: worktree } = d.run.workspace!;
   const replies: string[] = [];
@@ -77,7 +79,11 @@ async function withRound(comments: PullRequestComment[], decisions: object[]) {
       ...base.adapters!.claude,
       run: async (req: StepRequest) => {
         agentSteps++;
-        if (!req.system?.includes(coreLayer("reviewer.triage" as PromptKey))) return base.adapters!.claude.run(req);
+        if (!req.system?.includes(coreLayer("reviewer.triage" as PromptKey))) {
+          const result = await base.adapters!.claude.run(req);
+          if (req.privilege === "read-only") flag.breakIt();
+          return result;
+        }
         return done("claude", JSON.stringify({ comments: decisions }));
       },
     },
@@ -86,7 +92,7 @@ async function withRound(comments: PullRequestComment[], decisions: object[]) {
       run: async (req: StepRequest) => {
         agentSteps++;
         writeFileSync(join(req.cwd, "lib.js"), `${readFileSync(join(req.cwd, "lib.js"), "utf8")}// tidied\n`);
-        put(req.cwd, "secrets/token.txt", "placeholder\n");
+        put(req.cwd, "test/zz-flag.test.js", flag.source);
         return done("codex", "implemented");
       },
     },

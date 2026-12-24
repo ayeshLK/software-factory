@@ -14,7 +14,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { main } from "../src/cli.js";
 import { coreLayer } from "../src/prompts/core.js";
 import { startFollowUp } from "../src/run/follow-up.js";
@@ -23,10 +23,13 @@ import { EventLog } from "../src/trace/log.js";
 import { runFiles } from "../src/trace/paths.js";
 import { factoryDir } from "../src/workspace/git.js";
 import { CONFIG, world } from "./support/e2e.js";
+import { breakableTest } from "./support/flag.js";
 import { put, sh } from "./support/git.js";
 
 async function waitingRound(makeFix: boolean) {
-  const w = await world({ config: { ...CONFIG, risk: { sensitivePaths: ["sensitive.js"] } } });
+  const w = await world({ config: CONFIG });
+  const flag = breakableTest();
+  onTestFinished(flag.cleanup);
   await sh(w.repo, ["push", "-q", "origin", "main"]);
   expect(await main(["run", "add a slugify helper"], w.env()), w.stderr()).toBe(0);
   const store = new RunStore(join(await factoryDir(w.repo), "runs"));
@@ -61,7 +64,11 @@ async function waitingRound(makeFix: boolean) {
         ...claude,
         run: async (request) => {
           const result = await claude.run(request);
-          if (!request.system?.includes(coreLayer("reviewer.triage"))) return result;
+          if (!request.system?.includes(coreLayer("reviewer.triage"))) {
+            // The round's own checks pass until its review is done; then the final checks fail and the round waits for a person.
+            if (request.privilege === "read-only") flag.breakIt();
+            return result;
+          }
           return {
             ...result,
             output: JSON.stringify({ comments: makeFix ? [{ id: comment.id, decision: "fix", kind: "other", request: "Tidy up." }] : [] }),
@@ -72,7 +79,8 @@ async function waitingRound(makeFix: boolean) {
         ...codex,
         run: async (request) => {
           const result = await codex.run(request);
-          put(request.cwd, "sensitive.js", "// round changes\n");
+          put(request.cwd, "round.js", "// round changes\n");
+          put(request.cwd, "test/zz-flag.test.js", flag.source);
           return result;
         },
       },
@@ -98,12 +106,12 @@ it.each([true, false])("scenario: a-person-can-end-a-waiting-round/round-rejecte
 
 it("scenario: a-person-can-end-a-waiting-round/round-rejected - preserves a partial merge resolution", async () => {
   const { w, id, path, pushed } = await waitingRound(true);
-  put(w.repo, "sensitive.js", "// base changes\n");
-  await sh(w.repo, ["add", "sensitive.js"]);
+  put(w.repo, "round.js", "// base changes\n");
+  await sh(w.repo, ["add", "round.js"]);
   await sh(w.repo, ["commit", "-qm", "Conflicting change"]);
   await expect(sh(path, ["merge", "--no-commit", "human-update"])).rejects.toThrow();
-  expect(await sh(path, ["ls-files", "--unmerged"])).toContain("sensitive.js");
-  put(path, "sensitive.js", "// partial resolution\n");
+  expect(await sh(path, ["ls-files", "--unmerged"])).toContain("round.js");
+  put(path, "round.js", "// partial resolution\n");
 
   expect(await main(["reject", id], w.env()), w.stderr()).toBe(0);
 
@@ -111,7 +119,7 @@ it("scenario: a-person-can-end-a-waiting-round/round-rejected - preserves a part
   expect(await sh(path, ["rev-parse", "HEAD"])).toBe(pushed);
   expect(await sh(path, ["status", "--porcelain"])).toBe("");
   await expect(sh(path, ["rev-parse", "--verify", "MERGE_HEAD"])).rejects.toThrow();
-  expect(await sh(path, ["show", "stash@{0}:sensitive.js"])).toBe("// partial resolution");
+  expect(await sh(path, ["show", "stash@{0}:round.js"])).toBe("// partial resolution");
 });
 
 it("scenario: a-person-can-end-a-waiting-round/round-rejected - stashes tracked and untracked work", async () => {

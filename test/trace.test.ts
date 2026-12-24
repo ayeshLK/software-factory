@@ -277,7 +277,6 @@ describe("export and archive", () => {
 function validConfig(extra: Record<string, unknown>) {
   return {
     roles: { planner: { harness: "claude", model: "opus" }, coder: { harness: "codex", model: "gpt-6.2-sol" }, reviewer: { harness: "claude", model: "sonnet" } },
-    policy: { low: "auto", medium: "human", high: "human_plus_reviewer" },
     ...extra,
   };
 }
@@ -401,7 +400,7 @@ describe("roleUnits", () => {
     at("2026-02-02T01:06:00Z", { type: "task.done", taskId: "1.2", attempt: 2 }),
   ]);
 
-  // scenario: low-first-pass-rate-per-role/rate-shown-per-binding
+  // old-spec: low-first-pass-rate-per-role/rate-shown-per-binding
   it("returns units per role step with run id, task id, timestamp and the step's binding", () => {
     const u = roleUnits(r);
     expect(Object.keys(u).sort()).toEqual(["coder", "planner", "reviewer-review", "reviewer-verify"]);
@@ -417,7 +416,7 @@ describe("roleUnits", () => {
     expect(u["reviewer-review"]![0]).toMatchObject({ harness: "claude", model: "opus" });
   });
 
-  // scenario: prompt-change-effect/prompt-edit-followed-by-a-drop, prompt-change-effect/core-or-input-layer-change-ignored
+  // old-spec: prompt-change-effect/prompt-edit-followed-by-a-drop, prompt-change-effect/core-or-input-layer-change-ignored
   it("keys units by role and additions layers only, ignoring core and input", () => {
     const u = roleUnits(r);
     expect(key(u.coder![0])).toBeTruthy();

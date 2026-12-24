@@ -21,7 +21,7 @@ The run returns to `done` when the round ends. The factory never force-pushes, m
 
 ## When a round needs you
 
-The watcher runs without prompting. If the approval policy requires a person before a push, the watcher pauses the run and posts a note on the pull request. A round also pauses when it hits the round limit, exhausts its call, time, or retry budget, or fails final checks. From the run's repository, use `status` to see the reason for the pause, the round count, whether the run is watched, and links to comments left for a person or flagged as suspicious.
+The watcher runs without prompting, and it pushes a round once the final checks pass, whatever the risk; the person who merges the pull request is the gate. The risk is recorded in the trace. A round pauses when it hits the round limit, exhausts its call, time, or retry budget, or fails final checks. From the run's repository, use `status` to see the reason for the pause, the round count, whether the run is watched, and links to comments left for a person or flagged as suspicious.
 
 ```sh
 software-factory status <run>

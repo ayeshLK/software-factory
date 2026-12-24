@@ -315,21 +315,15 @@ describe("follow-up never merges the pull request", () => {
     await expectOpen(d);
   });
 
-  it("scenario: follow-up-never-merges-the-pull-request/pull-request-stays-open - a round that waits for approval, then pushes", async () => {
+  it("scenario: follow-up-never-merges-the-pull-request/pull-request-stays-open - a round that touches a sensitive path pushes without asking", async () => {
     const d = await setup({
       comments: [comment("IC_fix")], decisions: [fix("IC_fix")],
       code: (cwd) => put(cwd, "secrets/token.txt", "placeholder\n"),
     });
 
-    const waiting = await d.round();
+    const after = await d.round();
 
-    expect(waiting.state).toBe("awaiting_human");
-    expect(d.repliesTo("IC_fix")).toHaveLength(0); // nothing to report until the push
-    await expectOpen(d);
-
-    expect(await d.cli("approve", d.id)).toBe(0);
-
-    expect(d.store.load(d.id).state).toBe("done");
+    expect(after.state).toBe("done");
     expect(d.repliesTo("IC_fix")).toHaveLength(1);
     expect(visible(d.repliesTo("IC_fix")[0]!.body)).toContain((await d.pushed()).slice(0, 7));
     await expectOpen(d);

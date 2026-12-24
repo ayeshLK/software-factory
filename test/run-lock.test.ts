@@ -162,6 +162,5 @@ describe("run driver lock: CLI", () => {
 function CONFIGLIKE() {
   return {
     roles: { planner: { harness: "claude", model: "opus" }, coder: { harness: "codex", model: "gpt-6.2-sol" }, reviewer: { harness: "claude", model: "sonnet" } },
-    policy: { low: "auto", medium: "human", high: "human_plus_reviewer" },
   };
 }
