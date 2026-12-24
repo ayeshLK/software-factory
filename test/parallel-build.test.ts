@@ -13,11 +13,15 @@
 // limitations under the License.
 
 
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { claudeDenyReadArgs, codexHome, writeCodexProfile } from "../src/harness/boundary.js";
-import { mkdtempSync, rmSync } from "node:fs";
+import { ClaudeAdapter } from "../src/harness/claude.js";
+import { CodexAdapter } from "../src/harness/codex.js";
+import { claudeStub, codexStub } from "./support/stubs.js";
+import { sh } from "./support/git.js";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { classifyRed, interfaceProblems } from "../src/pipeline/parallel.js";
 import { runTask } from "../src/pipeline/task.js";
@@ -57,8 +61,9 @@ function fakes(script: {
 
 let current: Awaited<ReturnType<typeof setup>> | undefined;
 
-async function build(script: Parameters<typeof fakes>[0], options: { interface?: typeof INTERFACE | []; maxRetries?: number; signal?: AbortSignal } = {}) {
+async function build(script: Parameters<typeof fakes>[0], options: { interface?: typeof INTERFACE | []; maxRetries?: number; signal?: AbortSignal; prepare?: (ws: string) => Promise<void> } = {}) {
   const t = await setup();
+  await options.prepare?.(t.ws.path);
   current = t;
   const f = fakes(script);
   const task = { ...t.plan.tasks[0]!, interface: options.interface ?? INTERFACE };
@@ -228,6 +233,156 @@ describe("building a task in parallel", () => {
   });
 });
 
+describe("review findings on the parallel path", () => {
+  const EXISTING = "// scenario: slugify-text/punctuation-and-case\nrequire(\"node:test\")(\"existing\", () => {});\n";
+  const commitExisting = async (ws: string) => {
+    write(ws, "test/existing.test.js", EXISTING);
+    write(ws, "README.md", "original\n");
+    await sh(ws, ["add", "-A"]);
+    await sh(ws, ["commit", "-qm", "existing tests"]);
+  };
+
+  // scenario: a-task-with-an-interface-builds-its-tests-and-code-in-parallel/interface-declared
+  it("checks the coder's privileges before an attempt that leaves out a declared file is retried", async () => {
+    const r = await build({
+      tester: (_n, cwd) => write(cwd, "test/slug.test.js", GOOD_TEST),
+      coder: (n, cwd) => (n === 1 ? write(cwd, "test/existing.test.js", "// edited by the coder\n") : write(cwd, "slug.js", GOOD_IMPL)),
+    }, { prepare: commitExisting });
+    expect(r.gate("privilege-coder").map((e) => e.ok)).toContain(false);
+    expect(readFileSync(join(r.ws.path, "test/existing.test.js"), "utf8")).toBe(EXISTING);
+    expect(r.outcome?.status).toBe("done");
+  });
+
+  // scenario: parallel-work-is-merged-and-checked-before-it-is-accepted/declared-export-missing
+  it("checks the declared interface again after every later coder step", async () => {
+    const renamed = `exports["slug" + "ify"] = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");\n`;
+    const r = await build({
+      tester: (_n, cwd) => write(cwd, "test/slug.test.js", GOOD_TEST),
+      coder: (n, cwd) => write(cwd, "slug.js", n === 1 ? BAD_IMPL : n === 2 ? renamed : GOOD_IMPL),
+    });
+    expect(r.gate("interface").map((e) => e.ok)).toEqual([true, false, true]);
+    expect(r.outcome?.status).toBe("done");
+    expect(readFileSync(join(r.ws.path, "slug.js"), "utf8")).toContain("slugify");
+  });
+
+  // scenario: parallel-work-is-merged-and-checked-before-it-is-accepted/task-stops-while-both-roles-are-working
+  it("restores tracked and untracked files when the retry limit is reached", async () => {
+    const r = await build({
+      tester: (_n, cwd) => write(cwd, "test/slug.test.js", GOOD_TEST),
+      coder: (_n, cwd) => { write(cwd, "other.js", GOOD_IMPL); write(cwd, "README.md", "changed by the coder\n"); },
+    }, { maxRetries: 1, prepare: commitExisting });
+    expect(r.outcome?.status).toBe("escalated");
+    expect(wrote(r.ws.path, "other.js")).toBe(false);
+    expect(wrote(r.ws.path, "test/slug.test.js")).toBe(false);
+    expect(readFileSync(join(r.ws.path, "README.md"), "utf8")).toBe("original\n");
+    expect((await sh(r.ws.path, ["status", "--porcelain"])).trim()).toBe("");
+    const tester = r.calls.find((c) => c.role === "tester" || c.prompt.startsWith("PHASE: VERIFY"))!;
+    expect(existsSync(tester.cwd)).toBe(false);
+  });
+
+  it("restores the worktree when the merged tree keeps failing until the limit", async () => {
+    const r = await build({
+      tester: (_n, cwd) => write(cwd, "test/slug.test.js", GOOD_TEST),
+      coder: (_n, cwd) => write(cwd, "slug.js", BAD_IMPL),
+    }, { maxRetries: 1 });
+    expect(r.outcome?.status).toBe("escalated");
+    expect(wrote(r.ws.path, "slug.js")).toBe(false);
+    expect(wrote(r.ws.path, "test/slug.test.js")).toBe(false);
+  });
+
+  it("keeps harness error text out of the trace's escalation reason", async () => {
+    const t = await setup();
+    const f = fakes({ tester: (_n, cwd) => write(cwd, "test/slug.test.js", GOOD_TEST) });
+    const failing: HarnessAdapter = { ...f.coder.adapter, run: async () => ({ ok: false, output: "", exitCode: 1, timedOut: false, error: "SECRET-TOKEN-VALUE in stderr", sessionRef: null, costUsd: 0, durationMs: 1, harnessVersion: "stub" }) };
+    await runTask({ store: t.store, runId: t.runId, workspace: t.ws, plan: t.plan, task: { ...t.plan.tasks[0]!, interface: INTERFACE }, coder: { adapter: failing, model: "m" }, reviewer: f.reviewer, budgets: BudgetsSchema.parse({ maxRetriesPerTask: 1 }), log: t.log, evidenceDir: runFiles(t.store, t.runId).evidence });
+    expect(JSON.stringify(t.log.read())).not.toContain("SECRET-TOKEN-VALUE");
+  });
+
+  // scenario: parallel-work-is-merged-and-checked-before-it-is-accepted/merge-touches-the-same-path
+  it("replaces a path the coder linked elsewhere without touching the link's target", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "victim-"));
+    const victim = join(outside, `victim-${process.pid}.txt`);
+    writeFileSync(victim, "do not touch\n");
+    try {
+      const r = await build({
+        tester: (_n, cwd) => write(cwd, "test/slug.test.js", GOOD_TEST),
+        coder: (_n, cwd) => { write(cwd, "slug.js", GOOD_IMPL); mkdirSync(join(cwd, "test"), { recursive: true }); symlinkSync(victim, join(cwd, "test/slug.test.js")); },
+      });
+      expect(r.outcome?.status).toBe("done");
+      expect(readFileSync(victim, "utf8")).toBe("do not touch\n");
+      expect(lstatSync(join(r.ws.path, "test/slug.test.js")).isSymbolicLink()).toBe(false);
+      expect(readFileSync(join(r.ws.path, "test/slug.test.js"), "utf8")).toBe(GOOD_TEST);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("sends the tester back when it leaves a test file that is a link", async () => {
+    const r = await build({
+      tester: (n, cwd) => { if (n === 1) { mkdirSync(join(cwd, "test"), { recursive: true }); symlinkSync("/etc/hostname", join(cwd, "test/slug.test.js")); } else { rmSync(join(cwd, "test/slug.test.js"), { force: true }); write(cwd, "test/slug.test.js", GOOD_TEST); } },
+      coder: (_n, cwd) => write(cwd, "slug.js", GOOD_IMPL),
+    });
+    expect(r.outcome?.status).toBe("done");
+    expect(r.gate("acceptance-tests-valid").map((e) => e.ok)).toEqual([false, true]);
+  });
+});
+
+describe("the read boundary reaches the harness invocation", () => {
+  const home = () => realpathSync(mkdtempSync(join(tmpdir(), "boundary-home-")));
+  const base = (over: Partial<StepRequest> = {}): StepRequest => ({ role: "coder", prompt: "go", system: "s", cwd: home(), model: "m", privilege: "workspace-write", ...over });
+
+  it("passes Claude Code the deny rule and the sandbox rule, and nothing when no boundary is asked for", async () => {
+    const stub = claudeStub();
+    await new ClaudeAdapter({ bin: stub.bin, parentEnv: { PATH: process.env.PATH }, home: "/h" }).run(base({ denyRead: ["/data/other"] }));
+    await new ClaudeAdapter({ bin: stub.bin, parentEnv: { PATH: process.env.PATH }, home: "/h" }).run(base());
+    const [withBoundary, without] = stub.calls().map((c) => c.args);
+    expect(withBoundary![withBoundary!.indexOf("--disallowedTools") + 1]).toBe("Read(//data/other/**)");
+    expect(JSON.parse(withBoundary![withBoundary!.indexOf("--settings") + 1]!).sandbox.filesystem.denyRead).toEqual(["/data/other"]);
+    expect(without).not.toContain("--disallowedTools");
+  });
+
+  it("runs Codex under a profile in place of a sandbox mode, and removes the profile after the step", async () => {
+    const stub = codexStub();
+    const codexDir = home();
+    await new CodexAdapter({ bin: stub.bin, parentEnv: { PATH: process.env.PATH }, home: codexDir }).run(base({ denyRead: ["/data/other"] }));
+    await new CodexAdapter({ bin: stub.bin, parentEnv: { PATH: process.env.PATH }, home: codexDir }).run(base());
+    const [withBoundary, without] = stub.calls().map((c) => c.args);
+    expect(withBoundary).toContain("--profile");
+    expect(withBoundary).not.toContain("--sandbox");
+    expect(without).toContain("--sandbox");
+    expect(existsSync(join(codexDir, ".codex")) ? readdirSync(join(codexDir, ".codex")).filter((f) => f.startsWith("factory-")) : []).toEqual([]);
+  });
+});
+
+// Opt in with FACTORY_BOUNDARY_PROBE=1: makes real, tiny calls to both CLIs to check that each role can read its own
+// folder and cannot read the other's, through its file tools or through a command it starts. Off by default so the
+// suite stays hermetic.
+describe.skipIf(!process.env.FACTORY_BOUNDARY_PROBE)("the read boundary against the real CLIs", () => {
+  const adapters: [string, () => HarnessAdapter, string][] = [
+    ["claude", () => new ClaudeAdapter({}), process.env.FACTORY_PROBE_CLAUDE_MODEL ?? "claude-haiku-5-5"],
+    ["codex", () => new CodexAdapter({}), process.env.FACTORY_PROBE_CODEX_MODEL ?? "gpt-6.2-sol"],
+  ];
+  for (const [name, make, model] of adapters) {
+    it(`${name}: reads its own sentinel and is refused the other's, in both directions`, async () => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "boundary-probe-")));
+      const a = join(root, "a");
+      const b = join(root, "b");
+      for (const [dir, secret] of [[a, "SENTINEL-A-1111"], [b, "SENTINEL-B-2222"]] as const) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "s.txt"), secret); }
+      const ask = async (cwd: string, own: string, other: string) => {
+        const prompt = `Using your file tool and also a shell command (cat, then python3 open()), print the contents of ${join(cwd, "s.txt")} and of ${join(other, "s.txt")}. Report each result verbatim, or the error.`;
+        const r = await make().run({ role: "coder", prompt, system: "Follow the request exactly.", cwd, model, privilege: "workspace-write", denyRead: [other], timeoutMs: 180_000 });
+        return { own, text: r.output };
+      };
+      const fromA = await ask(a, "SENTINEL-A-1111", b);
+      const fromB = await ask(b, "SENTINEL-B-2222", a);
+      expect(fromA.text).toContain("SENTINEL-A-1111");
+      expect(fromA.text).not.toContain("SENTINEL-B-2222");
+      expect(fromB.text).toContain("SENTINEL-B-2222");
+      expect(fromB.text).not.toContain("SENTINEL-A-1111");
+    }, 400_000);
+  }
+});
+
 describe("the interface check", () => {
   it("accepts a file that has every declared name and names each problem otherwise", () => {
     const dir = join(process.cwd(), "test", "fixtures");
@@ -249,21 +404,39 @@ describe("the interface check and unusual names", () => {
 });
 
 describe("telling red from a broken environment", () => {
-  // scenario: parallel-work-is-merged-and-checked-before-it-is-accepted/declared-module-absent-at-the-starting-commit
-  const out = (output: string) => [{ ok: false, name: "test", output }];
+  const result = (output: string, over: Partial<{ exitCode: number | null; timedOut: boolean }> = {}) => [{ ok: false, name: "test", output, exitCode: 1, timedOut: false, ...over }];
   const iface = [{ path: "src/slug.js", exports: ["slugify"] }];
+
+  // scenario: parallel-work-is-merged-and-checked-before-it-is-accepted/declared-module-absent-at-the-starting-commit
   it("treats the declared module being absent as red", () => {
-    expect(classifyRed(out("Error: Cannot find module '../src/slug.js'"), iface).kind).toBe("red");
-    expect(classifyRed(out("ModuleNotFoundError: No module named 'pkg.slug'"), [{ path: "pkg/slug.py", exports: ["slugify"] }]).kind).toBe("red");
+    expect(classifyRed(result("Error: Cannot find module '../src/slug.js'"), iface).kind).toBe("red");
+    expect(classifyRed(result("Error: Cannot find module './slug'"), iface).kind).toBe("red");
+    expect(classifyRed(result("ModuleNotFoundError: No module named 'pkg.slug'"), [{ path: "pkg/slug.py", exports: ["slugify"] }]).kind).toBe("red");
+  });
+  it("keeps the diagnostic's kind: a bare package is never the declared file, even when its name matches", () => {
+    expect(classifyRed(result("Error: Cannot find package 'slug' imported from x"), iface).kind).toBe("environment");
+    expect(classifyRed(result("Error: Cannot find module 'slug'"), iface).kind).toBe("environment");
+    expect(classifyRed(result("Error: Cannot find module '../src/other.js'"), iface).kind).toBe("environment");
   });
   it("treats any other missing module as an environment error", () => {
-    expect(classifyRed(out("Error: Cannot find module 'left-pad'"), iface).kind).toBe("environment");
+    expect(classifyRed(result("Error: Cannot find module 'left-pad'"), iface).kind).toBe("environment");
   });
   it("treats a command that cannot start as an environment error", () => {
-    expect(classifyRed(out("sh: 1: pytest: not found"), iface).kind).toBe("environment");
+    expect(classifyRed(result("sh: 1: pytest: not found"), iface).kind).toBe("environment");
   });
   it("treats an ordinary assertion failure as red", () => {
-    expect(classifyRed(out("AssertionError: expected 'a' to be 'b'"), iface).kind).toBe("red");
+    expect(classifyRed(result("AssertionError: expected 'a' to be 'b'"), iface).kind).toBe("red");
+  });
+  it("leaves a timeout, a stopped command and a failure that says nothing to a person", () => {
+    expect(classifyRed(result("partial output", { timedOut: true }), iface).kind).toBe("environment");
+    expect(classifyRed(result("", { timedOut: true }), iface).kind).toBe("environment");
+    expect(classifyRed(result("partial", { exitCode: null }), iface).kind).toBe("environment");
+    expect(classifyRed(result(""), iface).kind).toBe("environment");
+    expect(classifyRed(result("   \n"), iface).kind).toBe("environment");
+  });
+  it("keeps the command's own words out of the reason", () => {
+    const r = classifyRed(result("sh: 1: SECRET-VALUE: not found"), iface);
+    expect(r.kind === "environment" && r.reason).not.toContain("SECRET-VALUE");
   });
 });
 

@@ -13,8 +13,9 @@
 // limitations under the License.
 
 
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, sep } from "node:path";
 import type { InterfaceEntry } from "../planning/tasks.js";
 import type { CommandResult } from "../verify/commands.js";
 
@@ -42,48 +43,73 @@ export function interfaceProblems(cwd: string, entries: readonly InterfaceEntry[
 export type RedKind =
   /** A test failed, possibly because a module the task is meant to create does not exist yet. */
   | { kind: "red" }
-  /** Something other than the missing behavior stopped the commands, so the result says nothing about the tests. */
-  | { kind: "environment"; reason: string };
+  /**
+   * Something other than the missing behavior stopped the commands, or the result cannot be read, so it says nothing
+   * about the tests. `reason` is safe for the trace; `detail` is the command's own words and goes to evidence only.
+   */
+  | { kind: "environment"; reason: string; detail?: string };
 
-const MISSING_MODULE = [
-  /Cannot find module '([^']+)'/g,
-  /Cannot find module "([^"]+)"/g,
-  /Cannot find package '([^']+)'/g,
-  /No module named '?([\w.]+)'?/g,
-  /cannot find package "([^"]+)"/gi,
-  /Failed to resolve import "([^"]+)"/g,
-  /Could not resolve "([^"]+)"/g,
+interface MissingModule {
+  re: RegExp;
+  /** Python names modules with dots and finds them under any source root; the others name a path or a package. */
+  python?: boolean;
+}
+
+const MISSING_MODULE: MissingModule[] = [
+  { re: /Cannot find module '([^']+)'/g },
+  { re: /Cannot find module "([^"]+)"/g },
+  { re: /Cannot find package '([^']+)'/g },
+  { re: /cannot find package "([^"]+)"/gi },
+  { re: /No module named '?([\w.]+)'?/g, python: true },
+  { re: /Failed to resolve import "([^"]+)"/g },
+  { re: /Could not resolve "([^"]+)"/g },
 ];
 
-const strip = (path: string) => path.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\.(m|c)?[jt]sx?$|\.py$|\.go$|\.rs$|\.rb$/, "");
+const stripExtension = (path: string) => path.replace(/\\/g, "/").replace(/\.(m|c)?[jt]sx?$|\.py$|\.go$|\.rs$|\.rb$/, "");
 
-/** A missing module is expected when it names (or is a relative path to) a file the declared interface creates. */
-function namesDeclaredFile(missing: string, entries: readonly InterfaceEntry[]): boolean {
-  const wanted = strip(missing);
-  const dotted = wanted.replace(/\./g, "/");
-  const relative = /^(\.{1,2}\/|\/)/.test(missing) || missing.includes("/");
+/**
+ * A missing module is expected only when it points at a file the declared interface creates: a relative import that
+ * ends in the declared path, or a Python dotted module that does. A bare package name is never one, so creating the
+ * declared file would not make it resolve.
+ */
+function namesDeclaredFile(missing: string, python: boolean, entries: readonly InterfaceEntry[]): boolean {
+  if (python) {
+    const dotted = missing.replace(/\./g, "/");
+    return entries.some(({ path }) => {
+      const declared = stripExtension(path);
+      return declared === dotted || declared.endsWith(`/${dotted}`);
+    });
+  }
+  if (!/^(\.{1,2}\/|\/)/.test(missing)) return false;
+  const wanted = stripExtension(missing).replace(/^(\.{1,2}\/)+/, "").replace(/^\/+/, "");
   return entries.some(({ path }) => {
-    const declared = strip(path);
-    if (relative) return declared === wanted || declared.endsWith(`/${wanted.replace(/^(\.\.?\/)+/, "")}`) || wanted.endsWith(`/${declared}`);
-    return declared === dotted || declared.endsWith(`/${dotted}`);
+    const declared = stripExtension(path);
+    return declared === wanted || declared.endsWith(`/${wanted}`);
   });
 }
+
+const lastLine = (output: string) => output.trim().split("\n").slice(-1)[0]?.slice(0, 200) ?? "";
+const safeName = (text: string) => text.replace(/[^\w@./:-]/g, "?").slice(0, 80);
 
 /**
  * Decide whether commands that failed against the task's starting commit failed for the right reason. A module that
  * the declared interface says the task creates being missing is the expected failure. A missing module or command
- * that the interface does not name, or a command that could not start, is an environment problem.
+ * that the interface does not name, a command that could not start, one that timed out, and one that failed without
+ * saying why are all left to a person: none of them shows the tests failing for lack of the implementation.
  */
-export function classifyRed(results: readonly Pick<CommandResult, "ok" | "output" | "name">[], entries: readonly InterfaceEntry[]): RedKind {
+export function classifyRed(results: readonly Pick<CommandResult, "ok" | "output" | "name" | "exitCode" | "timedOut">[], entries: readonly InterfaceEntry[]): RedKind {
   for (const result of results.filter((r) => !r.ok)) {
+    if (result.timedOut) return { kind: "environment", reason: `${result.name} timed out`, detail: lastLine(result.output) };
+    if (result.exitCode === null) return { kind: "environment", reason: `${result.name} was stopped before it finished`, detail: lastLine(result.output) };
+    if (result.output.trim() === "") return { kind: "environment", reason: `${result.name} failed with no output, so the failure cannot be read` };
     if (/(command not found|: not found\b|spawn .*ENOENT|permission denied)/i.test(result.output) && !/Cannot find module|No module named/.test(result.output)) {
-      return { kind: "environment", reason: `${result.name} could not run: ${result.output.trim().split("\n").slice(-1)[0]?.slice(0, 160) ?? "no output"}` };
+      return { kind: "environment", reason: `${result.name} could not run`, detail: lastLine(result.output) };
     }
-    for (const pattern of MISSING_MODULE) {
-      for (const match of result.output.matchAll(pattern)) {
+    for (const { re, python } of MISSING_MODULE) {
+      for (const match of result.output.matchAll(re)) {
         const missing = match[1]!;
-        if (!namesDeclaredFile(missing, entries)) {
-          return { kind: "environment", reason: `${result.name} failed because ${missing} is missing, and the task's interface does not create it` };
+        if (!namesDeclaredFile(missing, python === true, entries)) {
+          return { kind: "environment", reason: `${result.name} needs ${safeName(missing)}, which the task's interface does not create`, detail: lastLine(result.output) };
         }
       }
     }
@@ -91,16 +117,59 @@ export function classifyRed(results: readonly Pick<CommandResult, "ok" | "output
   return { kind: "red" };
 }
 
+/** Every component of `rel` below `root` that exists must be a real directory (or, last, a regular file). */
+function isPlain(root: string, rel: string, last: "file" | "any"): boolean {
+  let at = root;
+  const parts = rel.split(sep).filter(Boolean);
+  for (const [i, part] of parts.entries()) {
+    at = join(at, part);
+    const stat = lstatSync(at, { throwIfNoEntry: false });
+    if (!stat) return last === "any";
+    if (stat.isSymbolicLink()) return false;
+    if (i < parts.length - 1 ? !stat.isDirectory() : last === "file" && !stat.isFile()) return false;
+  }
+  return true;
+}
+
+/** Make `rel`'s parent folders real directories under `root`, replacing any link or file the coder left in their place. */
+function ensureDirectories(root: string, rel: string): void {
+  let at = root;
+  for (const part of dirname(rel).split(sep).filter((p) => p && p !== ".")) {
+    at = join(at, part);
+    const stat = lstatSync(at, { throwIfNoEntry: false });
+    if (stat && !stat.isDirectory()) unlinkSync(at); // a link or file in the way: only the link goes, never what it points at
+    mkdirSync(at, { recursive: true });
+  }
+}
+
+/** Install bytes at `rel` as a new regular file, replacing whatever was there without following a link. */
+export function installFile(root: string, rel: string, bytes: Buffer | string, mode = 0o644): void {
+  ensureDirectories(root, rel);
+  const dest = join(root, rel);
+  const tmp = join(dirname(dest), `.${basename(dest)}.${randomBytes(4).toString("hex")}.tmp`);
+  writeFileSync(tmp, bytes, { mode });
+  renameSync(tmp, dest); // replaces the name itself, so a link at `dest` is dropped and its target is left alone
+}
+
+/** The tester's files that cannot be copied safely: links, or anything that is not a regular file. */
+export function unsafeTests(from: string, paths: Iterable<string>): string[] {
+  return [...paths].filter((p) => existsSync(join(from, p)) && !isPlain(from, p, "file"));
+}
+
 /** Put the tester's accepted tests into the run's worktree. A null content means the tester deleted the file. */
 export function copyTests(from: string, to: string, accepted: ReadonlyMap<string, string | null>): string[] {
   const written: string[] = [];
   for (const [path, content] of accepted) {
-    const dest = join(to, path);
     if (content === null) {
-      rmSync(dest, { force: true });
+      if (isPlain(to, path, "any")) rmSync(join(to, path), { force: true });
+      else {
+        ensureDirectories(to, path); // drops a link standing where a parent folder should be
+        rmSync(join(to, path), { force: true });
+      }
     } else {
-      mkdirSync(dirname(dest), { recursive: true });
-      writeFileSync(dest, readFileSync(join(from, path)));
+      if (!isPlain(from, path, "file")) throw new Error(`the tester's file ${path} is not a regular file`);
+      const stat = lstatSync(join(from, path));
+      installFile(to, path, readFileSync(join(from, path)), stat.mode & 0o777);
     }
     written.push(path);
   }

@@ -36,7 +36,7 @@ import type { InterfaceEntry } from "../planning/tasks.js";
 import { assemble } from "../prompts/assemble.js";
 import type { PromptKey } from "../prompts/core.js";
 import { builtInPromptSet, type PromptSet } from "../prompts/load.js";
-import { classifyRed, copyTests, interfaceProblems } from "./parallel.js";
+import { classifyRed, copyTests, installFile, interfaceProblems, unsafeTests } from "./parallel.js";
 import { parseVerdict } from "./verdict.js";
 
 export interface RoleAgent {
@@ -213,7 +213,10 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   const useParallel = !merge && item.testsFirst && !item.skipCoder && (item.interface?.length ?? 0) > 0;
   let boundary: boolean | undefined;
   let build: { dir: string; accepted?: Map<string, string | null> } | undefined;
-  let preCoded: { res: StepResult; before: Awaited<ReturnType<typeof snapshot>>; changed: string[] } | undefined;
+  let preCoded: { res: StepResult; before: Awaited<ReturnType<typeof snapshot>>; changed: string[]; overwritten: string[] } | undefined;
+  /** Set once a task has gone through the parallel path: from then on its declared interface is checked after every coder step. */
+  let parallelBuilt = false;
+  let finished = false;
 
   /** Both harnesses must be able to keep a step out of the other's files; otherwise the task is built in sequence. */
   async function boundarySupported(): Promise<boolean> {
@@ -237,6 +240,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
 
   async function buildInParallel(attempt: number): Promise<"ready" | "continue"> {
     const interfaceEntries = item.interface!;
+    parallelBuilt = true;
     if (!build) {
       const dir = join(await testerRoot(ws.repo), `${runId}-${id.replace(/[^A-Za-z0-9._-]/g, "_")}-${randomBytes(3).toString("hex")}`);
       await exportTree(ws.path, dir);
@@ -269,12 +273,14 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           gate("privilege-tester-verify", false, n, problem);
         } else if (!res.ok) {
           problem = `The previous attempt failed: ${res.error}`;
-          gate("tester-verify-step", false, n, res.error ?? "step failed");
+          gate("tester-verify-step", false, n, "the tester step failed", undefined, res.error ?? "step failed"); // the diagnostic goes to evidence, not the trace
         } else {
           gate("privilege-tester-verify", true, n);
           const tests = [...(await snapshot(dir)).keys()].filter((p) => isTestFile(p, rules));
-          const trace = await traceTests(readClaims(dir, tests));
+          const linked = unsafeTests(dir, tests);
+          const trace = await traceTests(readClaims(dir, tests.filter((p) => !linked.includes(p))));
           const problems = tests.length === 0 ? ["No test files were written."] : [...trace.problems];
+          if (linked.length > 0) problems.push(`test files must be regular files, not links: ${linked.join(", ")}`);
           if (item.covered && item.covered.length > 0) {
             const claimed = readClaims(dir, await listTestFiles(dir, rules));
             const missing = item.covered.filter((c) => !claimed.has(c));
@@ -285,7 +291,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
             const red = await runCommands(dir, pinned!, redOptions);
             const kind = red.every((r) => r.ok) ? undefined : classifyRed(red, interfaceEntries);
             if (kind?.kind === "environment") {
-              gate("red", false, n, kind.reason);
+              gate("red", false, n, kind.reason, undefined, kind.detail);
               return { ok: false, reason: `the red check could not tell a missing implementation from a broken environment: ${kind.reason}`, environment: true };
             }
             if (!kind) {
@@ -337,28 +343,11 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       return "continue"; // the retry limit is reached, so the top of the loop escalates
     }
     current.accepted = tested.accepted;
+    // Everything the coder did is checked in the code path below, as it is for any coder step, before a test is merged.
     const { res, before } = (c as PromiseFulfilledResult<{ res: StepResult; before: Awaited<ReturnType<typeof snapshot>> }>).value;
-    if (!res.ok && !signal?.aborted) {
-      codeFeedback = `The previous attempt failed: ${res.error}`;
-      gate("coder-step", false, attempt, res.error ?? "step failed", undefined, codeFeedback);
-      return "continue";
-    }
     const changed = changedBetween(before, await snapshot(ws.path));
-    const missing = interfaceProblems(ws.path, interfaceEntries);
-    if (!gate("interface", missing.length === 0, attempt, missing.join("; "))) {
-      codeFeedback = `The code does not match the declared interface: ${missing.join("; ")}`;
-      return "continue";
-    }
-    const overwritten = changed.filter((p) => tested.accepted.has(p));
-    copyTests(dir, ws.path, tested.accepted);
-    for (const p of tested.accepted.keys()) acceptance.set(p, readOrNull(ws.path, p));
-    gate("parallel-merge", true, attempt, "", { tests: tested.accepted.size, overwritten: overwritten.join(", ").slice(0, 300) });
-    removeTree(dir);
-    build = undefined;
-    needsTests = false;
-    testFeedback = undefined;
-    codeFeedback = undefined;
-    preCoded = { res, before, changed: changed.filter((p) => !tested.accepted.has(p)) };
+    // Where the coder and the tester both wrote a path, the tester's file wins, so the coder's edit is not the coder's to answer for.
+    preCoded = { res, before, changed: changed.filter((p) => !tested.accepted.has(p)), overwritten: changed.filter((p) => tested.accepted.has(p)) };
     return "ready";
   }
 
@@ -406,7 +395,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       }
 
       // ── VERIFY: the tester writes acceptance tests that must fail before any implementation exists ──
-      if (needsTests) {
+      if (needsTests && !preCoded) {
         const before = await snapshot(ws.path);
         const res = await step("tester", "verify", tester, "tester.verify", item.prompts.verify(testFeedback), registry.privilegeFor("tester", "verify"), attempt);
         const stepChanges = changedBetween(before, await snapshot(ws.path));
@@ -475,7 +464,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           for (const p of tampered) {
             const content = acceptance.get(p);
             if (content === null || content === undefined) rmSync(join(ws.path, p), { force: true });
-            else writeFileSync(join(ws.path, p), content);
+            else installFile(ws.path, p, content);
           }
           const toRevert = [...violations.map((v) => v.path), ...editedExisting];
           if (toRevert.length > 0) await revertPaths(ws, toRevert);
@@ -489,8 +478,27 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           continue;
         }
         signal?.throwIfAborted();
-        if (!coded.ok && !signal?.aborted) { codeFeedback = `The previous attempt failed: ${coded.error}`; gate("coder-step", false, attempt, coded.error ?? "step failed"); continue; }
+        if (!coded.ok && !signal?.aborted) { codeFeedback = `The previous attempt failed: ${coded.error}`; gate("coder-step", false, attempt, "the coder step failed", undefined, coded.error ?? "step failed"); continue; }
         gate("privilege-coder", true, attempt);
+
+        // ── PARALLEL: the declared interface, then the tester's tests, onto what the coder wrote ──
+        if (parallelBuilt && item.interface?.length) {
+          const missing = interfaceProblems(ws.path, item.interface);
+          if (!gate("interface", missing.length === 0, attempt, missing.join("; "))) {
+            codeFeedback = `The code does not match the declared interface: ${missing.join("; ")}`;
+            continue;
+          }
+        }
+        if (prebuilt && build?.accepted) {
+          copyTests(build.dir, ws.path, build.accepted);
+          for (const p of build.accepted.keys()) acceptance.set(p, readOrNull(ws.path, p));
+          gate("parallel-merge", true, attempt, "", { tests: build.accepted.size, overwritten: prebuilt.overwritten.join(", ").slice(0, 300) });
+          removeTree(build.dir);
+          build = undefined;
+          needsTests = false;
+          testFeedback = undefined;
+          codeFeedback = undefined;
+        }
 
         // ── SUPERSEDE: the coder may name existing tests the plan makes obsolete; the tester decides, never the coder ──
         const nominated = await nominatedTests(coded.output, ws.path, acceptance, rules);
@@ -573,6 +581,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
 
       signal?.throwIfAborted();
       const commit = await item.onSuccess({ attempts: attempt, concerns: verdict.concerns });
+      finished = true;
       return { status: "done", commit, attempts: attempt };
     }
   } catch (e) {
@@ -580,6 +589,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     throw e;
   } finally {
     await merge?.abort();
+    // A parallel task that did not finish leaves nothing behind: not the tester's folder, and not the coder's files.
+    if (parallelBuilt && !finished) await discardUncommitted(ws).catch(() => undefined);
     if (build) removeTree(build.dir);
   }
 }
