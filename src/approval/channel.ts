@@ -17,7 +17,7 @@ import { createInterface } from "node:readline/promises";
 import type { Readable, Writable } from "node:stream";
 import type { EventLog } from "../trace/log.js";
 
-export type ApprovalKind = "plan" | "ship";
+export type ApprovalKind = "plan";
 
 /** Written by an agent for a human's benefit. It is displayed and recorded; it never decides anything. */
 export interface AdvisorySummary {
@@ -26,7 +26,8 @@ export interface AdvisorySummary {
 }
 
 export interface ApprovalRequest {
-  kind: ApprovalKind;
+  /** The archive command still uses the legacy ship request. */
+  kind: ApprovalKind | "ship";
   runId: string;
   title: string;
   /** What the human is deciding on, in plain text. */

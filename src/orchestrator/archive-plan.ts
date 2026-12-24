@@ -12,10 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { actionFor, DEFAULT_APPROVAL_POLICY, humansRequired } from "../approval/policy.js";
-import { recordDecision, type ApprovalDecision } from "../approval/channel.js";
-import { collectApprovals, collectDiffFacts } from "../approval/ship-gate.js";
+import { recordDecision, type ApprovalChannel, type ApprovalDecision } from "../approval/channel.js";
+import { collectDiffFacts } from "../approval/ship-gate.js";
 import { computeRisk, effectiveRisk } from "../approval/risk.js";
+import type { RiskLevel } from "../schemas/plan.js";
 import { OpenSpecPlanner } from "../planning/openspec.js";
 import { EventLog } from "../trace/log.js";
 import { runFiles } from "../trace/paths.js";
@@ -23,6 +23,48 @@ import { FACTORY_VERSION } from "../version.js";
 import { commitIfDirty, createWorkspace, git, GitError } from "../workspace/git.js";
 import { openPullRequest } from "../workspace/ship.js";
 import type { DriveDeps } from "./drive.js";
+
+const archiveApproval = {
+  low: { action: "auto", needed: 0 },
+  medium: { action: "human", needed: 1 },
+  high: { action: "human_plus_reviewer", needed: 2 },
+} satisfies Record<RiskLevel, { action: string; needed: number }>;
+
+type ApprovalOutcome = { approved: true } | { approved: false; by: string; comment?: string };
+
+/**
+ * Ask the channel for `needed` different named people, one after another. An automated decision never counts,
+ * and the same person cannot count twice. The first rejection ends it.
+ */
+async function collectArchiveApprovals(input: {
+  channel: ApprovalChannel;
+  log: EventLog;
+  runId: string;
+  needed: number;
+  title: string;
+  summary: string;
+  risk: { level: string; reasons: string[] };
+}): Promise<ApprovalOutcome> {
+  const approvers: string[] = [];
+  for (let i = 0, misses = 0; i < input.needed; ) {
+    const request = { kind: "ship" as const, reviewerIndex: i };
+    const decision = await input.channel.request({
+      ...request, runId: input.runId, title: input.title, summary: input.summary,
+      risk: input.risk, alreadyApprovedBy: [...approvers],
+    });
+    const by = decision.by.trim();
+    if (decision.automated || !by) throw new Error("shipping needs a decision from a named person; an automated decision does not count");
+    recordDecision(input.log, request, decision);
+    if (!decision.approved) return { approved: false, by, comment: decision.comment };
+    if (approvers.some((a) => a.toLowerCase() === by.toLowerCase())) {
+      if (++misses >= 3) throw new Error(`a second, different reviewer is required; ${by} already approved`);
+      continue; // the same person cannot count twice
+    }
+    approvers.push(by);
+    i++;
+  }
+  return { approved: true };
+}
 
 /** The run cannot have its plan archived now, and the message says why. */
 export class ArchivePlanError extends Error {}
@@ -100,7 +142,7 @@ export async function archivePlan(deps: DriveDeps, runId: string): Promise<Archi
   };
   const log = new EventLog(runFiles(store, runId).events, runId, { factory: FACTORY_VERSION }, clock);
   let effective: ReturnType<typeof effectiveRisk>;
-  let action: ReturnType<typeof actionFor>;
+  let action: string;
   try {
     out(`archiving ${change} on ${ws.branch}, from ${ref}`);
     const fin = await new OpenSpecPlanner(deps.openspecBin).finalize(ws.path, change);
@@ -109,16 +151,16 @@ export async function archivePlan(deps: DriveDeps, runId: string): Promise<Archi
 
     const computed = computeRisk({ ...(await collectDiffFacts(ws)), retries: 0, reviewerConcerns: 0 }, config.risk);
     effective = effectiveRisk("low", computed);
-    action = actionFor(DEFAULT_APPROVAL_POLICY, effective.level);
-    const needed = humansRequired(action);
+    const approval = archiveApproval[effective.level];
+    action = approval.action;
     log.append({ type: "archive.risk", data: { computed: computed.level, effective: effective.level, action, reasons: effective.reasons.map((r) => r.why).join(" | ") } });
 
-    if (needed === 0) {
+    if (approval.needed === 0) {
       const decision: ApprovalDecision = { approved: true, by: "policy", at: clock().toISOString(), automated: true };
       recordDecision(log, { kind: "ship", reviewerIndex: 0 }, decision);
     } else {
-      const asked = await collectApprovals({
-        channel: deps.channel, log, runId, needed,
+      const asked = await collectArchiveApprovals({
+        channel: deps.channel, log, runId, needed: approval.needed,
         title: `Open the plan-archive pull request for run ${runId}?`,
         summary: [`Archive the approved plan ${change} on ${ws.branch}, into ${base}.`, "This moves the plan into the archive and merges its delta specs into the main specs."].join("\n"),
         risk: { level: effective.level, reasons: effective.reasons.map((r) => r.why) },

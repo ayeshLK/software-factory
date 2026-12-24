@@ -68,6 +68,7 @@ export interface ShipSummary {
   tasks: { id: string; description: string; status: string }[];
   verification: VerificationResult[];
   effectiveRisk: string;
+  riskReasons?: string[];
 }
 
 export function buildPullRequestBody(s: ShipSummary): string {
@@ -83,6 +84,7 @@ export function buildPullRequestBody(s: ShipSummary): string {
     s.plan.purpose,
     "",
     `**Effective risk:** ${s.effectiveRisk} (planner declared ${s.plan.risk})`,
+    ...(s.riskReasons ?? []).map((reason) => `- ${reason}`),
     "",
     `### Plan`,
     `${s.plan.requirements.length} requirement(s), ${scenarios} scenario(s).`,

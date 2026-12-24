@@ -15,7 +15,6 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { planGate } from "../approval/plan-gate.js";
-import { DEFAULT_APPROVAL_POLICY } from "../approval/policy.js";
 import { shipGate, type ShipGateResult } from "../approval/ship-gate.js";
 import type { ApprovalChannel } from "../approval/channel.js";
 import type { HarnessAdapter } from "../harness/types.js";
@@ -248,22 +247,19 @@ function publisherAgent(deps: DriveDeps): { adapter: HarnessAdapter; model: stri
 
 async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullable<Run["workspace"]>, log: EventLog, prompts: PromptSet): Promise<Run | undefined> {
   const result: ShipGateResult = await shipGate({
-    store: deps.store, runId, workspace: ws, plan, policy: DEFAULT_APPROVAL_POLICY, riskConfig: deps.config.risk, channel: deps.channel, log,
+    store: deps.store, runId, workspace: ws, plan, riskConfig: deps.config.risk, log,
     client: deps.prClient, publisher: { agent: publisherAgent(deps), budgets: deps.config.budgets, titlePattern: deps.config.pullRequest.titlePattern, prompts, stepTimeoutMs: deps.stepTimeoutMs }, evidenceDir: runFiles(deps.store, runId).evidence, verifyTimeoutMs: deps.verifyTimeoutMs, clock: deps.clock,
   });
   const out = deps.out ?? (() => {});
   switch (result.status) {
     case "pr_opened":
-      out(`pull request opened (${result.risk} risk, ${result.action}): ${result.url}${result.note ? `\n${result.note}` : ""}\nThe factory does not merge it; review and merge it yourself.`);
+      out(`pull request opened (${result.risk} risk): ${result.url}${result.note ? `\n${result.note}` : ""}\nThe factory does not merge it; review and merge it yourself.`);
       return finish(deps, runId, log);
     case "no_remote":
       out(`${result.message}`);
       return finish(deps, runId, log);
     case "blocked":
       out(`the final checks failed, so nothing was shipped:\n${result.problems.map((p) => `  - ${p}`).join("\n")}\n${BLOCKED_HINT}`);
-      return deps.store.load(runId);
-    case "rejected":
-      out(`not shipped: rejected by ${result.by}${result.comment ? `: ${result.comment}` : ""}`);
       return deps.store.load(runId);
   }
 }
