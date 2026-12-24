@@ -48,6 +48,7 @@ A repository you clone can set its own policy, risk thresholds and budgets, and 
 - an approval action that asks for less (`auto` below `human` below `human_plus_reviewer`);
 - a larger budget (calls, retries, elapsed time) or a higher risk threshold;
 - a sensitive path pattern from your list that the project no longer has.
+- enabling follow-up, accepting comments from everyone, checking more often, shortening the settle time, or allowing more follow-up rounds.
 
 It only compares settings your user file actually sets, and it is a notice, not a block. The plan gate itself cannot be switched off by any configuration: a named person approves every plan before code is written, and a run only ever opens a pull request.
 
@@ -141,6 +142,18 @@ If the publisher fails, runs out of call budget, or cannot produce a valid draft
 - `pullRequest.titlePattern`: optional regular expression the drafted title must match, for repositories that want the rule enforced and not just described. A title that does not match is sent back once, then replaced by the fallback.
 
 With the `auto` policy nobody reads the text before the pull request opens; it is cosmetic, and a person always merges, so a wrong title can be corrected then (squash merges use the title as the commit message).
+
+## Pull request follow-up
+
+Set `followUp` in the user or project configuration. Omitted fields inherit the user setting when present and otherwise use the defaults below.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Enables follow-up for runs with open pull requests. |
+| `pollMinutes` | `5` | Minutes between checks. Use a positive number. |
+| `settleMinutes` | `10` | Minutes to wait after the newest unhandled comment before acting on comments. Use a nonnegative number. |
+| `maxRounds` | `3` | Number of rounds allowed on a pull request before a person must approve more. Use a nonnegative whole number. |
+| `comments` | `everyone` | Accepts comments from everyone. Set to `trusted` to accept only people with write access and GitHub App bots. |
 
 ## Approval policy
 
@@ -273,7 +286,7 @@ software-factory prompts show reviewer.review --harness codex
 | User | `~/.software-factory/prompts` (`$SOFTWARE_FACTORY_HOME/prompts` when set) |
 | Project | `.software-factory/prompts` (set with `risk.promptDir`) |
 
-A file is named after the prompt it adds to: `planner.openspec.md`, `planner.builtin.md`, `coder.md`, `reviewer.verify.md`, `reviewer.review.md`, `publisher.md`. Add `.claude` or `.codex` before `.md` for a variant that applies only when the role runs on that harness (`coder.codex.md`); with no variant, the plain file applies. A file with any other name is rejected, so a typo is not silently ignored.
+A file is named after the prompt it adds to: `planner.openspec.md`, `planner.builtin.md`, `coder.md`, `reviewer.verify.md`, `reviewer.review.md`, `reviewer.triage.md`, `publisher.md`. Add `.claude` or `.codex` before `.md` for a variant that applies only when the role runs on that harness (`coder.codex.md`); with no variant, the plain file applies. A file with any other name is rejected, so a typo is not silently ignored.
 
 Files are markdown. By default they are appended to the built-in role guidance, user files first and project files last, so the project has the last word. The project directory is high risk: a pull request that changes it shows the diff to the person approving.
 

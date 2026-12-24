@@ -21,16 +21,20 @@ export interface Evaluation {
 }
 
 /**
- * A verification pass needs both a zero exit status from every pinned command and evidence that tests ran:
- * the change adds or modifies test files. An exit of zero with no tests is not a pass. This rule has no
- * knowledge of any language or test framework.
+ * Every pinned command must pass. By default, verification also requires the change to add or
+ * modify test files. This rule has no knowledge of any language or test framework.
  */
-export function evaluateVerification(results: readonly CommandResult[], changedPaths: readonly string[], rules: PathRules): Evaluation {
+export function evaluateVerification(
+  results: readonly CommandResult[],
+  changedPaths: readonly string[],
+  rules: PathRules,
+  { requireTestChanges = true } = {},
+): Evaluation {
   const problems: string[] = [];
   for (const r of results) {
     if (!r.ok) problems.push(`${r.name} failed (${r.timedOut ? "timed out" : `exit ${r.exitCode}`}): ${r.command}`);
   }
-  if (!changedPaths.some((p) => isTestFile(p, rules))) {
+  if (requireTestChanges && !changedPaths.some((p) => isTestFile(p, rules))) {
     problems.push("no test files were added or modified, so a zero exit proves nothing; the change must come with tests");
   }
   return { ok: problems.length === 0, problems };

@@ -17,14 +17,14 @@ import type { Plan, PlanTask } from "../schemas/plan.js";
 
 // The role instructions and rules live in src/prompts (core layer) and assets/prompts. These build the run input.
 
-export function planContext(plan: Plan, task: PlanTask): string {
+export function planContext(plan: Plan, task?: PlanTask): string {
   const reqs = plan.requirements
     .map((r) => `### ${r.name}\n${r.text}\n${r.scenarios.map((s) => `- scenario id \`${s.id}\`: ${s.name}\n    WHEN ${s.when}\n    THEN ${s.then}`).join("\n")}`)
     .join("\n\n");
   const removed = plan.removed.length
     ? `\n\nREQUIREMENTS THIS PLAN REMOVES (existing behavior and tests for these no longer hold)\n${plan.removed.map((r) => `- ${r.name}${r.reason ? `: ${r.reason}` : ""}`).join("\n")}`
     : "";
-  return `PLAN: ${plan.name}\n${plan.purpose}\n\nREQUIREMENTS AND SCENARIOS\n${reqs}${removed}\n\nTASK ${task.id}: ${task.description}`;
+  return `PLAN: ${plan.name}\n${plan.purpose}\n\nREQUIREMENTS AND SCENARIOS\n${reqs}${removed}${task ? `\n\nTASK ${task.id}: ${task.description}` : ""}`;
 }
 
 const section = (title: string, body: string | undefined) => (body ? `\n\n${title}:\n${body}` : "");

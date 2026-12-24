@@ -14,7 +14,7 @@ request --> plan --> [ tests first --> build --> verify --> review ] per task --
 
 ## Why you can trust a run
 
-- **It stops at a pull request.** The last step is an opened pull request. Merging is always yours.
+- **It opens a pull request for you to merge.** After it opens, `software-factory watch` can follow up on review comments and base-branch conflicts. [Pull request follow-up guide](docs/follow-up.md)
 - **Tests come first.** For each task, a reviewer writes acceptance tests from the task's scenarios without reading the implementation. They must fail before the coder starts and pass after. The coder cannot change them, and nothing can change the plan once you have approved it.
 - **The author does not review itself.** A separate reviewer role checks the diff. Approval comes from your policy and people, never from a model, and riskier changes (including any change to a prompt) need more human approval.
 - **A model only drafts the pull request text.** A read-only publisher proposes the title and description from your repository's own conventions; the factory validates it, shows it to whoever approves shipping, and alone pushes and opens the pull request, with verification results and risk that it writes itself.
@@ -72,6 +72,7 @@ Use `--planning-ui native` to open the harness's own interactive app for one run
 |---|---|
 | `init [--user]` | Write a starter config for the repository, or for you with `--user` |
 | `run "<request>" [--interactive\|--headless] [--planning-ui chat\|native]` | Plan, build, verify, review and open a pull request |
+| `watch [--once]` | Check enrolled pull requests across your repositories for follow-up work, or make one pass with `--once` |
 | `status [<run>]` | Show one run, or list all runs |
 | `approve <run>` / `reject <run>` | Let a run that stopped for a person continue, or give up on it |
 | `reopen <run>` | Let a run that a call or time budget stopped continue with a fresh budget, then `approve` it |

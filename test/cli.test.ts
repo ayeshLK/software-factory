@@ -621,6 +621,12 @@ describe("init and errors", () => {
     expect(COMMANDS.find((c) => c.name === "serve")?.example).toContain("serve");
   });
 
+  it("watch: the documented example makes one pass and exits // scenario: one-watcher-follows-runs-in-every-repository/single-pass", async () => {
+    const w = await world();
+    expect(COMMANDS.find((c) => c.name === "watch")?.example).toContain("--once");
+    expect(await example(w, "watch")).toBe(0);
+  });
+
   it("documents every command with an example, and every example was run above", () => {
     const text = helpText();
     for (const c of COMMANDS) {

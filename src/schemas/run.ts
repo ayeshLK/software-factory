@@ -59,6 +59,38 @@ export const PlanApprovalSchema = z.object({
 });
 export type PlanApproval = z.infer<typeof PlanApprovalSchema>;
 
+const FollowUpSchema = z.object({
+  rounds: z.number().int().nonnegative(),
+  handled: z.array(z.string()).optional(),
+  open: z.array(z.object({ commentId: z.string(), url: z.string(), suspicious: z.literal(true).optional() })).optional(),
+  lastPushedCommit: z.string().min(1).optional(),
+  active: z.object({
+    stage: z.enum(["sync", "merge", "triage", "build", "ship", "reply"]),
+    attempts: z.number().int().nonnegative().default(0),
+    failures: z.number().int().nonnegative().optional(),
+    commentIds: z.array(z.string()).optional(),
+    roundLimit: z.literal(true).optional(),
+    reviewConcerns: z.array(z.string()).optional(),
+    merge: z.object({
+      head: z.string(),
+      base: z.string(),
+      tree: z.string().optional(),
+    }).optional(),
+    conflictFiles: z.array(z.string()).optional(),
+    remoteHead: z.string().optional(),
+    syncResult: z.object({ remote: z.string(), head: z.string() }).optional(),
+    buildBase: z.string().optional(),
+    buildRetries: z.number().int().nonnegative().optional(),
+    mergeResult: z.string().optional(),
+    mergeRetries: z.number().int().nonnegative().optional(),
+    integrations: z.array(z.object({ before: z.string(), after: z.string() })).optional(),
+    pendingIntegration: z.object({ before: z.string(), remote: z.string() }).optional(),
+    pushing: z.string().optional(),
+    pushedCommit: z.string().optional(),
+    replied: z.array(z.string()).optional(),
+  }).optional(),
+});
+
 export const RunSchema = z.object({
   version: z.literal(1),
   id: z.string().min(1),
@@ -82,6 +114,7 @@ export const RunSchema = z.object({
   change: z.string().optional(),
   /** Set when the run ends by opening a pull request. The factory never merges it. */
   pullRequestUrl: z.string().optional(),
+  followUp: FollowUpSchema.optional(),
   tasks: z.array(TaskRecordSchema),
   calls: z.number().int().nonnegative(),
   /** Time spent waiting for a person (awaiting_human, awaiting_plan_approval), which the elapsed-time budget does not count. */

@@ -92,6 +92,13 @@ class FakePrClient implements PullRequestClient {
   async state(): Promise<PullRequestState> {
     return { state: "open" };
   }
+  async facts() {
+    return { state: "open" as const, mergeable: "mergeable" as const, threads: [], reviews: [], comments: [] };
+  }
+  async permission() {
+    return "write" as const;
+  }
+  async reply(): Promise<void> {}
 }
 
 describe("base branch", () => {

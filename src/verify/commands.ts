@@ -36,13 +36,15 @@ const TAIL = 6000;
 export async function runCommands(
   cwd: string,
   commands: readonly PinnedCommand[],
-  options: { timeoutMs?: number; parentEnv?: NodeJS.ProcessEnv; envAllow?: string[] } = {},
+  options: { timeoutMs?: number; parentEnv?: NodeJS.ProcessEnv; envAllow?: string[]; signal?: AbortSignal } = {},
 ): Promise<CommandResult[]> {
   const env = buildEnv(options.parentEnv ?? process.env, undefined, options.envAllow);
   const results: CommandResult[] = [];
   for (const c of commands) {
+    options.signal?.throwIfAborted();
     const started = Date.now();
-    const r = await runCommand("sh", ["-c", c.command], { cwd, env, timeoutMs: options.timeoutMs ?? 600_000 });
+    const r = await runCommand("sh", ["-c", c.command], { cwd, env, timeoutMs: options.timeoutMs ?? 600_000, signal: options.signal });
+    options.signal?.throwIfAborted();
     const output = (r.stdout + (r.stderr ? `\n${r.stderr}` : "")).trim();
     results.push({
       name: c.name, command: c.command, ok: r.code === 0 && !r.timedOut, exitCode: r.code, timedOut: r.timedOut,

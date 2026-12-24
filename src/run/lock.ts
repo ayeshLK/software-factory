@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { randomUUID } from "node:crypto";
-import { linkSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RunStore } from "./store.js";
 
@@ -57,7 +57,7 @@ export function isRunDriven(store: RunStore, runId: string): boolean {
 
 export function acquireRunLock(store: RunStore, runId: string, via: "cli" | "dashboard"): () => void {
   const file = join(store.dir(runId), "driver.lock");
-  const busy = () => new RunBusyError(`run ${runId} is already running`);
+  const busy = () => new RunBusyError(`run ${runId} is already running (it is in use by another process)`);
   if (lockStatus(file) === "held") throw busy();
 
   // Publish a complete record atomically so even a killed writer leaves a readable PID.
@@ -100,4 +100,62 @@ function claim(file: string, candidate: string, busy: () => RunBusyError): void 
   } finally {
     rmSync(guard);
   }
+}
+
+export function processExists(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+    if ((error as NodeJS.ErrnoException).code === "EPERM") return true;
+    throw error;
+  }
+}
+
+export class LockBusyError extends Error {}
+
+export function lockDirectory(dir: string, busyMessage: string): { release(): void } {
+  try {
+    mkdirSync(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  const claim = `${process.pid}-${randomUUID()}`;
+  const path = join(dir, claim);
+  mkdirSync(path);
+  const release = () => {
+    try {
+      rmdirSync(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  };
+
+  try {
+    for (const entry of readdirSync(dir)) {
+      if (entry === claim) continue;
+      const pid = Number(/^([1-9]\d*)-[\da-f-]+$/.exec(entry)?.[1]);
+      if (!Number.isSafeInteger(pid) || pid > 0x7fffffff) continue;
+      if (processExists(pid)) throw new LockBusyError(busyMessage);
+      // Each claim has a unique path, so reaping it cannot remove a new owner's claim.
+      try {
+        rmdirSync(join(dir, entry));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+    return { release };
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+/**
+ * The lock a command holds while it drives or changes a run. It is the same lock the dashboard takes, so a command and the
+ * dashboard (or two commands) can never drive one run at once. Throws {@link RunBusyError} when another process holds it.
+ */
+export function lockRun(store: RunStore, runId: string): { release(): void } {
+  return { release: acquireRunLock(store, runId, "cli") };
 }

@@ -129,11 +129,31 @@ export async function listTestFiles(cwd: string, rules: PathRules, baseCommit?: 
  * The check before shipping. Every plan scenario must be claimed by some test anywhere in the working tree (a scenario a plan
  * carries forward may already be tested), and the suite must be green. Claims of ids that are not in the plan are judged only in
  * test files the run changed or added, so claim-like text in files it never touched cannot block it.
+ * A follow-up also preserves claims already present in the same file on the pull request when the round started.
  */
 export async function checkFinalTraceability(
-  plan: Plan, cwd: string, rules: PathRules, verification: { ok: boolean; output: string }, baseCommit?: string,
+  plan: Plan, cwd: string, rules: PathRules, verification: { ok: boolean; output: string },
+  baseCommit?: string, existingClaimsAt?: string,
 ): Promise<Traceability> {
   const claims = readClaims(cwd, await listTestFiles(cwd, rules));
   const judgeUnknown = baseCommit ? readClaims(cwd, await listTestFiles(cwd, rules, baseCommit)) : undefined;
-  return checkTraceability(plan, claims, { required: planScenarioIds(plan), verification, judgeUnknown });
+  const required = planScenarioIds(plan);
+  if (judgeUnknown && existingClaimsAt) {
+    const known = new Set(required);
+    const existing = new Map<string, Set<string>>();
+    for (const [id, files] of judgeUnknown) {
+      if (known.has(id)) continue;
+      const added = [];
+      for (const file of files) {
+        if (!existing.has(file)) {
+          const prior = await runCommand("git", ["show", `${existingClaimsAt}:${file}`], { cwd });
+          existing.set(file, new Set(prior.code === 0 ? parseClaims(prior.stdout) : []));
+        }
+        if (!existing.get(file)!.has(id)) added.push(file);
+      }
+      if (added.length) judgeUnknown.set(id, added);
+      else judgeUnknown.delete(id);
+    }
+  }
+  return checkTraceability(plan, claims, { required, verification, judgeUnknown });
 }

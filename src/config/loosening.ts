@@ -19,10 +19,11 @@ type Json = Record<string, unknown>;
 /** Approval actions from least to most strict. */
 const ACTION_RANK: Record<string, number> = { auto: 0, human: 1, human_plus_reviewer: 2 };
 
-/** Settings where a larger number is less strict: more calls, more retries, more time, higher risk thresholds. */
+/** Settings where a larger number is less strict. */
 const LARGER_IS_LOOSER: { section: string; keys: string[] }[] = [
   { section: "budgets", keys: ["maxCalls", "maxRetriesPerTask", "maxElapsedMs"] },
   { section: "risk", keys: ["mediumDiffLines", "highDiffLines", "mediumRetries", "highRetries", "mediumConcerns"] },
+  { section: "followUp", keys: ["maxRounds"] },
 ];
 
 const obj = (v: unknown): Json | undefined => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Json) : undefined);
@@ -66,6 +67,24 @@ export function findLoosenings(layers: readonly ConfigLayer[]): string[] {
   if (Array.isArray(userPaths) && Array.isArray(projectPaths)) {
     const dropped = userPaths.filter((x): x is string => typeof x === "string" && !projectPaths.includes(x));
     if (dropped.length) found.push(`risk.sensitivePaths: the project no longer treats ${dropped.join(", ")} as sensitive`);
+  }
+
+  const userFollowUp = obj(user.followUp);
+  const projectFollowUp = obj(project.followUp);
+  if (userFollowUp && projectFollowUp) {
+    if (userFollowUp.enabled === false && projectFollowUp.enabled === true) {
+      found.push("followUp.enabled: the project enables follow-up, your configuration disables it");
+    }
+    if (userFollowUp.comments === "trusted" && projectFollowUp.comments === "everyone") {
+      found.push("followUp.comments: the project accepts everyone, your configuration accepts trusted commenters only");
+    }
+    for (const key of ["pollMinutes", "settleMinutes"]) {
+      const u = userFollowUp[key];
+      const p = projectFollowUp[key];
+      if (typeof u === "number" && typeof p === "number" && p < u) {
+        found.push(`followUp.${key}: the project uses ${p} minutes, your configuration uses ${u}`);
+      }
+    }
   }
   return found;
 }

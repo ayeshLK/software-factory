@@ -18,3 +18,9 @@ The factory runs coding agents and verification commands on your machine. Report
 - secrets reaching an agent or a verification command when they were not allow-listed
 - a run changing files outside its worktree, or merging or pushing where it should stop for a person
 - content that should have been redacted appearing in an export or archive
+
+## Pull request follow-up
+
+When the watcher is running, untrusted pull request comments can reach the reviewer agent after cleaning. The reviewer filters them and passes short restatements of accepted requests to the agents that implement and review fixes. A malicious comment can still influence a change that runs on your machine during verification, before final review. The factory provides no sandbox of its own for agents or verification commands.
+
+Set `followUp.comments` to `trusted` to limit comments to people with write access and GitHub App bots. This limits who can submit requests, and comments from those accounts can still carry harmful instructions. Set `followUp.enabled` to `false` to disable follow-up. [Pull request follow-up guide](docs/follow-up.md)
