@@ -9,15 +9,15 @@ Turn a request into a reviewed pull request, using the [Claude Code](https://cla
 ```
 request --> plan --> [ tests first --> build --> verify --> review ] per task --> pull request
               |                                                                       |
-              +------------------ you approve, by risk level -------------------------+
+      you approve the plan                                                   you decide whether to merge
 ```
 
 ## Why you can trust a run
 
 - **It stops at a pull request.** The last step is an opened pull request. Merging is always yours.
 - **Tests come first.** For each task, a reviewer writes acceptance tests from the task's scenarios without reading the implementation. They must fail before the coder starts and pass after. The coder cannot change them, and nothing can change the plan once you have approved it.
-- **The author does not review itself.** A separate reviewer role checks the diff. Approval comes from your policy and people, never from a model, and riskier changes (including any change to a prompt) need more human approval.
-- **A model only drafts the pull request text.** A read-only publisher proposes the title and description from your repository's own conventions; the factory validates it, shows it to whoever approves shipping, and alone pushes and opens the pull request, with verification results and risk that it writes itself.
+- **The author does not review itself.** A separate reviewer role checks the diff. A named human approves every plan before coding starts. After the final checks pass, the factory opens the pull request without approval. Merging is the human gate.
+- **A model only drafts the pull request text.** A read-only publisher proposes the title and description from your repository's own conventions. The factory validates the draft, adds verification results and effective risk, and alone pushes and opens the pull request.
 - **A run cannot loosen its own rules.** The safety core of every prompt cannot be overridden, prompt files cannot change limits or budgets, and where a project's configuration is less strict than yours, the plan gate says so.
 - **You can see what happened.** Every run leaves an append-only trace of events (metadata, not content) with a report of gates, failures and cost, and agents are given only an allow-listed set of environment variables, so secrets stay out.
 
@@ -58,7 +58,7 @@ software-factory init                          # writes .software-factory/config
 software-factory run "add a slugify helper"    # plan, build, verify, review, open a pull request
 ```
 
-`init` writes a starter file that binds the planner, coder and reviewer roles to a harness and model and sets an approval policy. Check both before your first run; `run --probe` makes a tiny call per binding to confirm each works. The plan is shown for your approval before any code is written. The optional [OpenSpec](https://github.com/Fission-AI/OpenSpec) CLI gives richer planning; without it the factory uses a built-in planner.
+`init` writes a starter file that binds the planner, coder and reviewer roles to a harness and model. Use `run --probe` before your first run to confirm each binding works with a tiny call. The plan is shown for your approval before any code is written. The optional [OpenSpec](https://github.com/Fission-AI/OpenSpec) CLI gives richer planning; without it the factory uses a built-in planner.
 
 Planning starts with a conversation by default when stdin and stdout are attached to a terminal. Use `--headless` or set `planning.mode` to `"headless"` to skip the conversation. Either mode flag overrides the configured setting. Without a terminal, interactive planning falls back to headless with a notice. If you explicitly pass `--interactive`, the command requires a terminal.
 
@@ -86,7 +86,7 @@ Run `software-factory --help` for all options.
 
 ## Configuration
 
-Settings live at two levels, and the project wins: `~/.software-factory/config.json` (yours, for every repository) and `<repo>/.software-factory/config.json`. Prompts are layered the same way, in a `prompts/` folder next to each. See [docs/configuration.md](docs/configuration.md) for roles, approval policy, budgets and prompts.
+Settings live at two levels, and the project wins: `~/.software-factory/config.json` (yours, for every repository) and `<repo>/.software-factory/config.json`. Prompts are layered the same way, in a `prompts/` folder next to each. See [docs/configuration.md](docs/configuration.md) for roles, risk, budgets and prompts.
 
 ## Learn more
 

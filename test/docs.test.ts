@@ -26,7 +26,7 @@ describe("docs/configuration.md", () => {
   });
 
   it("documents each setting the schema has", () => {
-    for (const key of ["roles", "policy", "budgets", "retrySession", "baseBranch", "risk", "prompts", "trace", "sensitivePaths", "promptDir", "allowReplace", "redactPatterns", "redactEnv", "maxCalls", "maxRetriesPerTask", "maxElapsedMs", "publisher", "titlePattern"]) {
+    for (const key of ["roles", "budgets", "retrySession", "baseBranch", "risk", "prompts", "trace", "sensitivePaths", "promptDir", "allowReplace", "redactPatterns", "redactEnv", "maxCalls", "maxRetriesPerTask", "maxElapsedMs", "publisher", "titlePattern"]) {
       expect(doc, key).toContain(key);
     }
   });
@@ -49,13 +49,33 @@ describe("docs/configuration.md", () => {
     expect(doc).not.toMatch(/`\.factory\/(config|prompts)/); // the former folder is only mentioned as history
   });
 
+  it("no longer documents a policy setting and says removing it is required // scenario: the-removed-policy-setting-is-rejected/project-file-still-sets-policy, the-removed-policy-setting-is-rejected/starter-file", () => {
+    expect(doc).not.toMatch(/"policy"\s*:/);
+    expect(doc).not.toMatch(/^#+\s*Approval policy/im);
+    expect(doc).not.toMatch(/human_plus_reviewer/);
+    expect(doc).toMatch(/`policy`[^\n]*(removed|delete)|(removed|delete)[^\n]*`policy`/i);
+    expect(doc).toMatch(/(must|required|refuse|rejected)[^\n]*(delete|remov)|(delete|remov)[^\n]*(must|required|refuse|rejected)/i);
+  });
+
   it("documents each prompt the factory can assemble", () => {
     for (const p of ["planner.openspec.md", "planner.builtin.md", "coder.md", "reviewer.verify.md", "reviewer.review.md", "publisher.md"]) expect(doc).toContain(p);
   });
 });
 
+describe("README approval wording", () => {
+  const readme = readFileSync("README.md", "utf8");
+
+  it("says pull requests open without an approval and the merge is the human gate // scenario: pull-request-opens-without-a-human-approval/high-risk-change, a-run-stops-at-an-opened-pull-request/pull-request-left-for-a-person", () => {
+    expect(readme).not.toMatch(/approval policy/i);
+    expect(readme).not.toMatch(/Approval comes from your policy/i);
+    expect(readme).not.toMatch(/approves? shipping/i);
+    expect(readme).toMatch(/without (an |any )?approval/i);
+    expect(readme).toMatch(/merg\w+[^\n]*(human|person|gate)|(human|person|gate)[^\n]*merg/i);
+  });
+});
+
 describe("control-plane documentation", () => {
-  it("lists every command in COMMANDS in the README command table // scenario: serve-command/listed-in-help", async () => {
+  it("lists every command in COMMANDS in the README command table", async () => {
     const { COMMANDS } = await import("../src/cli.js");
     const readme = readFileSync("README.md", "utf8");
     const rows = readme.split("\n").filter((l) => l.startsWith("|"));
@@ -67,7 +87,7 @@ describe("control-plane documentation", () => {
     }
   });
 
-  it("docs/control-plane.md covers serve, loopback, the token and read-only use // scenario: loopback-only/bound-address, access-token/missing-token, read-only-control-plane/dashboard-points-to-the-cli-for-decisions", () => {
+  it("docs/control-plane.md covers serve, loopback, the token and read-only use", () => {
     const doc = readFileSync("docs/control-plane.md", "utf8");
     expect(doc).toContain("serve");
     expect(doc).toContain("127.0.0.1");

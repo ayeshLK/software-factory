@@ -9,4 +9,4 @@
 
 ## 3. Docs
 
-- [ ] 3.1 Remove the approval policy section, the `policy` lines in the examples and the policy wording in the archive paragraph from `docs/configuration.md`, update `README.md` (the review/approval bullet and the `init` sentence) so they say pull requests open without an approval and the merge is the human gate, and drop `policy` from the documented-keys list in `test/docs.test.ts`. Verified by `test/docs.test.ts`, extended to assert that `docs/configuration.md` no longer documents a `policy` setting and states that removing it is required. (depends: 1.1)
+- [x] 3.1 Remove the approval policy section, the `policy` lines in the examples and the policy wording in the archive paragraph from `docs/configuration.md`, update `README.md` (the review/approval bullet and the `init` sentence) so they say pull requests open without an approval and the merge is the human gate, and drop `policy` from the documented-keys list in `test/docs.test.ts`. Verified by `test/docs.test.ts`, extended to assert that `docs/configuration.md` no longer documents a `policy` setting and states that removing it is required. (depends: 1.1)

@@ -20,7 +20,7 @@ Put what belongs to you in the user file (which harness and model each role uses
 
 ### How the layers combine
 
-Sections merge field by field, and the three role bindings merge role by role, so a file only has to say what it changes. A list (such as `risk.sensitivePaths`) is replaced as a whole, not merged. The merged result is validated once, and an error names the file that set the bad value; a setting no file sets says where it can go. Here the user sets the roles, policy and budgets once, and the project changes only the reviewer and the risk paths:
+Sections merge field by field, and the three role bindings merge role by role, so a file only has to say what it changes. A list (such as `risk.sensitivePaths`) is replaced as a whole, not merged. The merged result is validated once, and an error names the file that set the bad value; a setting no file sets says where it can go. Here the user sets the roles and budgets once, and the project changes only the reviewer and the risk paths:
 
 ```jsonc user
 {
@@ -29,7 +29,6 @@ Sections merge field by field, and the three role bindings merge role by role, s
     "coder": { "harness": "codex", "model": "gpt-6.2-sol" },
     "reviewer": { "harness": "claude", "model": "sonnet" }
   },
-  "policy": { "low": "auto", "medium": "human", "high": "human_plus_reviewer" },
   "budgets": { "maxCalls": 60, "maxRetriesPerTask": 3 }
 }
 ```
@@ -43,9 +42,8 @@ Sections merge field by field, and the three role bindings merge role by role, s
 
 ### When a project is less strict than you
 
-A repository you clone can set its own policy, risk thresholds and budgets, and the project always wins. So that this is never a surprise, the plan gate lists every setting where the project is less strict than the same setting in your user file, and the trace records it (a `config.loosened` event):
+A repository you clone can set its own risk thresholds and budgets, and the project always wins. So that this is never a surprise, the plan gate lists every setting where the project is less strict than the same setting in your user file, and the trace records it (a `config.loosened` event):
 
-- an approval action that asks for less (`auto` below `human` below `human_plus_reviewer`);
 - a larger budget (calls, retries, elapsed time) or a higher risk threshold;
 - a sensitive path pattern from your list that the project no longer has.
 
@@ -61,7 +59,9 @@ Every `json` example below is a complete configuration and is checked against th
 
 ## Minimum
 
-Two things have no default and must be set: the three role bindings and the approval policy.
+The three role bindings are required.
+
+The `policy` setting was removed. You must delete it from every configuration file that sets it before the factory can load the configuration.
 
 ```json
 {
@@ -69,8 +69,7 @@ Two things have no default and must be set: the three role bindings and the appr
     "planner": { "harness": "claude", "model": "opus" },
     "coder": { "harness": "codex", "model": "gpt-6.2-sol" },
     "reviewer": { "harness": "claude", "model": "sonnet" }
-  },
-  "policy": { "low": "auto", "medium": "human", "high": "human_plus_reviewer" }
+  }
 }
 ```
 
@@ -80,7 +79,7 @@ Each of `planner`, `coder` and `reviewer` is bound to a harness (`claude` or `co
 
 Use model IDs from the harnesses' own documentation, and check a binding works with a tiny call before a long run (`run --probe` does this for every binding). On a ChatGPT-account Codex login, for example, `gpt-6.2-sol` works and the bare name `sol` does not. Claude Code accepts the aliases `opus`, `sonnet` and `haiku`.
 
-The approver is not a role you bind: approval is made by policy and people (below), never by a model.
+Only named humans can approve plans or decide whether a blocked run should continue.
 
 ## Planning
 
@@ -95,14 +94,13 @@ The approver is not a role you bind: approval is made by policy and people (belo
     "coder": { "harness": "codex", "model": "gpt-6.2-sol" },
     "reviewer": { "harness": "claude", "model": "sonnet" }
   },
-  "policy": { "low": "auto", "medium": "human", "high": "human_plus_reviewer" },
   "planning": { "mode": "interactive", "ui": "native" }
 }
 ```
 
 ### Tasks that only verify
 
-Every task in a plan goes through the same pipeline: the reviewer writes tests that must fail, then the coder makes them pass. A task that changes nothing, such as "run the project's checks and confirm they pass", has nothing to test, so the pipeline cannot finish it. Plans should not contain such tasks, because the factory runs the pinned verification commands itself before it asks anyone to approve a pull request, and the planner is told so.
+Every task in a plan goes through the same pipeline: the reviewer writes tests that must fail, then the coder makes them pass. A task that changes nothing, such as "run the project's checks and confirm they pass", has nothing to test, so the pipeline cannot finish it. Plans should not contain such tasks, because the factory runs the pinned verification commands itself before it opens a pull request, and the planner is told so.
 
 For the rare task that truly changes nothing, end its line in `tasks.md` with `(verify-only)`, for example `- [ ] 3.1 Confirm the generated docs match the checked-in copy (verify-only)`. The factory then runs no reviewer or coder step for it: the pinned commands decide, a failure waits for a person straight away (no agent could repair it), and the commands may not leave any file changed. The plan summary you approve marks these tasks. The marker does not excuse a task from tests: every scenario in the plan must still be claimed by a test before anything ships. A plan that is already approved cannot be edited, so a run stuck on such a task needs a new plan.
 
@@ -110,7 +108,7 @@ For the rare task that truly changes nothing, end its line in `tasks.md` with `(
 
 The title and description of the pull request a run opens are drafted by the **publisher**, a read-only role. It reads the repository's own conventions (`AGENTS.md`, `CONTRIBUTING.md`, `.github/pull_request_template.md`, when they exist), so a repository that wants conventional commit titles gets them without any setting here. It has no credentials and no write access: it replies with a title and a description, and nothing else.
 
-The factory does everything that acts. It checks the draft with fixed rules: the title is one line, at most 100 characters, with no surrounding spaces; neither the title nor the description declares a breaking change (`!` before the colon, or `BREAKING CHANGE`), because only a person may; the description is at most 4000 characters. A draft that fails is sent back once with the problem named. The person who approves shipping sees the proposed title and the start of the description. The factory then pushes the branch and opens the pull request itself. The description it opens starts with the publisher's words, followed by the verification results, risk and tasks, which the factory writes and the publisher cannot change.
+The factory does everything that acts. It checks the draft with fixed rules: the title is one line, at most 100 characters, with no surrounding spaces; neither the title nor the description declares a breaking change (`!` before the colon, or `BREAKING CHANGE`), because only a person may; the description is at most 4000 characters. A draft that fails is sent back once with the problem named. The factory then pushes the branch and opens the pull request itself. The description it opens starts with the publisher's words, followed by the verification results, risk and tasks, which the factory writes and the publisher cannot change.
 
 If the publisher fails, runs out of call budget, or cannot produce a valid draft twice, shipping goes on: the pull request opens as `chore: <plan name>` with a note that the text was not drafted, and the run's output says so. `chore` never causes a release by accident; rename the pull request when you want one. The archive pull request is never drafted: its title is always `docs(openspec): archive <change>`.
 
@@ -122,7 +120,6 @@ If the publisher fails, runs out of call budget, or cannot produce a valid draft
     "reviewer": { "harness": "claude", "model": "sonnet" },
     "publisher": { "harness": "claude", "model": "haiku" }
   },
-  "policy": { "low": "auto", "medium": "human", "high": "human_plus_reviewer" },
   "pullRequest": { "titlePattern": "^(feat|fix|docs|chore)(\\([a-z0-9-]+\\))?: .+" }
 }
 ```
@@ -130,25 +127,11 @@ If the publisher fails, runs out of call budget, or cannot produce a valid draft
 - `roles.publisher`: optional; without it the publisher runs on the reviewer's harness and model.
 - `pullRequest.titlePattern`: optional regular expression the drafted title must match, for repositories that want the rule enforced and not just described. A title that does not match is sent back once, then replaced by the fallback.
 
-With the `auto` policy nobody reads the text before the pull request opens; it is cosmetic, and a person always merges, so a wrong title can be corrected then (squash merges use the title as the commit message).
-
-## Approval policy
-
-`policy` maps the *effective risk* of a change to what the factory does before it opens the pull request:
-
-| Action | Meaning |
-|---|---|
-| `auto` | Open the pull request without asking. |
-| `human` | One named person must approve. |
-| `human_plus_reviewer` | Two different named people must approve. |
-
-All three levels must be mapped; a missing level is a configuration error. This table applies at the end of a run. **The plan is always approved by a named person, whatever the table says.** Even `"low": "auto", "medium": "auto", "high": "auto"` still stops at the plan.
-
-Effective risk is the higher of the risk the planner declared in `design.md` and the risk the factory computes from facts. A planner cannot lower the computed value. Nothing is ever merged by the factory: the last step is an opened pull request.
+The factory opens the pull request without approval. The person merging it can review the description and correct the title before merging. Squash merges use the title as the commit message.
 
 ### After the pull request merges: `archive-plan`
 
-With the OpenSpec planner, a run's pull request carries the approved plan still in `openspec/changes/<change>/`; the run does not archive it, because archiving merges the plan's delta specs into `openspec/specs/` and that should happen only once the code has landed. After you merge the pull request, run `software-factory archive-plan <run>`. It reads the pull request's state through `gh` and refuses unless it is merged (it says whether it is still open, was closed, or could not be read), fetches the base branch, archives the plan on a fresh branch `factory/<run>-archive`, and opens a second pull request. That pull request goes through the same risk computation and `policy` table as any other, so a project that lists `openspec/**` under `risk.sensitivePaths` is asked before it opens. The factory never merges it either.
+With the OpenSpec planner, a run's pull request carries the approved plan still in `openspec/changes/<change>/`; the run does not archive it, because archiving merges the plan's delta specs into `openspec/specs/` and that should happen only once the code has landed. After you merge the pull request, run `software-factory archive-plan <run>`. It reads the pull request's state through `gh` and refuses unless it is merged (it says whether it is still open, was closed, or could not be read), fetches the base branch, and archives the plan on a fresh branch `factory/<run>-archive`. The factory computes and records the effective risk of the archive, then opens a second pull request without approval. A person merges it.
 
 It works only on a run that is `done` and has a pull request. Running it again after the archive has merged says the plan is already archived and changes nothing. With the built-in planner there is nothing to archive and it says so. `status <run>` reminds you while a finished OpenSpec run's plan is not yet archived.
 
@@ -158,14 +141,13 @@ It works only on a run that is `done` and has a pull request. Running it again a
     "planner": { "harness": "claude", "model": "opus" },
     "coder": { "harness": "codex", "model": "gpt-6.2-sol" },
     "reviewer": { "harness": "claude", "model": "sonnet" }
-  },
-  "policy": { "low": "human", "medium": "human", "high": "human_plus_reviewer" }
+  }
 }
 ```
 
 ### When the final checks block a run
 
-Before it asks anyone to approve a pull request, the factory re-runs your verification commands and the scenario check on the run's branch. Every plan scenario must be claimed by some test, and tests you already had count, so a scenario a plan carries forward does not need a new test. Claims of ids that are not in the plan are judged only in the test files the run changed or added, compared with the commit the run started from, so claim-like text in tests you already had (a parser's fixtures, say) never blocks a run. Scenarios covered only by existing tests are listed in the trace. If a check fails, nothing is shipped: the run waits for a person and prints each problem. A claim that is not in the plan is listed with the files that make it.
+Before opening a pull request, the factory re-runs your verification commands and the scenario check on the run's branch. Every plan scenario must be claimed by some test, and tests you already had count, so a scenario a plan carries forward does not need a new test. Claims of ids that are not in the plan are judged only in the test files the run changed or added, compared with the commit the run started from, so claim-like text in tests you already had (a parser's fixtures, say) never blocks a run. Scenarios covered only by existing tests are listed in the trace. If a check fails, nothing is shipped: the run waits for a person and prints each problem. A claim that is not in the plan is listed with the files that make it.
 
 Fix the problem in the run's worktree (`software-factory status <run>` shows its path), commit it on the run's branch, then `approve <run>`; or `reject <run>` to give up. The branch and the trace stay in place either way. You can also `approve` without changing anything: the factory notices that the branch is exactly as it was when the checks failed (same head commit, no new uncommitted changes), warns you, and runs the checks again. That helps when the cause was outside the branch, such as an older factory version that you have since upgraded or a tool missing from the environment, and the run is blocked again, with the same explanation, if they still fail.
 
@@ -180,7 +162,6 @@ If the problem is `scenario:` text that is not a claim, inside a test file the r
     "coder": { "harness": "claude", "model": "sonnet" },
     "reviewer": { "harness": "claude", "model": "sonnet" }
   },
-  "policy": { "low": "auto", "medium": "human", "high": "human_plus_reviewer" },
   "risk": {
     "sensitivePaths": ["**/auth/**", "**/payments/**", "db/migrations/**", ".github/workflows/**", ".software-factory/config*"],
     "promptDir": ".software-factory/prompts",
@@ -193,7 +174,7 @@ If the problem is `scenario:` text that is not a claim, inside a test file the r
 }
 ```
 
-Risk rises when: a changed path matches `sensitivePaths` (high; the defaults cover auth, security, secrets, migrations, CI, Dockerfiles, Terraform and the factory's own config), a file under `promptDir` changed (high), a dependency file changed (medium), the reviewer raised `mediumConcerns` or more concerns while approving, across the run (medium; default 4, because reviewers list a few nitpicks on nearly every task), or the diff or the number of retries crosses a threshold. Each reason is shown to the person who is asked. Setting `sensitivePaths` replaces the default list, so copy any defaults you still want.
+Risk rises when: a changed path matches `sensitivePaths` (high; the defaults cover auth, security, secrets, migrations, CI, Dockerfiles, Terraform and the factory's own config), a file under `promptDir` changed (high), a dependency file changed (medium), the reviewer raised `mediumConcerns` or more concerns while approving, across the run (medium; default 4, because reviewers list a few nitpicks on nearly every task), or the diff or the number of retries crosses a threshold. The effective risk is the higher of the risk declared in the plan and the risk computed by the factory. The trace records all three values, and the pull request description states the effective risk. Setting `sensitivePaths` replaces the default list, so copy any defaults you still want.
 
 ## Budgets and retries
 
@@ -204,7 +185,6 @@ Risk rises when: a changed path matches `sensitivePaths` (high; the defaults cov
     "coder": { "harness": "codex", "model": "gpt-6.2-sol" },
     "reviewer": { "harness": "claude", "model": "sonnet" }
   },
-  "policy": { "low": "auto", "medium": "human", "high": "human_plus_reviewer" },
   "budgets": { "maxCalls": 40, "maxRetriesPerTask": 2, "maxElapsedMs": 3600000 },
   "retrySession": { "coder": "resume" }
 }
@@ -230,7 +210,6 @@ Only a budget stop can be reopened. The factory decides this from the run's reco
     "coder": { "harness": "codex", "model": "gpt-6.2-sol" },
     "reviewer": { "harness": "claude", "model": "sonnet" }
   },
-  "policy": { "low": "auto", "medium": "human", "high": "human_plus_reviewer" },
   "baseBranch": "develop"
 }
 ```
@@ -263,7 +242,7 @@ software-factory prompts show reviewer.review --harness codex
 
 A file is named after the prompt it adds to: `planner.openspec.md`, `planner.builtin.md`, `coder.md`, `reviewer.verify.md`, `reviewer.review.md`, `publisher.md`. Add `.claude` or `.codex` before `.md` for a variant that applies only when the role runs on that harness (`coder.codex.md`); with no variant, the plain file applies. A file with any other name is rejected, so a typo is not silently ignored.
 
-Files are markdown. By default they are appended to the built-in role guidance, user files first and project files last, so the project has the last word. The project directory is high risk: a pull request that changes it shows the diff to the person approving.
+Files are markdown. By default they are appended to the built-in role guidance, user files first and project files last, so the project has the last word. Changes to project prompt files raise the computed risk to at least high.
 
 ### Tests a plan makes obsolete
 
@@ -282,7 +261,6 @@ Replacement is off by default. To allow it:
     "coder": { "harness": "codex", "model": "gpt-6.2-sol" },
     "reviewer": { "harness": "claude", "model": "sonnet" }
   },
-  "policy": { "low": "auto", "medium": "human", "high": "human_plus_reviewer" },
   "prompts": { "allowReplace": true }
 }
 ```
@@ -303,7 +281,7 @@ Write `{{name}}` in a prompt file. Available: `role`, `harness`, `model`, `base_
 
 ### What prompt files cannot do
 
-The only thing a file may declare about itself is `mode`. Tool allow-lists, sandbox modes, verification commands, approval policy and budgets are not prompt settings; text in a prompt that looks like one is just text, and the harness restrictions are applied by the factory regardless. A file called `core.md`, or any front matter key other than `mode`, stops the run before it starts.
+The only thing a file may declare about itself is `mode`. Tool allow-lists, sandbox modes, verification commands and budgets are not prompt settings; text in a prompt that looks like one is just text, and the harness restrictions are applied by the factory regardless. A file called `core.md`, or any front matter key other than `mode`, stops the run before it starts.
 
 ## Traces and redaction
 
@@ -314,7 +292,6 @@ The only thing a file may declare about itself is `mode`. Tool allow-lists, sand
     "coder": { "harness": "codex", "model": "gpt-6.2-sol" },
     "reviewer": { "harness": "claude", "model": "sonnet" }
   },
-  "policy": { "low": "auto", "medium": "human", "high": "human_plus_reviewer" },
   "trace": { "redactPatterns": ["ACME-[0-9]{6}"], "redactEnv": ["INTERNAL_HOST"] }
 }
 ```
