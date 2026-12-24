@@ -32,6 +32,8 @@ export type TaskStatus = z.infer<typeof TaskStatus>;
 
 export const TaskRecordSchema = z.object({
   id: z.string().min(1),
+  /** From the plan, without its trailing markers; absent in runs persisted before it was kept. */
+  description: z.string().optional(),
   dependsOn: z.array(z.string()).default([]),
   status: TaskStatus,
   attempts: z.number().int().nonnegative(),
