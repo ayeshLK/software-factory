@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HarnessAdapter, Privilege, StepResult } from "../harness/types.js";
 import { canRetry, escalateRetries, evaluateBudgets, recordCall, stopOnBreach } from "../run/budgets.js";
@@ -245,7 +245,9 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     const current = build;
     const dir = current.dir;
     const dirWs: Workspace = { ...ws, path: dir };
-    const testerDeny = [await worktreeRoot(ws.repo), join(ws.repo, ".git")];
+    // Sandboxes match real paths, and the temp and data folders are symlinks on some systems (macOS).
+    const real = (path: string) => { try { return realpathSync(path); } catch { return path; } };
+    const testerDeny = [await worktreeRoot(ws.repo), join(ws.repo, ".git")].map(real);
     const ctl = new AbortController();
     const forward = () => ctl.abort();
     signal?.addEventListener("abort", forward, { once: true });
@@ -308,7 +310,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
 
     const coderRun = async () => {
       const before = await snapshot(ws.path);
-      const res = await step("coder", "code", input.coder, "coder", item.prompts.code([], codeFeedback), "workspace-write", attempt, { denyRead: [dir], signal: ctl.signal });
+      const res = await step("coder", "code", input.coder, "coder", item.prompts.code([], codeFeedback), "workspace-write", attempt, { denyRead: [real(dir)], signal: ctl.signal });
       return { res, before };
     };
 

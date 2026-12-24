@@ -13,8 +13,8 @@
 // limitations under the License.
 
 
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { claudeDenyReadArgs, codexHome, writeCodexProfile } from "../src/harness/boundary.js";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -88,8 +88,9 @@ describe("building a task in parallel", () => {
     expect(dirname(tester.cwd).startsWith(r.ws.path)).toBe(false);
     expect(seen.tester).toBe(seen.coder);
     // each is refused the other's tree: the coder the tester's, the tester the run worktree's folder and the git directory
-    expect(coder.denyRead).toEqual([tester.cwd]);
-    expect(tester.denyRead).toContain(dirname(r.ws.path));
+    expect(coder.denyRead).toHaveLength(1);
+    expect(coder.denyRead![0]!.endsWith(basename(tester.cwd))).toBe(true); // the tester's folder, as a real path
+    expect(tester.denyRead).toContain(realpathSync(dirname(r.ws.path)));
     expect(tester.denyRead!.some((d) => d.endsWith(".git"))).toBe(true);
     expect(r.gate("parallel").map((e) => e.data)).toEqual([{ mode: "parallel" }]);
   });
