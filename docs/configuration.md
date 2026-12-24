@@ -13,10 +13,27 @@ Configuration is JSON, read from two places, and the project's file wins:
 Put what belongs to you in the user file (which harness and model each role uses, your budgets, your redaction patterns) and what belongs to the repository in the project file (risk paths, the base branch, the prompt directory). Every repository then inherits your settings and only says where it differs.
 
 - `SOFTWARE_FACTORY_HOME` moves the user directory (the default is `~/.software-factory`).
-- `software-factory init` writes a starter project file and `software-factory init --user` writes the user file. Neither overwrites an existing file.
+- `software-factory init` writes a starter project file and `software-factory init --user` writes the user file. Neither overwrites an existing file. See [What `init` writes](#what-init-writes).
 - `--config <file>` is read in place of the repository's own project file; your user file still applies underneath it.
 - When the repository is your home directory, both levels name the same folder and the file is read once.
 - Run state (`.git/factory`) and run worktrees are not configuration and do not move.
+
+### What `init` writes
+
+`init` chooses its starter from the harness CLIs it finds (`claude --version` and `codex --version`), or from `--harness claude|codex|both`, which skips the search. Every starter binds the planner, coder, tester and reviewer, and the reviewer is always a different model from the coder.
+
+| Role | Both CLIs | Claude Code only | Codex only |
+|---|---|---|---|
+| planner | Claude `claude-opus-5-6` | Claude `claude-opus-5-6` | Codex `gpt-6.3-astra` |
+| coder | Claude `claude-sonnet-5-6` | Claude `claude-sonnet-5-6` | Codex `gpt-6.2-sol` |
+| tester | Claude `claude-haiku-5-5` | Claude `claude-haiku-5-5` | Codex `gpt-6.1-terra` |
+| reviewer | Codex `gpt-6.3-astra` | Claude `claude-opus-5-6` | Codex `gpt-6.3-astra` |
+
+- **Nothing found.** `init` warns and asks `claude`, `codex` or `both`. With no answer, or with no terminal, it stops with an error naming `--harness` and writes nothing. An answer for a CLI that is not installed writes the starter, notes that it was not checked, and leaves the check to `run --probe`.
+- **The check.** Before writing, `init` makes one small read-only call per distinct binding. A failure is listed with its role, harness, model and reason (a model that needs usage credits, say), and with a terminal you are asked whether to write the file anyway; without one `init` stops. `--no-probe` skips the calls and the output says the bindings were not checked.
+- **The project file.** `init` reads your user file first. If it already binds the planner, coder and reviewer, the project file is `{}` and the check runs on your user file's bindings. If it binds only some roles, the project file gets the rest. If you have no user file, the project file gets the starter bindings, which then apply to everyone who uses the repository; `init --user` keeps them in your own file instead.
+- **No repository needed.** `init --user` works anywhere. The project `init` needs a git repository.
+- Model IDs go stale or differ by account, which is why `init` checks them. Change a binding by editing the file.
 
 ### How the layers combine
 

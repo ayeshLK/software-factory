@@ -19,7 +19,7 @@ import { pushFollowUp } from "../approval/follow-up-push.js";
 import { shipGate } from "../approval/ship-gate.js";
 import { NoPromptError, type ApprovalChannel } from "../approval/channel.js";
 import type { HarnessAdapter } from "../harness/types.js";
-import { preflight, type AdapterSet } from "../harness/preflight.js";
+import { parallelBuildReport, preflight, type AdapterSet } from "../harness/preflight.js";
 import { recordSessionExistence } from "../harness/session.js";
 import { mergeFollowUpBase } from "../pipeline/base-merge.js";
 import { buildFollowUp } from "../pipeline/follow-up.js";
@@ -116,6 +116,7 @@ export async function startRun(deps: DriveDeps, idea: string, options: StartOpti
   const { store, config } = deps;
   const problems = await preflight(config, { adapters: deps.adapters, probe: options.probe, cwd: deps.repo });
   if (problems.length > 0) throw new StartError(`cannot start:\n${problems.map((p) => `  - ${p.role} (${p.harness} ${p.model}): ${p.reason}`).join("\n")}`);
+  if (options.probe) deps.out?.(await parallelBuildReport(config, deps.adapters));
   const now = (deps.clock ?? (() => new Date()))();
   const runId = `${stamp(now)}-${Math.random().toString(16).slice(2, 6)}`;
   // Load prompts first: a bad prompt file stops the run before anything is created.

@@ -14,12 +14,13 @@
 // limitations under the License.
 
 import { once } from "node:events";
-import { appendFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, realpathSync } from "node:fs";
 import { userInfo } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { CliChannel, NoPromptChannel, type ApprovalChannel } from "./approval/channel.js";
+import { InitError, runInit } from "./config/init.js";
 import { ConfigError, factoryHome, PROJECT_DIR, resolveConfig, type ResolveOptions } from "./config/load.js";
 import { startControlPlane } from "./control-plane/server.js";
 import { defaultAdapters, type AdapterSet } from "./harness/preflight.js";
@@ -57,7 +58,7 @@ interface Command {
 }
 
 export const COMMANDS: Command[] = [
-  { name: "init", usage: "init [--user]", summary: "Write a starter .software-factory/config.json, or with --user ~/.software-factory/config.json (never overwrites).", example: "init" },
+  { name: "init", usage: "init [--user] [--harness claude|codex|both] [--no-probe]", summary: "Write a starter .software-factory/config.json, or with --user ~/.software-factory/config.json, fitted to the installed harnesses and checked with a small call each (never overwrites).", example: "init" },
   { name: "run", usage: "run \"<request>\" [--interactive|--headless] [--planning-ui chat|native] [--planner openspec|builtin] [--base <branch>] [--probe]", summary: "Plan, build, verify, review and open a pull request for a request.", example: "run \"add a slugify helper\"" },
   { name: "resume", usage: "resume <run> [--no-prompt]", summary: "Continue an interrupted run. Use --no-prompt for headless planning and to leave plan and ship approvals pending.", example: "resume <run>" },
   { name: "watch", usage: "watch [--once]", summary: "Check enrolled pull requests across repositories for follow-up work.", example: "watch --once" },
@@ -91,15 +92,6 @@ export function helpText(): string {
     "",
   ].join("\n");
 }
-
-const STARTER_CONFIG = {
-  roles: {
-    planner: { harness: "claude", model: "opus" },
-    coder: { harness: "codex", model: "gpt-6.2-sol" },
-    reviewer: { harness: "claude", model: "sonnet" },
-  },
-  budgets: { maxCalls: 60, maxRetriesPerTask: 3 },
-};
 
 /** What the CLI needs from outside. Tests replace these; the real entry point uses the defaults. */
 export interface CliEnv {
@@ -166,7 +158,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       options: {
         repo: { type: "string" }, config: { type: "string" }, interactive: { type: "boolean" }, headless: { type: "boolean" }, planner: { type: "string" }, base: { type: "string" },
         "planning-ui": { type: "string" },
-        probe: { type: "boolean" }, reason: { type: "string" }, out: { type: "string" }, "include-sessions": { type: "boolean" }, all: { type: "boolean" },
+        probe: { type: "boolean" }, "no-probe": { type: "boolean" }, reason: { type: "string" }, out: { type: "string" }, "include-sessions": { type: "boolean" }, all: { type: "boolean" },
         ...(command === "report" ? { suggest: { type: "boolean" } as const } : {}),
         ...(command === "resume" ? { "no-prompt": { type: "boolean" } as const } : {}),
         harness: { type: "string" }, "project-dir": { type: "string" }, "user-dir": { type: "string" }, user: { type: "boolean" },
@@ -177,6 +169,23 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
     const planningUi = uiFlag === "chat" || uiFlag === "native" ? uiFlag : undefined;
     if ((command === "run" || command === "prompts") && uiFlag !== undefined && planningUi === undefined) {
       throw new UsageError("--planning-ui must be chat or native");
+    }
+    if (command === "init") {
+      const parent = env.parentEnv ?? process.env;
+      // The user file belongs to no repository, so only the project starter looks for one.
+      const initRepo = values.user ? undefined : await repoRoot(resolve(env.cwd, values.repo ?? "."));
+      try {
+        await runInit({
+          user: values.user ?? false, harness: values.harness, noProbe: values["no-probe"] ?? false, repo: initRepo,
+          configFile: values.config ? resolve(initRepo ?? env.cwd, values.config) : undefined,
+          cwd: env.cwd, env: parent, adapters: env.adapters ?? defaultAdapters(), terminal: env.terminal ?? false, stdin: env.stdin,
+          write: (text) => env.stdout.write(text), out,
+        });
+      } catch (e) {
+        if (e instanceof InitError) throw new UsageError(e.message);
+        throw e;
+      }
+      return 0;
     }
     const repo = await repoRoot(resolve(env.cwd, values.repo ?? "."));
     const penv = env.parentEnv ?? process.env;
@@ -201,14 +210,6 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
     };
 
     switch (command) {
-      case "init": {
-        const target = values.user ? join(home, "config.json") : (explicitConfig ?? join(repo, PROJECT_DIR, "config.json"));
-        if (existsSync(target)) throw new UsageError(`${target} already exists; it is not overwritten`);
-        mkdirSync(dirname(target), { recursive: true });
-        writeFileSync(target, JSON.stringify(STARTER_CONFIG, null, 2) + "\n");
-        out(`wrote ${target}. Check the role bindings, then try: software-factory run "<request>"`);
-        return 0;
-      }
       case "run": {
         const idea = positionals.join(" ").trim();
         if (!idea) throw new UsageError(`usage: software-factory ${known.usage}`);
