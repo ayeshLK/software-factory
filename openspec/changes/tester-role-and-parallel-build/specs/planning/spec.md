@@ -36,6 +36,10 @@ A task line in the plan MAY carry the marker `(interface: <path> exports <name>,
 - **WHEN** a task line has no `interface` marker
 - **THEN** the plan records no interface for it
 
+#### Scenario: Person removes a marker at the plan gate
+- **WHEN** a person edits the proposed plan to delete a task's `interface` marker before approving it
+- **THEN** the approved plan records no interface for that task and the task is built in sequence
+
 #### Scenario: Malformed marker
 - **WHEN** an `interface` marker has an entry without a path, without any export, or on a verification-only task
 - **THEN** planner validation rejects the plan and names the task

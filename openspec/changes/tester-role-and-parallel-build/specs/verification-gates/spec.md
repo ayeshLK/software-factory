@@ -30,22 +30,26 @@ A test file the tester deleted during verification SHALL be protected: if the co
 - **THEN** the factory removes it and fails the attempt with the same feedback as for a changed acceptance test
 
 ### Requirement: Acceptance tests claim every covered scenario
-Before the coder runs, the factory SHALL accept a task's acceptance tests only when every scenario the task covers is claimed by a test file in the working tree. Otherwise it SHALL return the tests to the tester, naming the unclaimed ids, within the existing retry limit. The rule that a task's own tests claim at least one plan scenario SHALL still apply.
+A task's acceptance tests SHALL be accepted only when every scenario the task covers is claimed by a test file in the working tree. A sequential task SHALL be checked before the coder runs, and a parallel task in the tester's directory before the merge. Unclaimed ids SHALL go back to the tester within the task's retry limit. A task's own tests SHALL still claim at least one plan scenario.
 
 #### Scenario: Covered scenario missed
-- **WHEN** a task covers two scenarios and the tester's tests claim only one of them
+- **WHEN** a sequential task covers two scenarios and the tester's tests claim only one of them
 - **THEN** the attempt fails before any coder step, and the tester's next input names the missing id
+
+#### Scenario: Covered scenario missed in a parallel task
+- **WHEN** a parallel task's tests claim only one of its two covered scenarios
+- **THEN** the tests are returned to the tester naming the missing id, the coder keeps working, and nothing is merged until the claims are complete
 
 #### Scenario: Every covered scenario claimed
 - **WHEN** the tester's tests claim every scenario the task covers and fail before the implementation
-- **THEN** the tests are accepted and the coder step runs
+- **THEN** the tests are accepted and, for a sequential task, the coder step runs
 
 #### Scenario: Covered scenario claimed by an existing test
 - **WHEN** a test file the task did not change claims one covered scenario and the tester's tests claim the others
 - **THEN** the tests are not returned for a missing claim
 
 #### Scenario: Approved task without coverage
-- **WHEN** a task covers no scenarios and the reviewer's tests claim one valid scenario
+- **WHEN** a task covers no scenarios and the tester's tests claim one valid scenario
 - **THEN** the claims are accepted
 
 ## ADDED Requirements
@@ -92,15 +96,23 @@ The input for the tester's step SHALL list the ids of the scenarios the task cov
 - **THEN** it has no list of covered scenarios
 
 ### Requirement: A task with an interface builds its tests and code in parallel
-A task that declares an interface SHALL have its tests and its code built at the same time, each in its own worktree cut from the task's starting commit. The tester and the coder SHALL each receive the plan and the declared interface, and SHALL NOT receive the other's files, output or worktree. A task without an interface SHALL run the tester first and the coder second.
+A task that declares an interface SHALL have its tests and its code built at the same time, each in its own directory cut from the task's starting commit. The tester and the coder SHALL each receive the plan and the declared interface, and SHALL NOT receive the other's files, output or worktree. A task without an interface SHALL run the tester first and the coder second.
 
 #### Scenario: Interface declared
 - **WHEN** a task declares an interface
-- **THEN** the tester and the coder start from the same commit in separate worktrees and neither can read the other's changes
+- **THEN** the tester and the coder start from the same commit in separate directories and neither can read the other's changes
 
 #### Scenario: No interface declared
 - **WHEN** a task declares no interface
 - **THEN** the tester runs and is checked first, then the coder runs against the accepted tests as before
+
+#### Scenario: Read boundary applied
+- **WHEN** a parallel task starts
+- **THEN** each role's harness is configured to deny reads of the other's directory, and a step or a command it starts that tries to read a file there is refused
+
+#### Scenario: Read boundary cannot be applied
+- **WHEN** the harness bound to either role cannot restrict reads
+- **THEN** every task of the run is built in sequence and the trace records why
 
 #### Scenario: Verification-only task
 - **WHEN** a task is verification-only
@@ -112,6 +124,14 @@ A task that declares an interface SHALL have its tests and its code built at the
 
 ### Requirement: Parallel work is merged and checked before it is accepted
 When the tester and the coder both finish, the factory SHALL check the declared interface, merge the tests onto the coder's work, and run the pinned commands and acceptance tests on the merged tree. The tests SHALL be checked red as soon as the tester finishes, without waiting for the coder. A failure SHALL go only to the role that caused it.
+
+#### Scenario: Declared module absent at the starting commit
+- **WHEN** the tests fail against the starting commit because they import a module that the task's declared interface says it creates
+- **THEN** the failure counts as a good red
+
+#### Scenario: Unrelated missing dependency
+- **WHEN** the tests fail against the starting commit because a module or command is missing that the interface does not name
+- **THEN** the run stops for a person as an environment error and the tester is not asked to retry
 
 #### Scenario: Tests pass on the starting commit
 - **WHEN** the tester's tests pass against the task's starting commit
@@ -128,6 +148,14 @@ When the tester and the coder both finish, the factory SHALL check the declared 
 #### Scenario: Declared export missing
 - **WHEN** the coder finishes and a declared path does not exist or does not contain a declared name
 - **THEN** the attempt fails before the merge, with feedback that names the path and the missing name
+
+#### Scenario: Red and green failures share the retry limit
+- **WHEN** a task's retry limit is two, the tester's tests are returned once as non-discriminating, and the merged tree then fails once
+- **THEN** the limit is reached, the task stops for a person, and neither role gets another attempt
+
+#### Scenario: Task stops while both roles are working
+- **WHEN** a task stops because its retry limit is reached or a budget is exhausted
+- **THEN** both roles are stopped, the run's worktree is restored to the task's starting commit with untracked files removed, the tester's directory is deleted, and the trace holds only role, attempt and gate metadata with file paths and counts, never file contents
 
 #### Scenario: Merge touches the same path
 - **WHEN** the coder's worktree changed a path that the tester also wrote

@@ -41,6 +41,11 @@ The factory SHALL suggest a change for any gate that failed in at least 3 distin
 - **WHEN** a user runs `report --suggest`
 - **THEN** a suggestion names the `review` gate, the coder, and `.software-factory/prompts/coder.md`
 
+#### Scenario: Old and new gate names count together
+- **GIVEN** the test-writing step failed in two earlier runs under the gate names `reviewer-verify-step` and `privilege-reviewer-verify`, and in one later run under `tester-verify-step`
+- **WHEN** a user runs `report --suggest`
+- **THEN** the three failures count as one gate failing in 3 distinct runs and a suggestion names the tester
+
 #### Scenario: Failures concentrated in too few runs
 - **GIVEN** the `verification` gate failed 5 times, all within 2 runs
 - **WHEN** a user runs `report --suggest`
