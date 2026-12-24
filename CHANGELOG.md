@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.7.0](https://github.com/ayeshLK/software-factory/compare/v0.6.0...v0.7.0) (2026-12-24)
+
+
+### Features
+
+* assign every plan scenario to a task and check its tests claim it ([#54](https://github.com/ayeshLK/software-factory/issues/54)) ([de20fc3](https://github.com/ayeshLK/software-factory/commit/de20fc33eaf16b274af8280af38a8e4fecf3a0eb))
+* **control-plane:** approve and reject waiting runs from the dashboard ([#52](https://github.com/ayeshLK/software-factory/issues/52)) ([daad0f4](https://github.com/ayeshLK/software-factory/commit/daad0f4c7d364b5cc22867f9f359c378059a86fc))
+* open pull requests without an approval gate ([#58](https://github.com/ayeshLK/software-factory/issues/58)) ([907672a](https://github.com/ayeshLK/software-factory/commit/907672a1bad16525b40d17be72e73861df1ca4b1))
+
+
+### Bug Fixes
+
+* **run:** start each run from the fetched remote base branch ([#59](https://github.com/ayeshLK/software-factory/issues/59)) ([81d30bf](https://github.com/ayeshLK/software-factory/commit/81d30bf53a290af7819d66091612e9b49cc46b2e))
+
 ## [0.6.0](https://github.com/ayeshLK/software-factory/compare/v0.5.1...v0.6.0) (2026-12-22)
 
 
