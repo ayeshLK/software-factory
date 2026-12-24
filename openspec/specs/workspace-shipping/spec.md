@@ -68,7 +68,7 @@ The factory SHALL create one commit for each task that completes its gates, with
 - **THEN** its uncommitted changes are not included in any commit
 
 ### Requirement: Pull request on ship
-When all tasks are done and the approval policy has been satisfied, the factory SHALL push the branch and open a pull request that summarizes the plan, the verification results and the effective risk, and the pull request SHALL carry the approved plan unarchived.
+When all tasks are done and the final checks have passed, the factory SHALL push the branch and open a pull request that summarizes the plan, the verification results and the effective risk, and the pull request SHALL carry the approved plan unarchived.
 
 #### Scenario: Ship succeeds
 - **WHEN** the run reaches shipping with all tasks done
@@ -123,7 +123,7 @@ If the publisher step fails, is out of budget, or its second draft is invalid, t
 - **THEN** the pull request opens with the fallback title and a note that the text was not drafted
 
 ### Requirement: The factory alone opens the pull request
-Only the factory SHALL push the branch and create the pull request, after the approval policy is satisfied. The run trace SHALL record whether the publisher ran, how many drafts it took, whether the fallback was used and the length of the title, and SHALL NOT record the text.
+Only the factory SHALL push the branch and create the pull request, after the final checks pass. The run trace SHALL record whether the publisher ran, how many drafts it took, whether the fallback was used and the length of the title, and SHALL NOT record the text.
 
 #### Scenario: Trace holds metadata only
 - **WHEN** a run ships

@@ -152,16 +152,16 @@ Accepted requests SHALL be built with the same privileges, protected tests, plan
 - **WHEN** the reviewer rejects the fix
 - **THEN** the coder tries again within the retry limit and nothing is pushed until the reviewer approves
 
-### Requirement: The final checks and policy guard every push
-Before pushing, the factory SHALL re-run the final checks, compute risk from the round's own changes, including the files where it resolved conflicts, and apply the approval policy. The watcher SHALL NOT prompt: when a person is required, the run SHALL wait for `approve` and a note SHALL be posted on the pull request.
+### Requirement: Every push is verified and its risk recorded
+Before pushing, the factory SHALL re-run the final checks and compute risk from the round's own changes, including the files where it resolved conflicts, and record it in the trace. The factory SHALL NOT ask anyone before pushing to the open pull request; the person who merges it is the gate.
 
 #### Scenario: Policy is auto
-- **WHEN** the round's risk maps to auto
+- **WHEN** the final checks pass for a round
 - **THEN** the changes are pushed without asking
 
 #### Scenario: Sensitive path touched
-- **WHEN** a round changes a sensitive path and high risk needs a person
-- **THEN** nothing is pushed, the run awaits a person, and the pull request has a note naming the `approve` command
+- **WHEN** a round changes a sensitive path
+- **THEN** the changes are pushed without asking, and the round's risk is recorded as high in the trace
 
 #### Scenario: Merged base changes do not raise risk
 - **WHEN** the merged base brings in a sensitive file that had no conflict
