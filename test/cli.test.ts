@@ -299,6 +299,36 @@ describe("run: request to pull request", () => {
     expect(w.prs).toHaveLength(0);
   });
 
+  // scenario: project-base-branch/local-base-has-commits-the-remote-lacks, project-base-branch/base-is-recorded
+  it("starts a run from the remote tip when the local base branch has diverged, says what it left out and records the base", async () => {
+    const w = await world();
+    await sh(w.repo, ["push", "-q", "origin", "main"]);
+    const other = realpathSync(mkdtempSync(join(tmpdir(), "other-")));
+    await sh(other, ["clone", "-q", "-b", "main", w.bare, "."]);
+    await sh(other, ["config", "user.email", "t@example.com"]);
+    await sh(other, ["config", "user.name", "Test"]);
+    put(other, "merged.txt", "merged on the remote\n");
+    await sh(other, ["add", "merged.txt"]);
+    await sh(other, ["commit", "-qm", "merged on the remote"]);
+    await sh(other, ["push", "-q", "origin", "main"]);
+    const remoteTip = await sh(other, ["rev-parse", "HEAD"]);
+    put(w.repo, "local-only.txt", "not pushed\n");
+    await sh(w.repo, ["add", "local-only.txt"]);
+    await sh(w.repo, ["commit", "-qm", "local only"]);
+
+    expect(await main(["run", "add a slugify helper"], w.env())).toBe(0);
+
+    const store = await storeOf(w);
+    const id = await lastRun(w);
+    const run = store.load(id);
+    expect(run.workspace!.baseCommit).toBe(remoteTip);
+    expect(existsSync(join(run.workspace!.path, "merged.txt"))).toBe(true);
+    expect(existsSync(join(run.workspace!.path, "local-only.txt"))).toBe(false);
+    expect(w.stdout()).toContain("1 local commit on main is not on origin/main and is not in this run");
+    const event = readFileSync(runFiles(store, id).events, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).find((e) => e.type === "run.base");
+    expect(event.data).toEqual({ source: "origin", commit: remoteTip, leftOut: 1 });
+  });
+
   it("lets a person give up on a stopped run, keeping the branch and the trace", async () => {
     const w = await world({ config: { ...JSON.parse(JSON.stringify(configOf())), budgets: { maxRetriesPerTask: 0 } } });
     w.script.badCode = () => true;

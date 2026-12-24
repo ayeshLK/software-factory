@@ -262,6 +262,8 @@ Only a budget stop can be reopened. The factory decides this from the run's reco
 
 A run starts from the tip of the base branch and its pull request targets it. Without `baseBranch` the factory uses, in order: the remote's default branch, a local `main` or `master`, `init.defaultBranch`, and only then whatever you have checked out. `run --base <branch>` overrides it for one run. Your checkout, index and branch are never touched; each run works in its own git worktree under your data directory (`$XDG_DATA_HOME/software-factory/worktrees`, by default `~/.local/share/software-factory/worktrees`). Worktrees cannot live inside `.git`: Claude Code refuses to let an agent write there.
 
+The tip is the remote's: when the repository has an `origin` remote, `run` fetches the base branch and starts from `origin/<base>`, whatever your local branch holds. Pull requests are merged on GitHub, so a local `main` that you have not pulled is often behind, and a run started from it would miss what was merged since and conflict with it. Your local branch is not changed. If it has commits that are not on `origin`, they are not in the run or its pull request, and `run` says how many it left out. With no `origin` remote the run starts from the local branch. If `origin` cannot be reached (the fetch fails or takes longer than 30 seconds, and it never asks for a password) or has no such branch yet, the run starts from the local branch, says so, and the base may be behind. The commit a run started from, and whether it came from `origin`, is recorded in its trace as a `run.base` event.
+
 ## Prompts
 
 Each agent's instructions are assembled from four layers, in order:

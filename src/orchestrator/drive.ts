@@ -49,7 +49,7 @@ import { runFiles } from "../trace/paths.js";
 import { checkPlanImmutable } from "../verify/approval.js";
 import { FACTORY_VERSION } from "../version.js";
 import { enrolRun, isEnrolled, removeEnrolment, watcherRunning } from "../watch/registry.js";
-import { branchFingerprint, createWorkspace, discardUncommitted, git, reuseWorkspace, stashInterrupted } from "../workspace/git.js";
+import { BASE_FETCH_TIMEOUT_MS, branchFingerprint, createWorkspace, discardUncommitted, git, reuseWorkspace, stashInterrupted, type BaseResolution } from "../workspace/git.js";
 import { resumeInWorkspace } from "../workspace/resume.js";
 import { PullRequestReadError, type PullRequestClient } from "../workspace/ship.js";
 
@@ -95,6 +95,22 @@ function makePlanner(kind: "openspec" | "builtin", prompts: PromptSet, bin?: str
   return kind === "openspec" ? new OpenSpecPlanner(bin, prompts) : new BuiltinPlanner(prompts);
 }
 
+/** Say what the run starts from when that is not simply the tip of the remote branch, and record it in the trace. */
+function recordBase(deps: DriveDeps, runId: string, base: BaseResolution & { branch: string }): void {
+  const { branch, leftOut, reason } = base;
+  if (leftOut > 0) {
+    const [commits, are] = leftOut === 1 ? ["commit", "is"] : ["commits", "are"];
+    deps.out?.(`${leftOut} local ${commits} on ${branch} ${are} not on origin/${branch} and ${are} not in this run`);
+  }
+  if (reason === "unreachable") {
+    deps.out?.(`could not reach origin (the fetch failed or took longer than ${BASE_FETCH_TIMEOUT_MS / 1000} seconds): starting from the local ${branch} at ${base.commit.slice(0, 7)}, which may be behind`);
+  } else if (reason === "missing") {
+    deps.out?.(`origin has no branch ${branch}: starting from the local ${branch} at ${base.commit.slice(0, 7)}`);
+  }
+  const log = new EventLog(runFiles(deps.store, runId).events, runId, { factory: FACTORY_VERSION }, deps.clock);
+  log.append({ type: "run.base", data: { source: base.source, commit: base.commit, leftOut, ...(reason ? { reason } : {}) } });
+}
+
 /** Create a run and drive it until it finishes or needs a person. */
 export async function startRun(deps: DriveDeps, idea: string, options: StartOptions = {}): Promise<Run> {
   const { store, config } = deps;
@@ -107,8 +123,12 @@ export async function startRun(deps: DriveDeps, idea: string, options: StartOpti
   store.create(runId, []);
   const lock = lockRun(store, runId);
   try {
-    const ws = await createWorkspace(deps.repo, runId, { baseBranch: options.baseBranch ?? config.baseBranch });
+    const bases: (BaseResolution & { branch: string })[] = [];
+    const ws = await createWorkspace(deps.repo, runId, {
+      baseBranch: options.baseBranch ?? config.baseBranch, fetchBase: true, onBase: (b) => bases.push(b),
+    });
     store.setWorkspace(runId, ws);
+    for (const base of bases) recordBase(deps, runId, base);
     store.patch(runId, {
       idea, planningMode: options.mode ?? config.planning.mode,
       planningUi: options.planningUi ?? config.planning.ui,
