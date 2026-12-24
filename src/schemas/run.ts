@@ -105,6 +105,9 @@ export const RunSchema = z.object({
   /** Set once, when a human approves the plan. Agents have no access to run state. */
   approval: PlanApprovalSchema.optional(),
   pinnedCommands: z.array(PinnedCommandSchema).optional(),
+  /** The approved plan's setup command, and when it last ran successfully in the run's worktree. */
+  pinnedSetup: PinnedCommandSchema.optional(),
+  setupDoneAt: z.string().optional(),
   /** What the user asked for, kept so a run can be resumed or re-planned. */
   idea: z.string().optional(),
   /** Which planner wrote the plan, and the name of the change it created. */

@@ -77,6 +77,7 @@ export function summarizePlan(runPlan: ReturnType<typeof parsePlanDir>["plan"] &
       ...coveredScenarios(runPlan, t).map((id) => `    Covers ${id}`),
       ...t.interface.map((entry) => `    Interface ${entry.path} exports ${entry.exports.join(", ")}`),
     ]),
+    ...(runPlan.setupCommand ? ["Setup the factory will run once in the worktree before the first task:", `  ${runPlan.setupCommand.name}: ${runPlan.setupCommand.command}`] : []),
     "Verification commands the factory will run (and trust only by exit status):",
     ...runPlan.verificationCommands.map((c) => `  ${c.name}: ${c.command}`),
     ...(runPlan.assumptions.length ? ["Assumptions:", ...runPlan.assumptions.map((a) => `  - ${a}`)] : []),

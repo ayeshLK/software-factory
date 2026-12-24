@@ -121,7 +121,7 @@ export function classifyRed(results: readonly Pick<CommandResult, "ok" | "output
     if (result.output.trim() === "") return { kind: "environment", reason: `${result.name} failed with no output, so the failure cannot be read` };
     // A missing runner is checked on its own: one command's output can report it next to a missing module.
     if (/(command not found|: not found\b|spawn .*ENOENT|permission denied)/i.test(result.output)) {
-      return { kind: "environment", reason: `${result.name} could not run`, detail: lastLine(result.output) };
+      return { kind: "environment", reason: `${result.name} could not run because a tool it needs is missing from the tester's directory; the plan's setup command is where dependencies are installed`, detail: lastLine(result.output) };
     }
     for (const { re, python } of MISSING_MODULE) {
       for (const match of result.output.matchAll(re)) {
