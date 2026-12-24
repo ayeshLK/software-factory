@@ -64,6 +64,7 @@ export const dashboardPage = `<!doctype html>
       --warning-bg: #231d13;
       --success: #7ee787;
       --failure: #ffa198;
+      --progress: #ff9e4a;
       --backdrop: #0009;
     }
     @media (prefers-color-scheme: light) {
@@ -80,6 +81,7 @@ export const dashboardPage = `<!doctype html>
         --warning-bg: #fff7df;
         --success: #17672f;
         --failure: #a92a20;
+        --progress: #a44300;
         --backdrop: #1f232866;
       }
     }
@@ -186,6 +188,21 @@ export const dashboardPage = `<!doctype html>
       border-top: 1px solid var(--border); padding: .55rem 0;
     }
     .detail-list svg { align-self: center; }
+    .work-items li { align-items: start; padding-inline: .5rem; }
+    .work-items svg { align-self: start; margin-top: .2rem; }
+    .work-items li[data-status="pending"] { color: var(--muted); }
+    .work-items li[data-status="in_progress"] { color: var(--progress); }
+    .work-items li[data-status="needs_you"] { color: var(--attention); background: var(--warning-bg); }
+    .work-items li[data-status="done"] { color: var(--success); }
+    .work-items li[data-status="failed"], .work-items li[data-status="abandoned"] { color: var(--failure); }
+    .item-body { flex: 1; min-width: 0; display: grid; justify-items: start; gap: .2rem; }
+    .item-id, .item-description { color: var(--text); }
+    .item-description {
+      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+    }
+    .item-description.expanded { display: block; }
+    .item-meta { display: flex; flex-wrap: wrap; gap: .75rem; font-size: .85rem; }
+    .item-attempts { color: var(--muted); }
     @media (max-width: 40rem) {
       .panel-grid { grid-template-columns: minmax(0, 1fr); }
       .metadata { border-inline-start: 0; border-top: 1px solid var(--border); }
@@ -289,6 +306,7 @@ let loadingDetails = false;
 let detailScrollTop = 0;
 let refreshing;
 let activeDecision;
+const expandedItems = new Set();
 
 async function api(path, options) {
   const response = await ${browserFetch}(path, {
@@ -542,6 +560,43 @@ function eventRow(event) {
   return row;
 }
 
+function itemRow(task, run, trace) {
+  const state = itemStatus(task, run, trace);
+  const row = element("li");
+  row.dataset.status = state.key;
+  const body = element("div", "", "item-body");
+  body.append(element("strong", task.id, "item-id"));
+  let measure = () => {};
+  if (task.description) {
+    const description = element("p", task.description, "item-description");
+    const toggle = element("button", "", "action");
+    toggle.type = "button";
+    toggle.setAttribute("aria-label", "Full description of " + task.id);
+    const showExpanded = () => {
+      const expanded = expandedItems.has(task.id);
+      description.classList.toggle("expanded", expanded);
+      toggle.setAttribute("aria-expanded", String(expanded));
+      toggle.textContent = expanded ? "Show less" : "Show more";
+    };
+    toggle.addEventListener("click", () => {
+      if (!expandedItems.delete(task.id)) expandedItems.add(task.id);
+      showExpanded();
+    });
+    showExpanded();
+    // Only a laid-out row can tell whether its description is cut.
+    measure = () => {
+      toggle.hidden = !expandedItems.has(task.id) && description.scrollHeight <= description.clientHeight;
+    };
+    body.append(description, toggle);
+  }
+  const meta = element("div", "", "item-meta");
+  meta.append(element("span", state.label), element("span",
+    task.attempts + (task.attempts === 1 ? " attempt" : " attempts"), "item-attempts"));
+  body.append(meta);
+  row.append(icon(state.icon), body);
+  return { row, measure };
+}
+
 function fillDetails(run, trace) {
   if (!detailContent.hidden) detailScrollTop = scrollArea.scrollTop;
   const focused = document.activeElement;
@@ -550,21 +605,11 @@ function fillDetails(run, trace) {
   const identity = element("p", "", "detail-identity");
   identity.append(element("span", run.id, "muted"), element("span", state, "chip"));
 
-  const tasks = element("ul", "", "detail-list");
-  for (const task of run.tasks) {
-    const row = element("li");
-    const marker = task.status === "done" ? "M5 12l4 4L19 6" : "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18";
-    row.append(icon(marker, task.status === "done" ? "passed" : ""), element("span",
-      task.id + " · " + task.status + " · " + task.attempts + (task.attempts === 1 ? " attempt" : " attempts")));
-    tasks.append(row);
-  }
-  const timeline = element("ol", "", "detail-list");
-  for (const event of trace) timeline.append(eventRow(event));
-  detailMain.replaceChildren(
-    identity,
-    section("Request", element("p", run.idea || "—", "full-text")),
-    section("Reason", element("p", run.reason || "—", "full-text")),
-  );
+  const items = run.tasks.map((task) => itemRow(task, run, trace));
+  const tasks = element("ul", "", "detail-list work-items");
+  tasks.append(...items.map(({ row }) => row));
+  detailMain.replaceChildren(identity, section("Request", element("p", run.idea || "—", "full-text")));
+  if (run.reason) detailMain.append(section("Reason", element("p", run.reason, "full-text")));
   if (run.state === "awaiting_human") {
     const summary = runs.find(({ id }) => id === run.id);
     const controls = section("Decision commands", commands(decisionCommands(run.id)));
@@ -572,10 +617,15 @@ function fillDetails(run, trace) {
     detailMain.append(controls);
   }
   const done = run.tasks.filter((task) => task.status === "done").length;
-  detailMain.append(
-    section("Tasks", progressBar(done, run.tasks.length), tasks),
-    section("Events", trace.length ? timeline : element("p", "No events yet.", "muted")),
-  );
+  detailMain.append(section("Tasks", progressBar(done, run.tasks.length), tasks));
+  if (run.state !== "done") {
+    const current = currentItem(run, trace);
+    const events = visibleEvents(run, trace);
+    const timeline = element("ol", "", "detail-list");
+    for (const event of events) timeline.append(eventRow(event));
+    detailMain.append(section(current ? "Events · " + current.id : "Events",
+      events.length ? timeline : element("p", "No events yet.", "muted")));
+  }
 
   const fields = [
     ["State", state],
@@ -597,6 +647,7 @@ function fillDetails(run, trace) {
     return pair;
   }));
   detailContent.hidden = false;
+  for (const { measure } of items) measure();
   if (focused && !focused.isConnected) {
     const replacement = focused.matches("a[href]")
       ? metadata.querySelector("a[href]")
@@ -642,6 +693,7 @@ function showRun(id, updateFragment = true) {
 
   ++detailRequest;
   loadingDetails = false;
+  if (id !== previousId) expandedItems.clear();
   panel.hidden = backdrop.hidden = !id;
   dashboard.inert = Boolean(id);
   if (id) {
