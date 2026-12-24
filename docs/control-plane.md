@@ -18,7 +18,11 @@ Each card shows the run ID, the request as its title (or the run ID if the reque
 
 Use **Filter by keyword** to match the run ID, request, state, or reason, ignoring case. The column counts reflect the filtered cards. The summary strip shows the total number of runs, how many are waiting for a person, the overall first-pass rate, and the total reported cost. It gets these figures from `/api/runs` and `/api/report` and shows `n/a` when a figure has no data.
 
-Click a card or focus it and press Enter or Space to open its detail panel. The panel shows the full request and reason, decision commands for waiting runs, task statuses and attempt counts, and trace events in order. The sidebar shows the run state, change name, branch and base branch, planner, creation and update times, calls used, reported cost, and any HTTP or HTTPS pull request link. Press Esc, use the close button, or click outside the panel to close it.
+Click a card or focus it and press Enter or Space to open its detail panel. The panel shows the full request, the reason when there is one, decision commands for waiting runs, the work items with their progress, and the events of the current work item or stage. The sidebar shows the run state, change name, branch and base branch, planner, creation and update times, calls used, reported cost, and any HTTP or HTTPS pull request link. Press Esc, use the close button, or click outside the panel to close it.
+
+Each work item shows its ID, description, status and number of attempts. A description longer than two lines is cut, and **Show more** and **Show less** expand and collapse it. The status is one of **Pending** (grey), **In progress** (orange), **Needs you** (yellow, on a tinted background), **Done** (green), **Failed** (red) or **Abandoned** (red).
+
+The events are listed newest first. While a work item is current, only that item's events are shown, from all its attempts. Between items, only the present stage's events are shown. A **Done** run has no Events section. For the full timeline of a run, use `software-factory report <run>`.
 
 The board and the open detail panel refresh every three seconds. The filter and the panel's scroll position are preserved.
 

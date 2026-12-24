@@ -62,9 +62,9 @@ export class RunStore {
   }
 
   /** The plan names its tasks only after planning, so they are added then. */
-  setTasks(id: string, tasks: { id: string; dependsOn: string[] }[]): Run {
+  setTasks(id: string, tasks: { id: string; description?: string; dependsOn: string[] }[]): Run {
     const run = this.load(id);
-    return this.save({ ...run, tasks: tasks.map((t) => ({ id: t.id, dependsOn: t.dependsOn, status: "pending" as const, attempts: 0 })) });
+    return this.save({ ...run, tasks: tasks.map((t) => ({ id: t.id, description: t.description, dependsOn: t.dependsOn, status: "pending" as const, attempts: 0 })) });
   }
 
   /** Fields a driver records as the run progresses (idea, planner, change). */

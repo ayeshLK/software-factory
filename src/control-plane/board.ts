@@ -143,4 +143,47 @@ function buildFragment({ token, run }) {
 function reportedCost(events) {
   return events.reduce((total, event) => total + (event.costUsd ?? 0), 0);
 }
+
+function currentItem(run, events) {
+  if (run.state === "done") return null;
+  const active = run.tasks.find((task) => task.status === "in_progress");
+  if (active) return active;
+  if (run.state !== "awaiting_human" && run.state !== "failed") return null;
+  let stop = null;
+  for (const event of events) {
+    if ((event.type === "stopped" || event.type === "escalated") && (!stop || event.seq > stop.seq)) stop = event;
+  }
+  return run.tasks.find((task) => task.id === stop?.taskId && task.status !== "done") ?? null;
+}
+
+const ITEM_STATUSES = {
+  pending: { label: "Pending", icon: "M12 4a8 8 0 1 0 0 16 8 8 0 1 0 0-16" },
+  in_progress: { label: "In progress", icon: "M12 4a8 8 0 1 0 0 16 8 8 0 1 0 0-16 M12 8v4l3 2" },
+  needs_you: { label: "Needs you", icon: columnFor("awaiting_human").icon },
+  done: { label: "Done", icon: columnFor("done").icon },
+  failed: { label: "Failed", icon: columnFor("failed").icon },
+  abandoned: { label: "Abandoned", icon: "M12 4a8 8 0 1 0 0 16 8 8 0 1 0 0-16 M6.5 6.5l11 11" },
+};
+
+function itemStatus(task, run, events) {
+  let key = task.status;
+  if (currentItem(run, events)?.id === task.id) {
+    if (run.state === "awaiting_human") key = "needs_you";
+    if (run.state === "failed") key = "failed";
+  }
+  return { key, ...ITEM_STATUSES[key] };
+}
+
+function visibleEvents(run, events) {
+  if (run.state === "done") return [];
+  const newestFirst = [...events].sort((a, b) => b.seq - a.seq);
+  const current = currentItem(run, events);
+  if (current) return newestFirst.filter((event) => event.taskId === current.id);
+  const taskIds = new Set(run.tasks.map((task) => task.id));
+  const completed = newestFirst.find((event) => event.type === "task.done")?.seq ?? -Infinity;
+  const followUp = newestFirst.find((event) => event.type === "follow-up.start")?.seq ?? -Infinity;
+  return newestFirst.filter(
+    (event) => !taskIds.has(event.taskId) && event.seq > completed && event.seq >= followUp,
+  );
+}
 `;

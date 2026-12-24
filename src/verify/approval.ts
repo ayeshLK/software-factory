@@ -47,8 +47,11 @@ export async function approvePlan(
 
   await git(workspace.path, ["add", "-A", "--", "openspec"]);
   await git(workspace.path, ["commit", "--allow-empty", "-q", "-m", `plan: ${plan.name}`]);
+  // The person may have reworded tasks at the plan gate, so the descriptions follow the approved plan.
+  const descriptions = new Map(plan.tasks.map((t) => [t.id, t.description]));
   store.save({
     ...run,
+    tasks: run.tasks.map((t) => ({ ...t, description: descriptions.get(t.id) ?? t.description })),
     pinnedCommands: commands,
     ...(plan.setupCommand ? { pinnedSetup: plan.setupCommand } : {}),
     approval: { change, contentHash: planContentHash(dir), approvedAt: (options.now ?? new Date()).toISOString(), approvedBy: options.approvedBy },

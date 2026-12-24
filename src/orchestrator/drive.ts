@@ -282,7 +282,7 @@ async function driveLocked(deps: DriveDeps, runId: string): Promise<Run> {
         }
         rmSync(feedbackFile, { force: true });
         store.patch(runId, { change: res.change });
-        store.setTasks(runId, res.plan.tasks.map((t) => ({ id: t.id, dependsOn: t.dependsOn })));
+        store.setTasks(runId, res.plan.tasks.map((t) => ({ id: t.id, description: t.description, dependsOn: t.dependsOn })));
         store.move(runId, "awaiting_plan_approval");
         break;
       }
