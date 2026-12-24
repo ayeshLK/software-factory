@@ -52,7 +52,7 @@ Before other work, a round SHALL bring commits that people pushed to the pull re
 - **THEN** the factory brings it in and repeats the final checks before pushing
 
 ### Requirement: Base conflicts are resolved by a merge
-When the pull request conflicts with its base, a round SHALL merge the base into the branch. The coder SHALL resolve conflicts in files that are not tests and the reviewer SHALL resolve those in test files. The result SHALL pass the pinned commands and the reviewer's review before it is committed.
+When the pull request conflicts with its base, a round SHALL merge the base into the branch. The coder SHALL resolve conflicts in files that are not tests and the tester SHALL resolve those in test files. The result SHALL pass the pinned commands and the reviewer's review before it is committed.
 
 #### Scenario: Source file conflict
 - **WHEN** a source file conflicts with the base
@@ -60,7 +60,7 @@ When the pull request conflicts with its base, a round SHALL merge the base into
 
 #### Scenario: Test file conflict
 - **WHEN** a test file conflicts with the base
-- **THEN** the reviewer resolves it and a change to it by the coder is rejected
+- **THEN** the tester resolves it and a change to it by the coder is rejected
 
 #### Scenario: Conflict markers left behind
 - **WHEN** a resolution leaves conflict markers in a file
@@ -127,7 +127,7 @@ If the filter's answer cannot be read or does not cover each comment exactly onc
 - **THEN** no coder runs for the comments and they are left for a person
 
 ### Requirement: The coder sees only restated requests
-The coder and the reviewer's test and review steps SHALL receive the filter's short restatement of each accepted request and SHALL NOT be given the original text of any comment.
+The coder and the tester's and the reviewer's steps SHALL receive the filter's short restatement of each accepted request and SHALL NOT be given the original text of any comment.
 
 #### Scenario: Comment text withheld
 - **WHEN** a comment with a distinctive marker string is accepted as a fix and restated without it
@@ -138,7 +138,7 @@ Accepted requests SHALL be built with the same privileges, protected tests, plan
 
 #### Scenario: Behavior change
 - **WHEN** an accepted request changes behavior
-- **THEN** the reviewer writes a test that fails before the coder runs and passes after
+- **THEN** the tester writes a test that fails before the coder runs and passes after
 
 #### Scenario: Rename
 - **WHEN** the accepted requests change no behavior
@@ -146,7 +146,7 @@ Accepted requests SHALL be built with the same privileges, protected tests, plan
 
 #### Scenario: Request about a test
 - **WHEN** an accepted request asks for a change to an existing test
-- **THEN** the reviewer makes the change, not the coder
+- **THEN** the tester makes the change, not the coder
 
 #### Scenario: Reviewer rejects a fix
 - **WHEN** the reviewer rejects the fix
