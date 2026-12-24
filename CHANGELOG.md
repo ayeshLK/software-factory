@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.9.0](https://github.com/ayeshLK/software-factory/compare/v0.8.0...v0.9.0) (2026-12-24)
+
+
+### Features
+
+* **control-plane:** focus run details on the current work item ([#74](https://github.com/ayeshLK/software-factory/issues/74)) ([22acea8](https://github.com/ayeshLK/software-factory/commit/22acea852fdf77c560c7f93505ba535271878a25))
+
+
+### Bug Fixes
+
+* **run:** set up a run's worktree from the approved plan before its first task ([#72](https://github.com/ayeshLK/software-factory/issues/72)) ([4994031](https://github.com/ayeshLK/software-factory/commit/4994031b22fdc0b8128f20d7c64cc36e66635c8b))
+
 ## [0.8.0](https://github.com/ayeshLK/software-factory/compare/v0.7.0...v0.8.0) (2026-12-24)
 
 
