@@ -2,24 +2,23 @@
   "roles": {
     "planner": {
       "harness": "claude",
-      "model": "opus"
+      "model": "claude-opus-5-6"
     },
     "coder": {
-      "harness": "codex",
-      "model": "gpt-6.2-sol"
+      "harness": "claude",
+      "model": "claude-sonnet-5-6"
+    },
+    "tester": {
+      "harness": "claude",
+      "model": "claude-haiku-5-5"
     },
     "reviewer": {
-      "harness": "claude",
-      "model": "sonnet"
+      "harness": "codex",
+      "model": "gpt-6.3-astra"
     }
   },
-  "policy": {
-    "low": "auto",
-    "medium": "human",
-    "high": "human_plus_reviewer"
-  },
   "budgets": {
-    "maxCalls": 120,
-    "maxRetriesPerTask": 3
+    "maxCalls": 60,
+    "maxRetriesPerTask": 5
   }
 }
