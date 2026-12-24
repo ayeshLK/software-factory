@@ -140,6 +140,20 @@ A task with an interface is built in parallel: the tester writes its tests in a 
 
 Parallel building needs both harnesses to be able to keep a step from reading a directory, including from the commands it starts. Claude Code needs `bwrap` and `socat` on Linux, and Codex needs `bwrap`; macOS has what they need built in. Where either is missing the whole run is built in sequence and the trace says why. Codex takes read restrictions from a profile file in its home directory, so for a parallel step the factory writes a short-lived `factory-*.config.toml` there and removes it when the step ends.
 
+### Setting up the worktree
+
+A run works in a fresh git worktree, which has none of the dependencies your repository installs (for a Node project, no `node_modules`), so a build or test command cannot run there. A plan can say how to prepare it with an optional `## Setup` section in `design.md`, written like a verification command and limited to one:
+
+```md
+## Setup
+
+- install: `npm ci`
+```
+
+The plan gate shows it above the verification commands, and you can edit it there like the rest of the plan. Once you approve, the factory runs it once in the worktree before the first task, with the same restricted environment and time limit as the verification commands, and records that it ran, so resuming or approving a later stop does not run it again. It is not a verification command, and neither a configuration file nor a prompt file can set it: only a plan you approve can. The planner is told to write the section when the repository needs an install and to leave it out when it does not.
+
+The run stops for a person, with the output in `evidence/setup.txt`, when the command fails or times out, and `approve` runs it again. It also stops when the command changes a tracked file or leaves a file that git does not ignore, because that would end up in a task's commit; the factory discards what it left. Make the command write only ignored paths, as `npm ci` does when `node_modules` is in `.gitignore`. A task built in parallel gets the worktree's `node_modules` linked into the tester's private copy, so the first red check can run the installed tools. When a pinned command fails there because a tool is missing, the stop reason says so and points at this section.
+
 ## Pull request text
 
 The title and description of the pull request a run opens are drafted by the **publisher**, a read-only role. It reads the repository's own conventions (`AGENTS.md`, `CONTRIBUTING.md`, `.github/pull_request_template.md`, when they exist), so a repository that wants conventional commit titles gets them without any setting here. It has no credentials and no write access: it replies with a title and a description, and nothing else.

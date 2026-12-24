@@ -56,7 +56,8 @@ export interface World {
 }
 
 /** A repository with a remote, a config, and stub harnesses that behave like a simple, competent agent team. */
-export async function world(options: { config?: unknown; withConfig?: boolean } = {}): Promise<World> {
+/** `setup`: a setup command the fake planner declares in the plan's `## Setup` section. */
+export async function world(options: { config?: unknown; withConfig?: boolean; setup?: string } = {}): Promise<World> {
   const repo = await initRepo();
   const bare = await addBareRemote(repo);
   const home = mkdtempSync(join(tmpdir(), "sf-home-"));
@@ -82,7 +83,7 @@ export async function world(options: { config?: unknown; withConfig?: boolean } 
         mkdirSync(join(req.cwd, "openspec", "changes"), { recursive: true });
         cpSync(SLUG_FIXTURE, dest, { recursive: true });
         const design = readFileSync(join(dest, "design.md"), "utf8").replace("- test: `python3 -m pytest -q`", "- test: `node --test`").replace(/^- lint: .*\n/m, "");
-        writeFileSync(join(dest, "design.md"), design);
+        writeFileSync(join(dest, "design.md"), options.setup ? `${design}\n## Setup\n\n- install: \`${options.setup}\`\n` : design);
         return result("claude", '{"change": "add-slugify"}', `planner${calls.planner.length}`);
       }
       if (req.prompt.startsWith("PHASE: VERIFY")) {

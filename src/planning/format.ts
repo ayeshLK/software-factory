@@ -181,6 +181,8 @@ export function parsePlanDir(changeDir: string): ParsedPlan {
   if (verificationCommands.length === 0) {
     problems.push("design.md: missing '## Verification' section with at least one command, e.g. - test: `npm test`");
   }
+  const setupCommands = parseVerification(design ? section(design, "Setup") : undefined);
+  if (setupCommands.length > 1) problems.push("design.md: the '## Setup' section takes one command, e.g. - install: `npm ci`");
   const assumptions = bullets(design ? section(design, "Assumptions") : undefined);
 
   const tasksText = read("tasks.md");
@@ -196,6 +198,7 @@ export function parsePlanDir(changeDir: string): ParsedPlan {
   if (problems.length > 0) return { problems };
   const parsed = PlanSchema.safeParse({
     version: 1, name, purpose, requirements, removed, risk, verificationCommands, assumptions,
+    ...(setupCommands.length === 1 ? { setupCommand: setupCommands[0] } : {}),
     ...(brief === undefined ? {} : { brief }),
     tasks: tasks.map(({ id, description, dependsOn, covers, hasCoversMarker, interface: taskInterface, verifyOnly }) => ({ id, description, dependsOn, covers, hasCoversMarker, interface: taskInterface, verifyOnly })),
   });

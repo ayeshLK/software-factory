@@ -51,6 +51,7 @@ import { FACTORY_VERSION } from "../version.js";
 import { enrolRun, isEnrolled, removeEnrolment, watcherRunning } from "../watch/registry.js";
 import { BASE_FETCH_TIMEOUT_MS, branchFingerprint, createWorkspace, discardUncommitted, git, reuseWorkspace, stashInterrupted, type BaseResolution } from "../workspace/git.js";
 import { resumeInWorkspace } from "../workspace/resume.js";
+import { needsSetup, runSetup } from "../workspace/setup.js";
 import { PullRequestReadError, type PullRequestClient } from "../workspace/ship.js";
 
 export interface DriveDeps {
@@ -313,6 +314,17 @@ async function driveLocked(deps: DriveDeps, runId: string): Promise<Run> {
           const stop = await shipNow(deps, runId, plan, ws, log, prompts);
           if (stop) return stop;
           break;
+        }
+        if (needsSetup(run)) {
+          const pinnedSetup = run.pinnedSetup!;
+          out(`setup ${pinnedSetup.name}: ${pinnedSetup.command}`);
+          const setup = await runSetup(ws, pinnedSetup, { evidenceDir: files.evidence, timeoutMs: deps.verifyTimeoutMs });
+          log.append({ type: "gate", gate: "setup", ok: setup.ok, evidenceRef: setup.evidenceRef });
+          if (!setup.ok) {
+            store.move(runId, "awaiting_human", { reason: `${setup.reason}${setup.evidenceRef ? ` (details in ${setup.evidenceRef})` : ""}`, resumeTo: "building" });
+            return store.load(runId);
+          }
+          store.save({ ...store.load(runId), setupDoneAt: clock().toISOString() });
         }
         const next = eligibleTasks(run)[0];
         if (!next) {

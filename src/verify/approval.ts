@@ -50,6 +50,7 @@ export async function approvePlan(
   store.save({
     ...run,
     pinnedCommands: commands,
+    ...(plan.setupCommand ? { pinnedSetup: plan.setupCommand } : {}),
     approval: { change, contentHash: planContentHash(dir), approvedAt: (options.now ?? new Date()).toISOString(), approvedBy: options.approvedBy },
   });
   return store.move(runId, "building");
