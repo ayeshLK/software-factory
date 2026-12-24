@@ -74,6 +74,48 @@ export async function detectBaseBranch(repo: string, explicit?: string): Promise
   throw new GitError("could not determine the base branch; set baseBranch in the configuration");
 }
 
+/** How long a run waits for `origin` when it starts, before it uses the local base branch. */
+export const BASE_FETCH_TIMEOUT_MS = 30_000;
+
+/** Where a run's base came from. `reason` is set when the local branch was used although `origin` exists or was expected. */
+export interface BaseResolution {
+  commit: string;
+  source: "origin" | "local";
+  /** Commits on the local base branch that `origin/<base>` lacks, so the run does not include them. */
+  leftOut: number;
+  reason?: "no-remote" | "unreachable" | "missing";
+}
+
+/**
+ * The commit a run starts from: the tip of `origin/<base>` fetched now, whatever the local branch holds, so a local
+ * branch that nobody pulled cannot make a run start behind. Only the remote-tracking ref moves; no local branch does.
+ * Without an `origin` remote, or when it cannot be read within the limit (it never prompts), the local branch is used.
+ */
+export async function resolveBase(repo: string, base: string, options: { timeoutMs?: number } = {}): Promise<BaseResolution> {
+  const local = (await refExists(repo, base)) ? base : undefined;
+  const remotes = (await git(repo, ["remote"])).split("\n").filter(Boolean);
+  const useLocal = async (reason: NonNullable<BaseResolution["reason"]>): Promise<BaseResolution> => {
+    const tracked = `origin/${base}`;
+    const ref = local ?? (await refExists(repo, tracked) ? tracked : undefined);
+    if (!ref) throw new GitError(`the base branch "${base}" does not exist in ${repo}`);
+    return { commit: await git(repo, ["rev-parse", `${ref}^{commit}`]), source: local ? "local" : "origin", leftOut: 0, reason };
+  };
+  if (!remotes.includes("origin")) return useLocal("no-remote");
+
+  const fetched = await runCommand("git", ["fetch", "-q", "origin", base], {
+    cwd: repo,
+    timeoutMs: options.timeoutMs ?? BASE_FETCH_TIMEOUT_MS,
+    // A prompt for a password, passphrase or host key would wait for a person who is not there: fail instead.
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? "ssh -o BatchMode=yes" },
+  }).catch(() => undefined);
+  if (!fetched || fetched.code !== 0) {
+    return useLocal(fetched && /couldn't find remote ref/i.test(fetched.stderr) ? "missing" : "unreachable");
+  }
+  const commit = await git(repo, ["rev-parse", `origin/${base}^{commit}`]);
+  const leftOut = local ? Number(await git(repo, ["rev-list", "--count", `origin/${base}..${local}`])) : 0;
+  return { commit, source: "origin", leftOut };
+}
+
 /**
  * Create the run's own worktree and branch, starting from the tip of the base branch (not from whatever is
  * checked out), so the pull request contains only the run's work. The user's working tree, index and checked-out
@@ -82,7 +124,14 @@ export async function detectBaseBranch(repo: string, explicit?: string): Promise
 export async function createWorkspace(
   repoPath: string,
   runId: string,
-  options: { baseBranch?: string; /** Fetch the base from `origin` and start from it, not from the local branch, which may not have pulled a merge. */ fromRemote?: boolean } = {},
+  options: {
+    baseBranch?: string;
+    /** Fetch the base from `origin` and start from it, not from the local branch, which may not have pulled a merge. Fails when it cannot. */
+    fromRemote?: boolean;
+    /** Start from the fetched `origin/<base>`, or from the local branch when `origin` is missing or cannot be read. Reports which. */
+    fetchBase?: boolean;
+    onBase?: (base: BaseResolution & { branch: string }) => void;
+  } = {},
 ): Promise<Workspace> {
   const probe = await runCommand("git", ["rev-parse", "--show-toplevel"], { cwd: repoPath });
   if (probe.code !== 0) {
@@ -91,10 +140,17 @@ export async function createWorkspace(
   const repo = realpathSync(probe.stdout.trim());
   if (!(await refExists(repo, "HEAD"))) throw new GitError("the repository has no commits yet; make an initial commit first");
   const baseBranch = await detectBaseBranch(repo, options.baseBranch);
-  if (options.fromRemote) await git(repo, ["fetch", "-q", "origin", baseBranch]);
-  // Prefer the local branch; fall back to the remote-tracking one when there is no local copy. From the remote, only the remote's.
-  const startRef = !options.fromRemote && (await refExists(repo, baseBranch)) ? baseBranch : `origin/${baseBranch}`;
-  const baseCommit = await git(repo, ["rev-parse", `${startRef}^{commit}`]);
+  let baseCommit: string;
+  if (options.fetchBase && !options.fromRemote) {
+    const base = await resolveBase(repo, baseBranch);
+    options.onBase?.({ ...base, branch: baseBranch });
+    baseCommit = base.commit;
+  } else {
+    if (options.fromRemote) await git(repo, ["fetch", "-q", "origin", baseBranch]);
+    // Prefer the local branch; fall back to the remote-tracking one when there is no local copy. From the remote, only the remote's.
+    const startRef = !options.fromRemote && (await refExists(repo, baseBranch)) ? baseBranch : `origin/${baseBranch}`;
+    baseCommit = await git(repo, ["rev-parse", `${startRef}^{commit}`]);
+  }
   const branch = `factory/${runId}`;
   const path = join(await worktreeRoot(repo), runId);
   await git(repo, ["worktree", "add", "-b", branch, path, baseCommit]);

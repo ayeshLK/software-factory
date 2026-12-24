@@ -19,7 +19,7 @@ The run's workspace already stores `baseCommit` and `baseBranch`, and ship, risk
 
 ## Decisions
 
-**Resolve the base in one place.** A helper in `src/workspace/git.ts` returns the commit to start from and how it was found (`origin` or local), plus the number of local commits left out and a fixed reason when it fell back (`no-remote` or `unreachable`). `createWorkspace` uses it for `run`; the `fromRemote` path used by the archive flow keeps its current strict behaviour. Alternative: make `fromRemote` the default and let it fall back. Rejected, because it would make the archive flow fall back to a stale base silently.
+**Resolve the base in one place.** A helper in `src/workspace/git.ts` returns the commit to start from and how it was found (`origin` or local), plus the number of local commits left out and a fixed reason when it fell back (`no-remote`, `unreachable`, or `missing` when `origin` is readable but has no such branch yet; the last two are announced alike). `createWorkspace` uses it for `run`; the `fromRemote` path used by the archive flow keeps its current strict behaviour. Alternative: make `fromRemote` the default and let it fall back. Rejected, because it would make the archive flow fall back to a stale base silently.
 
 **Fetch only the base branch, with a time limit and no prompting.** `git fetch -q origin <base>` runs with a fixed 30 second limit and `GIT_TERMINAL_PROMPT=0`; when `GIT_SSH_COMMAND` is unset it is set to `ssh -o BatchMode=yes`, so a passphrase or host prompt fails fast instead of waiting. A failure or timeout is not an error: the run starts from the local branch and says so. Alternative: a configurable timeout. Rejected for now; there is no evidence yet that a fixed limit is wrong.
 
