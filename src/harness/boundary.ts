@@ -26,14 +26,19 @@ import type { Harness } from "../schemas/config.js";
  * and is built in on macOS. A harness that cannot is never given work that depends on the boundary.
  */
 export async function canDenyRead(harness: Harness): Promise<boolean> {
-  if (process.platform === "darwin") return true;
-  if (process.platform !== "linux") return false;
-  const needed = harness === "claude" ? ["bwrap", "socat"] : ["bwrap"];
-  for (const bin of needed) {
+  return (await readBoundaryGaps(harness)).length === 0;
+}
+
+/** What is missing for a harness to keep a step from reading a directory: programs to install, or a platform it does not support. */
+export async function readBoundaryGaps(harness: Harness): Promise<string[]> {
+  if (process.platform === "darwin") return [];
+  if (process.platform !== "linux") return [`the read boundary is not supported on ${process.platform}`];
+  const missing: string[] = [];
+  for (const bin of harness === "claude" ? ["bwrap", "socat"] : ["bwrap"]) {
     const r = await runCommand("sh", ["-c", `command -v ${bin}`], { timeoutMs: 5_000 });
-    if (r.code !== 0) return false;
+    if (r.code !== 0) missing.push(`${bin} is not installed`);
   }
-  return true;
+  return missing;
 }
 
 /** Claude Code: a deny rule stops its file tools, and the sandbox stops the commands it starts. Both are needed. */

@@ -96,6 +96,12 @@ function readLayer(kind: ConfigLayer["kind"], file: string): ConfigLayer {
   return { kind, file, raw };
 }
 
+/** The user file alone, or undefined when there is none. Used where there is no repository to read a project file from. */
+export function readUserLayer(env: NodeJS.ProcessEnv = process.env): ConfigLayer | undefined {
+  const file = join(factoryHome(env), "config.json");
+  return existsSync(file) ? readLayer("user", file) : undefined;
+}
+
 const realOrSelf = (f: string): string => {
   try {
     return realpathSync(f);

@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { Config, AgentRole } from "../schemas/config.js";
+import { testerBinding, type Config, type AgentRole } from "../schemas/config.js";
+import { readBoundaryGaps } from "./boundary.js";
 import { ClaudeAdapter } from "./claude.js";
 import { CodexAdapter } from "./codex.js";
 import type { HarnessAdapter } from "./types.js";
@@ -37,7 +38,7 @@ export function defaultAdapters(): AdapterSet {
  */
 export async function preflight(
   config: Config,
-  options: { adapters?: AdapterSet; probe?: boolean; cwd?: string } = {},
+  options: { adapters?: AdapterSet; probe?: boolean; cwd?: string; /** Harnesses to leave out of the check, for a binding the person has not installed yet. */ skipHarnesses?: readonly string[] } = {},
 ): Promise<PreflightProblem[]> {
   const adapters = options.adapters ?? defaultAdapters();
   const problems: PreflightProblem[] = [];
@@ -47,6 +48,7 @@ export async function preflight(
     const binding = config.roles[role];
     if (!binding) continue; // an optional role (the publisher) that is not bound uses another role's binding
     const { harness, model } = binding;
+    if (options.skipHarnesses?.includes(harness)) continue;
     const adapter = adapters[harness];
     try {
       await adapter.version();
@@ -64,4 +66,22 @@ export async function preflight(
     if (!r.ok) problems.push({ role, harness, model, reason: `probe failed: ${r.error ?? "unknown error"}` });
   }
   return problems;
+}
+
+/**
+ * Whether a task that declares an interface can be built with its tests and code in parallel on this machine: both
+ * roles' harnesses must be able to keep a step from reading a directory. A report only: a machine that cannot still
+ * runs, building every task in sequence.
+ */
+export async function parallelBuildReport(config: Config, adapters: AdapterSet): Promise<string> {
+  const gaps: string[] = [];
+  for (const [role, binding] of [["tester", testerBinding(config.roles)], ["coder", config.roles.coder]] as const) {
+    const adapter = adapters[binding.harness];
+    if (await adapter.canDenyRead?.()) continue;
+    const missing = adapter.canDenyRead ? await readBoundaryGaps(binding.harness) : [`${binding.harness} does not report that it can restrict reads`];
+    gaps.push(`the ${role}'s harness ${binding.harness}: ${missing.join(", ") || "it cannot restrict reads"}`);
+  }
+  return gaps.length === 0
+    ? "parallel build: available"
+    : `parallel build: not available, so every task is built in sequence (${gaps.join("; ")})`;
 }

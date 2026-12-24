@@ -58,7 +58,7 @@ software-factory init                          # writes .software-factory/config
 software-factory run "add a slugify helper"    # plan, build, verify, review, open a pull request
 ```
 
-`init` writes a starter file that binds the planner, coder and reviewer roles to a harness and model. Use `run --probe` before your first run to confirm each binding works with a tiny call. The plan is shown for your approval before any code is written. The optional [OpenSpec](https://github.com/Fission-AI/OpenSpec) CLI gives richer planning; without it the factory uses a built-in planner.
+`init` looks for the Claude Code and Codex CLIs and writes a starter that fits what it finds: the roles spread over both providers when both are installed, or all on one when only one is. Before writing it makes one small call per role binding to confirm the model works (`--no-probe` skips this), and if neither CLI is found it asks which you use (`--harness claude|codex|both` answers in advance). `init --user` writes the same bindings to your own file instead of the repository's. Use `run --probe` at any time to check the bindings again; it also says whether tasks can be built in parallel on this machine. The plan is shown for your approval before any code is written. The optional [OpenSpec](https://github.com/Fission-AI/OpenSpec) CLI gives richer planning; without it the factory uses a built-in planner.
 
 Planning starts with a conversation by default when stdin and stdout are attached to a terminal. Use `--headless` or set `planning.mode` to `"headless"` to skip the conversation. Either mode flag overrides the configured setting. Without a terminal, interactive planning falls back to headless with a notice. If you explicitly pass `--interactive`, the command requires a terminal.
 
@@ -70,7 +70,7 @@ Use `--planning-ui native` to open the harness's own interactive app for one run
 
 | Command | What it does |
 |---|---|
-| `init [--user]` | Write a starter config for the repository, or for you with `--user` |
+| `init [--user] [--harness claude\|codex\|both] [--no-probe]` | Write a starter config fitted to the installed harnesses, for the repository or for you with `--user` |
 | `run "<request>" [--interactive\|--headless] [--planning-ui chat\|native]` | Plan, build, verify, review and open a pull request |
 | `watch [--once]` | Check enrolled pull requests across your repositories for follow-up work, or make one pass with `--once` |
 | `status [<run>]` | Show one run, or list all runs |

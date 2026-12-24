@@ -513,7 +513,7 @@ function configOf() {
 describe("init and errors", () => {
   it("writes a starter config that validates, and never overwrites", async () => {
     const w = await world({ withConfig: false });
-    expect(await example(w, "init")).toBe(0);
+    expect(await example(w, "init", undefined, ["--no-probe"])).toBe(0);
     const file = join(w.repo, ".software-factory/config.json");
     expect(() => parseConfig(JSON.parse(readFileSync(file, "utf8")))).not.toThrow();
     // scenario: the-removed-policy-setting-is-rejected/starter-file
@@ -521,18 +521,18 @@ describe("init and errors", () => {
     expect(readFileSync(file, "utf8")).not.toContain("policy");
     expect(w.stdout()).not.toContain("policy");
     writeFileSync(file, "{}");
-    expect(await main(["init"], w.env())).toBe(2);
+    expect(await main(["init", "--no-probe"], w.env())).toBe(2);
     expect(readFileSync(file, "utf8")).toBe("{}");
   });
 
   it("writes the user starter with --user, in the user's factory directory only", async () => {
     const w = await world({ withConfig: false });
-    expect(await main(["init", "--user"], w.env())).toBe(0);
+    expect(await main(["init", "--user", "--no-probe"], w.env())).toBe(0);
     const file = join(w.home, "config.json");
     expect(() => parseConfig(JSON.parse(readFileSync(file, "utf8")))).not.toThrow();
     expect(existsSync(join(w.repo, ".software-factory"))).toBe(false);
     writeFileSync(file, "{}");
-    expect(await main(["init", "--user"], w.env())).toBe(2);
+    expect(await main(["init", "--user", "--no-probe"], w.env())).toBe(2);
     expect(readFileSync(file, "utf8")).toBe("{}");
   });
 
