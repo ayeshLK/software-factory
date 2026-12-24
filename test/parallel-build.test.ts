@@ -234,6 +234,19 @@ describe("the interface check", () => {
   });
 });
 
+describe("the interface check and unusual names", () => {
+  it("matches a declared name literally", () => {
+    const dir = mkdtempSync(join(tmpdir(), "iface-"));
+    try {
+      write(dir, "a.js", "exports.$el = 1; // a.b\\c\n");
+      expect(interfaceProblems(dir, [{ path: "a.js", exports: ["$el", "a.b\\c"] }])).toEqual([]);
+      expect(interfaceProblems(dir, [{ path: "a.js", exports: ["a.x\\c", "(el"] }])).toHaveLength(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("telling red from a broken environment", () => {
   // scenario: parallel-work-is-merged-and-checked-before-it-is-accepted/declared-module-absent-at-the-starting-commit
   const out = (output: string) => [{ ok: false, name: "test", output }];

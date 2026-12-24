@@ -18,6 +18,8 @@ import { dirname, join } from "node:path";
 import type { InterfaceEntry } from "../planning/tasks.js";
 import type { CommandResult } from "../verify/commands.js";
 
+const escapeRegExp = (text: string) => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+
 /** What a task that declared an interface still owes: each path must exist and mention each name. */
 export function interfaceProblems(cwd: string, entries: readonly InterfaceEntry[]): string[] {
   const problems: string[] = [];
@@ -29,7 +31,7 @@ export function interfaceProblems(cwd: string, entries: readonly InterfaceEntry[
     }
     const text = readFileSync(file, "utf8");
     for (const name of exports) {
-      if (!new RegExp(`(^|[^A-Za-z0-9_$])${name.replace(/[$]/g, "\\$")}($|[^A-Za-z0-9_$])`).test(text)) {
+      if (!new RegExp(`(^|[^A-Za-z0-9_$])${escapeRegExp(name)}($|[^A-Za-z0-9_$])`).test(text)) {
         problems.push(`the declared interface file ${path} does not contain the name ${name}`);
       }
     }
