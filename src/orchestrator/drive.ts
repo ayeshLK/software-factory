@@ -15,11 +15,15 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { planGate } from "../approval/plan-gate.js";
-import { shipGate, type ShipGateResult } from "../approval/ship-gate.js";
-import type { ApprovalChannel } from "../approval/channel.js";
+import { pushFollowUp } from "../approval/follow-up-push.js";
+import { shipGate } from "../approval/ship-gate.js";
+import { NoPromptError, type ApprovalChannel } from "../approval/channel.js";
 import type { HarnessAdapter } from "../harness/types.js";
 import { preflight, type AdapterSet } from "../harness/preflight.js";
 import { recordSessionExistence } from "../harness/session.js";
+import { mergeFollowUpBase } from "../pipeline/base-merge.js";
+import { buildFollowUp } from "../pipeline/follow-up.js";
+import type { WorkItemInput } from "../pipeline/loop.js";
 import { runTask } from "../pipeline/task.js";
 import { BuiltinPlanner } from "../planning/builtin.js";
 import type { ChatIO } from "../planning/chat.js";
@@ -28,21 +32,31 @@ import { type Planner, type PlanningMode } from "../planning/planner.js";
 import { runPlanning } from "../planning/run.js";
 import { selectPlanner, type PlannerChoice } from "../planning/select.js";
 import { loadPromptSet, type PromptSet } from "../prompts/load.js";
+import { evaluateBudgets, stopOnBreach } from "../run/budgets.js";
+import { selectComments } from "../run/comments.js";
+import { approveFollowUp, checkFollowUpHead, fetchFollowUpHead, finishClosedFollowUp, mergeFollowUpHead, startFollowUpLocked } from "../run/follow-up.js";
+import { replyToFollowUp } from "../run/follow-up-replies.js";
+import { loadFollowUpRequests, saveTriage, triageComments } from "../run/triage.js";
+import { lockRun } from "../run/lock.js";
+import { transition } from "../run/state.js";
 import { allDone, blockedTasks, eligibleTasks } from "../run/tasks.js";
-import type { RunStore } from "../run/store.js";
+import { TerminalRunError, type RunStore } from "../run/store.js";
 import { publisherBinding, type Config } from "../schemas/config.js";
 import type { Plan } from "../schemas/plan.js";
 import type { Run } from "../schemas/run.js";
 import { EventLog } from "../trace/log.js";
 import { runFiles } from "../trace/paths.js";
+import { checkPlanImmutable } from "../verify/approval.js";
 import { FACTORY_VERSION } from "../version.js";
-import { branchFingerprint, createWorkspace, discardUncommitted, reuseWorkspace, stashInterrupted } from "../workspace/git.js";
+import { enrolRun, isEnrolled, removeEnrolment, watcherRunning } from "../watch/registry.js";
+import { BASE_FETCH_TIMEOUT_MS, branchFingerprint, createWorkspace, discardUncommitted, git, reuseWorkspace, stashInterrupted, type BaseResolution } from "../workspace/git.js";
 import { resumeInWorkspace } from "../workspace/resume.js";
-import type { PullRequestClient } from "../workspace/ship.js";
+import { PullRequestReadError, type PullRequestClient } from "../workspace/ship.js";
 
 export interface DriveDeps {
   /** The repository root the run works on. Configuration and project prompts are read from here, never from the run's branch. */
   repo: string;
+  home: string;
   store: RunStore;
   config: Config;
   adapters: AdapterSet;
@@ -53,6 +67,7 @@ export interface DriveDeps {
   terminal?: boolean;
   openPlanningChat?: () => ChatIO & { close(): void };
   clock?: () => Date;
+  signal?: AbortSignal;
   /** A directory of user prompt files; the per-user default when unset. */
   userPromptDir?: string;
   /** Settings the project configuration sets less strictly than the user's, shown at the plan gate. */
@@ -72,11 +87,28 @@ export interface StartOptions {
 }
 
 export class StartError extends Error {}
+export class ApprovalRefusedError extends Error {}
 
 const stamp = (d: Date) => d.toISOString().replace(/[-:T]/g, "").slice(0, 14);
 
 function makePlanner(kind: "openspec" | "builtin", prompts: PromptSet, bin?: string): Planner {
   return kind === "openspec" ? new OpenSpecPlanner(bin, prompts) : new BuiltinPlanner(prompts);
+}
+
+/** Say what the run starts from when that is not simply the tip of the remote branch, and record it in the trace. */
+function recordBase(deps: DriveDeps, runId: string, base: BaseResolution & { branch: string }): void {
+  const { branch, leftOut, reason } = base;
+  if (leftOut > 0) {
+    const [commits, are] = leftOut === 1 ? ["commit", "is"] : ["commits", "are"];
+    deps.out?.(`${leftOut} local ${commits} on ${branch} ${are} not on origin/${branch} and ${are} not in this run`);
+  }
+  if (reason === "unreachable") {
+    deps.out?.(`could not reach origin (the fetch failed or took longer than ${BASE_FETCH_TIMEOUT_MS / 1000} seconds): starting from the local ${branch} at ${base.commit.slice(0, 7)}, which may be behind`);
+  } else if (reason === "missing") {
+    deps.out?.(`origin has no branch ${branch}: starting from the local ${branch} at ${base.commit.slice(0, 7)}`);
+  }
+  const log = new EventLog(runFiles(deps.store, runId).events, runId, { factory: FACTORY_VERSION }, deps.clock);
+  log.append({ type: "run.base", data: { source: base.source, commit: base.commit, leftOut, ...(reason ? { reason } : {}) } });
 }
 
 /** Create a run and drive it until it finishes or needs a person. */
@@ -89,16 +121,25 @@ export async function startRun(deps: DriveDeps, idea: string, options: StartOpti
   // Load prompts first: a bad prompt file stops the run before anything is created.
   loadPrompts(deps);
   store.create(runId, []);
-  const ws = await createWorkspace(deps.repo, runId, { baseBranch: options.baseBranch ?? config.baseBranch });
-  store.setWorkspace(runId, ws);
-  store.patch(runId, {
-    idea, planningMode: options.mode ?? config.planning.mode,
-    planningUi: options.planningUi ?? config.planning.ui,
-  });
-  const kind = (await selectPlanner(deps.repo, { override: options.planner, openspecBin: deps.openspecBin })).name;
-  store.patch(runId, { plannerKind: kind });
-  deps.out?.(`run ${runId}: branch ${ws.branch} from ${ws.baseBranch}, ${kind} planner`);
-  return drive(deps, runId);
+  const lock = lockRun(store, runId);
+  try {
+    const bases: (BaseResolution & { branch: string })[] = [];
+    const ws = await createWorkspace(deps.repo, runId, {
+      baseBranch: options.baseBranch ?? config.baseBranch, fetchBase: true, onBase: (b) => bases.push(b),
+    });
+    store.setWorkspace(runId, ws);
+    for (const base of bases) recordBase(deps, runId, base);
+    store.patch(runId, {
+      idea, planningMode: options.mode ?? config.planning.mode,
+      planningUi: options.planningUi ?? config.planning.ui,
+    });
+    const kind = (await selectPlanner(deps.repo, { override: options.planner, openspecBin: deps.openspecBin })).name;
+    store.patch(runId, { plannerKind: kind });
+    deps.out?.(`run ${runId}: branch ${ws.branch} from ${ws.baseBranch}, ${kind} planner`);
+    return await driveLocked(deps, runId);
+  } finally {
+    lock.release();
+  }
 }
 
 function loadPrompts(deps: DriveDeps): PromptSet {
@@ -116,6 +157,81 @@ const FEEDBACK = "plan-feedback.txt";
  * Safe to call again after any interruption: everything it needs is on disk.
  */
 export async function drive(deps: DriveDeps, runId: string): Promise<Run> {
+  const lock = lockRun(deps.store, runId);
+  try {
+    return await driveLocked(deps, runId);
+  } finally {
+    lock.release();
+  }
+}
+
+/** Check an enrolled run and drive any eligible round under the same lock. */
+export async function checkWatchedRun(deps: DriveDeps, runId: string): Promise<"keep" | "remove"> {
+  const { store, repo, config: { followUp }, prClient, signal } = deps;
+  const clock = deps.clock ?? (() => new Date());
+  const lock = lockRun(store, runId);
+  try {
+    if (!isEnrolled(deps.home, repo, runId)) return "remove";
+    let run = store.load(runId);
+    const url = run.pullRequestUrl;
+    if (!url) return "remove";
+    const checkComments = run.state === "done" && followUp.enabled;
+    const facts = checkComments ? await prClient.facts(url, repo) : undefined;
+    const pull = facts ?? await prClient.state(url, repo);
+    signal?.throwIfAborted();
+    if (pull.state === "unreadable") throw new PullRequestReadError(pull.reason);
+    if (pull.state !== "open") {
+      if (run.followUp?.active) store.save(finishClosedFollowUp(run, clock()));
+      return "remove";
+    }
+    if (!followUp.enabled) return "keep";
+
+    const log = new EventLog(runFiles(store, runId).events, runId, { factory: FACTORY_VERSION }, clock);
+    if (facts?.state === "open") {
+      const comments = await selectComments(facts, {
+        handled: run.followUp?.handled ?? [],
+        self: facts.viewerLogin ?? "",
+        accept: followUp.comments,
+        permission: (login) => prClient.permission(url, login, repo),
+      });
+      const now = clock();
+      const cutoff = now.getTime() - followUp.settleMinutes * 60_000;
+      const settled = comments.every(({ createdAt }) => Date.parse(createdAt) <= cutoff);
+      const commentIds = settled ? comments.slice(0, 20).map(({ id }) => id) : [];
+      if (!commentIds.length && facts.mergeable !== "conflicting") return "keep";
+      signal?.throwIfAborted();
+      run = startFollowUpLocked(store, runId, {
+        maxRounds: followUp.maxRounds, now, log, commentIds,
+      });
+    }
+
+    if (!run.followUp?.active || (run.state !== "building" && run.state !== "shipping")) return "keep";
+    try {
+      await driveLocked(deps, runId);
+    } catch (error) {
+      if (signal?.aborted || error instanceof PullRequestReadError) throw error;
+      const latest = store.load(runId);
+      const active = latest.followUp?.active;
+      if (active && (latest.state === "building" || latest.state === "shipping")) {
+        const failures = (active.failures ?? 0) + 1;
+        const updated = { ...latest, followUp: { ...latest.followUp!, active: { ...active, failures } } };
+        if (failures >= 3) {
+          const message = error instanceof Error ? error.message : String(error);
+          store.save(transition(updated, "awaiting_human", clock(), {
+            reason: `follow-up failed three times: ${message}`, resumeTo: latest.state,
+          }));
+          log.append({ type: "follow-up.waiting", data: { stage: active.stage } });
+        } else store.save(updated);
+      }
+      throw error;
+    }
+    return "keep";
+  } finally {
+    lock.release();
+  }
+}
+
+async function driveLocked(deps: DriveDeps, runId: string): Promise<Run> {
   const { store, config } = deps;
   const out = deps.out ?? (() => {});
   const clock = deps.clock ?? (() => new Date());
@@ -126,7 +242,13 @@ export async function drive(deps: DriveDeps, runId: string): Promise<Run> {
   const binding = (role: "planner" | "coder" | "reviewer") => ({ adapter: deps.adapters[config.roles[role].harness], model: config.roles[role].model });
 
   for (;;) {
+    deps.signal?.throwIfAborted();
     const run = store.load(runId);
+    if (run.followUp?.active && (run.state === "building" || run.state === "shipping")) {
+      const stopped = await advanceRound(deps, run, requireWorkspace(run), prompts, log, clock);
+      if (stopped) return stopped;
+      continue;
+    }
     switch (run.state) {
       case "planning": {
         const planner = makePlanner(run.plannerKind ?? "builtin", prompts, deps.openspecBin);
@@ -163,7 +285,11 @@ export async function drive(deps: DriveDeps, runId: string): Promise<Run> {
       case "awaiting_plan_approval": {
         const r = await planGate({
           store, runId, workspace: ws, change: run.change!, channel: deps.channel, log, notes: prompts.describeCustomizations(), loosened: deps.loosened,
+        }).catch((error: unknown) => {
+          if (!(error instanceof NoPromptError)) throw error;
+          out(`Answer the plan approval in a terminal with \`software-factory resume ${runId}\`.`);
         });
+        if (!r) return run;
         if (!r.approved) {
           // Keep the human's reason for the next planning attempt, and start it from a clean plan directory.
           writeFileSync(join(files.dir, FEEDBACK), `The plan was rejected by ${r.decision.by}${r.decision.comment ? `: ${r.decision.comment}` : "."}`);
@@ -221,6 +347,128 @@ export async function drive(deps: DriveDeps, runId: string): Promise<Run> {
   }
 }
 
+const NEXT_ROUND_STAGE = {
+  sync: "merge",
+  merge: "triage",
+  triage: "build",
+  build: "ship",
+} as const;
+
+/** Checkpoint each stage before advancing to the next one. */
+async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["workspace"]>, prompts: PromptSet, log: EventLog, clock: () => Date): Promise<Run | undefined> {
+  const { store, config } = deps;
+  const followUp = run.followUp!;
+  const active = followUp.active!;
+  if (active.stage === "reply") return replyToFollowUp(deps, run, log, clock);
+  const plan = () => makePlanner(run.plannerKind ?? "builtin", prompts, deps.openspecBin).load(ws.path, run.approval!.change);
+  const agent = (role: "coder" | "reviewer") => {
+    const { harness, model } = config.roles[role];
+    return { adapter: deps.adapters[harness], model };
+  };
+  const workItem: WorkItemInput = {
+    store, runId: run.id, workspace: ws, coder: agent("coder"), reviewer: agent("reviewer"),
+    budgets: config.budgets, log, retrySession: config.retrySession, prompts, evidenceDir: runFiles(store, run.id).evidence,
+    verifyTimeoutMs: deps.verifyTimeoutMs, stepTimeoutMs: deps.stepTimeoutMs, clock, signal: deps.signal,
+  };
+  const now = clock();
+  const breach = evaluateBudgets(run, config.budgets, now);
+  if (breach) {
+    const stopped = store.save(stopOnBreach(run, breach, now));
+    log.append({ type: "follow-up.waiting", data: { budget: breach.kind } });
+    return stopped;
+  }
+  if (active.stage === "ship") return pushFollowUp(deps, run, ws, plan, log, clock);
+  if (active.stage === "sync") {
+    const remoteHead = await fetchFollowUpHead(ws, deps.signal);
+    const reason = await checkFollowUpHead(run, ws, remoteHead) ?? await mergeFollowUpHead(ws, remoteHead, deps.signal);
+    if (reason) {
+      const stopped = store.save(transition(run, "awaiting_human", clock(), { reason, resumeTo: "building" }));
+      log.append({ type: "follow-up.waiting", data: { stage: "sync" } });
+      return stopped;
+    }
+    const syncResult = { remote: remoteHead, head: await git(ws.path, ["rev-parse", "HEAD"]) };
+    store.save({ ...run, followUp: { ...followUp, active: { ...active, remoteHead, syncResult } } });
+  }
+  if (active.stage === "merge" && config.followUp.enabled) {
+    const facts = active.merge ? undefined : await deps.prClient.facts(run.pullRequestUrl!, deps.repo);
+    if (facts?.state === "unreadable") throw new PullRequestReadError(facts.reason);
+    if (active.merge || (facts?.state === "open" && facts.mergeable === "conflicting")) {
+      await mergeFollowUpBase(workItem, plan);
+      const latest = store.load(run.id);
+      return latest.state === "awaiting_human" ? latest : undefined;
+    }
+  }
+  if (active.stage === "triage") {
+    const url = run.pullRequestUrl!;
+    const facts = config.followUp.enabled ? await deps.prClient.facts(url, deps.repo) : { state: "closed" as const };
+    if (facts.state === "unreadable") throw new PullRequestReadError(facts.reason);
+    const ids = active.commentIds && new Set(active.commentIds);
+    const comments = facts.state === "open" ? (await selectComments(facts, {
+      handled: followUp.handled ?? [],
+      self: facts.viewerLogin ?? "",
+      accept: config.followUp.comments,
+      permission: (login) => deps.prClient.permission(url, login, deps.repo),
+    })).filter(({ id }) => !ids || ids.has(id)).slice(0, 20) : [];
+
+    if (comments.length) {
+      if (!checkPlanImmutable(run, ws.path).ok) {
+        return store.save(transition(run, "awaiting_human", clock(), { reason: "the approved plan changed before comment triage", resumeTo: "building" }));
+      }
+      const { harness, model } = config.roles.reviewer;
+      const result = await triageComments({
+        store, run, workspace: ws, plan: plan(), comments, agent: { adapter: deps.adapters[harness], model },
+        prompts, budgets: config.budgets, clock, log, stepTimeoutMs: deps.stepTimeoutMs, signal: deps.signal,
+      });
+      if ("stopped" in result) return result.stopped;
+      const { decisions } = result;
+      saveTriage(store, run.id, comments, decisions);
+      const urls = new Map(comments.map(({ id, url }) => [id, url]));
+      const open = decisions.flatMap((decision) => {
+        const suspicious = decision.decision === "decline" && decision.reason === "suspicious";
+        if (decision.decision !== "person" && !suspicious) return [];
+        return [{ commentId: decision.id, url: urls.get(decision.id)!, ...(suspicious ? { suspicious: true as const } : {}) }];
+      });
+      const handled = decisions.filter(({ decision }) => decision !== "fix").map(({ id }) => id);
+      store.save({
+        ...store.load(run.id),
+        followUp: {
+          ...followUp,
+          handled: [...(followUp.handled ?? []), ...handled],
+          open: [...(followUp.open ?? []), ...open],
+          active: { ...active, stage: "build" },
+        },
+      });
+      const counts = { fix: 0, decline: 0, person: 0, none: 0 };
+      for (const { decision } of decisions) counts[decision]++;
+      log.append({ type: "follow-up.filter", data: { round: followUp.rounds, ...counts } });
+      return;
+    }
+    saveTriage(store, run.id, [], []);
+    log.append({ type: "follow-up.filter", data: { round: followUp.rounds, fix: 0, decline: 0, person: 0, none: 0 } });
+  }
+  if (active.stage === "build") {
+    if (!active.buildBase) {
+      const buildBase = await git(ws.path, ["rev-parse", "HEAD"]);
+      store.save({ ...run, followUp: { ...followUp, active: { ...active, buildBase } } });
+    }
+    const requests = loadFollowUpRequests(store, run.id);
+    if (requests.length) {
+      if (!checkPlanImmutable(run, ws.path).ok) {
+        return store.save(transition(run, "awaiting_human", clock(), { reason: "the approved plan changed before the follow-up build", resumeTo: "building" }));
+      }
+      // Re-enter the shared loop from a clean baseline so an interrupted implementation cannot invalidate the red check.
+      await stashInterrupted(ws, `follow-up of ${run.id}`);
+      const outcome = await buildFollowUp(workItem, plan(), requests);
+      if (outcome.status !== "done") return store.load(run.id);
+    }
+  }
+  const stage = NEXT_ROUND_STAGE[active.stage];
+  // The build loop may have recorded calls and attempts.
+  const latest = store.load(run.id);
+  const next = stage === "ship" ? transition(latest, "shipping", clock()) : latest;
+  store.save({ ...next, followUp: { ...latest.followUp!, active: { ...latest.followUp!.active!, stage } } });
+}
+
 function requireWorkspace(run: Run): NonNullable<Run["workspace"]> {
   if (!run.workspace) throw new Error(`run ${run.id} has no workspace`);
   return run.workspace;
@@ -239,6 +487,22 @@ function finish(deps: DriveDeps, runId: string, log: EventLog): Run {
 
 const BLOCKED_HINT = "Fix the problems on the run's branch and commit them, then approve; or approve without a change to run the checks again (useful after upgrading the factory or repairing the environment); or reject the run.";
 
+export interface HumanDecider {
+  by: string;
+  via: "cli" | "dashboard";
+}
+
+function recordHumanDecision(store: RunStore, runId: string, decider: HumanDecider, approved: boolean, now: Date): void {
+  const log = new EventLog(runFiles(store, runId).events, runId, { factory: FACTORY_VERSION }, () => now);
+  log.append({
+    type: "approval",
+    gate: "human",
+    role: "approver",
+    ok: approved,
+    data: { by: decider.by, via: decider.via, at: now.toISOString(), automated: false },
+  });
+}
+
 /** The publisher's harness and model: its own binding, or the reviewer's. */
 function publisherAgent(deps: DriveDeps): { adapter: HarnessAdapter; model: string } {
   const b = publisherBinding(deps.config.roles);
@@ -246,7 +510,7 @@ function publisherAgent(deps: DriveDeps): { adapter: HarnessAdapter; model: stri
 }
 
 async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullable<Run["workspace"]>, log: EventLog, prompts: PromptSet): Promise<Run | undefined> {
-  const result: ShipGateResult = await shipGate({
+  const result = await shipGate({
     store: deps.store, runId, workspace: ws, plan, riskConfig: deps.config.risk, log,
     client: deps.prClient, publisher: { agent: publisherAgent(deps), budgets: deps.config.budgets, titlePattern: deps.config.pullRequest.titlePattern, prompts, stepTimeoutMs: deps.stepTimeoutMs }, evidenceDir: runFiles(deps.store, runId).evidence, verifyTimeoutMs: deps.verifyTimeoutMs, clock: deps.clock,
   });
@@ -254,35 +518,74 @@ async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullab
   switch (result.status) {
     case "pr_opened":
       out(`pull request opened (${result.risk} risk): ${result.url}${result.note ? `\n${result.note}` : ""}\nThe factory does not merge it; review and merge it yourself.`);
+      if (deps.config.followUp.enabled) {
+        try {
+          enrolRun(deps.home, deps.repo, runId);
+          if (!watcherRunning(deps.home)) out("Run `software-factory watch` to start watching for follow-up work.");
+        } catch (error) {
+          out(`Could not set up follow-up watching for run ${runId}: ${(error as Error).message}`);
+        }
+      }
       return finish(deps, runId, log);
     case "no_remote":
       out(`${result.message}`);
       return finish(deps, runId, log);
-    case "blocked":
-      out(`the final checks failed, so nothing was shipped:\n${result.problems.map((p) => `  - ${p}`).join("\n")}\n${BLOCKED_HINT}`);
+    case "blocked": {
+      const advice = result.unclaimed.length > 0 ? [
+        "Commit a test for each unclaimed scenario on the run's branch, then approve the run.",
+        "Add these claims to the tests using your test language's comment syntax.",
+        ...result.unclaimed.map((id) => `  // scenario: ${id}`),
+      ] : [];
+      out([
+        "the final checks failed, so nothing was shipped:",
+        ...result.problems.map((p) => `  - ${p}`),
+        ...advice,
+        BLOCKED_HINT,
+      ].join("\n"));
       return deps.store.load(runId);
+    }
   }
 }
 
 /**
  * A person has looked at a run that stopped for them and wants it to go on. Tasks that ran out of retries get a
- * fresh allowance, because the decision to continue is theirs. Then the run is driven again.
+ * fresh allowance, because the decision to continue is theirs. The caller holds the driver lock.
  */
-export async function approveAndContinue(deps: DriveDeps, runId: string): Promise<Run> {
-  const run = deps.store.load(runId);
-  if (run.state !== "awaiting_human" || !run.resumeTo) throw new Error(`run ${runId} is ${run.state}; nothing is waiting for a person`);
-  const restarting = run.tasks.filter((t) => t.status !== "done");
-  if (restarting.length === 0 && run.workspace && (await unchangedSinceBlocked(deps, run))) {
+export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock">, runId: string, decider: HumanDecider): Promise<Run> {
+  const { store } = deps;
+  const run = store.load(runId);
+  if (run.state !== "awaiting_human" || !run.resumeTo) throw new ApprovalRefusedError(`run ${runId} is ${run.state}; nothing is waiting for a person`);
+  if (run.followUp?.active) {
+    const clock = deps.clock ?? (() => new Date());
+    const next = store.save(approveFollowUp(run, clock()));
+    if (run.followUp.active.roundLimit) {
+      const log = new EventLog(runFiles(store, runId).events, runId, { factory: FACTORY_VERSION }, clock);
+      log.append({ type: "follow-up.start", data: { round: next.followUp!.rounds } });
+    }
+    recordHumanDecision(store, runId, decider, true, clock());
+    return next;
+  }
+  const restarting = run.tasks.some((t) => t.status !== "done");
+  if (!restarting && run.workspace && (await unchangedSinceBlocked(deps, run))) {
     deps.out?.("nothing on the run's branch has changed since the final checks blocked it, so they will run again; they only pass if the cause was outside the branch (for example an older factory version or the environment)");
   }
-  // Unfinished tasks start again from the last commit. Work a failed attempt left behind is stashed, not deleted; fixes a
-  // person committed on the run's branch are kept. When every task is done (the run stopped at shipping), nothing is touched.
-  if (restarting.length > 0 && run.workspace && (await stashInterrupted(await reuseWorkspace(run.workspace), `before approval of ${runId}`))) {
+  // Stash unfinished work so retries start from the last commit, preserving any committed fixes.
+  if (restarting && run.workspace && (await stashInterrupted(await reuseWorkspace(run.workspace), `before approval of ${runId}`))) {
     deps.out?.("uncommitted changes in the worktree were stashed (git stash list); commit fixes on the run's branch to keep them");
   }
-  deps.store.save({ ...run, tasks: run.tasks.map((t) => (t.status === "done" ? t : { ...t, status: "pending" as const, attempts: 0 })) });
-  deps.store.resolveHuman(runId);
-  return drive(deps, runId);
+  store.save({ ...run, tasks: run.tasks.map((t) => (t.status === "done" ? t : { ...t, status: "pending" as const, attempts: 0 })) });
+  recordHumanDecision(store, runId, decider, true, deps.clock?.() ?? new Date());
+  return store.resolveHuman(runId);
+}
+
+export async function approveAndContinue(deps: DriveDeps, runId: string, decider: HumanDecider): Promise<Run> {
+  const lock = lockRun(deps.store, runId);
+  try {
+    await approveRun(deps, runId, decider);
+    return await driveLocked(deps, runId);
+  } finally {
+    lock.release();
+  }
 }
 
 /** True when the last final check blocked the run and the branch still matches what was checked. */
@@ -295,19 +598,69 @@ export async function unchangedSinceBlocked(deps: Pick<DriveDeps, "store">, run:
   return ws !== undefined && (await branchFingerprint(ws.path)) === recorded;
 }
 
-/** A person gives up on a run that stopped for them. The branch and the trace stay in place. */
-export function rejectRun(store: RunStore, runId: string, reason: string, now: Date = new Date()): Run {
+/** A person gives up on a run that stopped for them. The caller holds the driver lock. */
+export function rejectRun(store: RunStore, runId: string, reason: string, decider: HumanDecider, now: Date = new Date()): Run {
   const run = store.load(runId);
   if (run.state !== "awaiting_human") throw new Error(`run ${runId} is ${run.state}; only a run waiting for a person can be rejected`);
-  return store.save({ ...run, state: "failed", reason: `rejected by a person: ${reason}`, resumeTo: undefined, updatedAt: now.toISOString() });
+  if (run.followUp?.active) throw new ApprovalRefusedError(`run ${runId} is in a follow-up round; reject it with \`software-factory reject ${runId}\` in its repository`);
+  const rejected = store.move(runId, "failed", { reason: `rejected by a person: ${reason}` });
+  recordHumanDecision(store, runId, decider, false, now);
+  return rejected;
+}
+
+/** A person gives up on a follow-up round that stopped for them. The caller holds the driver lock. */
+export async function rejectFollowUpRound(
+  { store, home, repo }: Pick<DriveDeps, "store" | "home" | "repo">,
+  runId: string, reason: string, decider: HumanDecider, now: Date = new Date(),
+): Promise<{ run: Run; savedRef?: string; stashed?: boolean }> {
+  const run = store.load(runId);
+  if (run.state !== "awaiting_human") throw new Error(`run ${runId} is ${run.state}; only a run waiting for a person can be rejected`);
+  const followUp = run.followUp;
+  if (!followUp?.active) throw new Error(`run ${runId} is not in a follow-up round`);
+  let savedRef: string | undefined;
+  let stashed = false;
+  if (!followUp.active.roundLimit) {
+    if (!run.workspace || !followUp.lastPushedCommit) throw new Error(`run ${runId} has no recorded workspace or last pushed commit`);
+    const ws = await reuseWorkspace(run.workspace);
+    const head = await git(ws.path, ["rev-parse", "HEAD"]);
+    const { active } = followUp;
+    const remote = active.pushedCommit ?? active.pendingIntegration?.remote ?? active.remoteHead ?? followUp.lastPushedCommit;
+    const pushed = await git(ws.path, ["merge-base", head, remote]);
+    const ref = `refs/factory/${runId}/round-${followUp.rounds}`;
+    // Git cannot stash unmerged entries. Stage their current contents without committing the merge.
+    if (await git(ws.path, ["ls-files", "--unmerged"])) await git(ws.path, ["add", "-u"]);
+    stashed = await stashInterrupted(ws, `rejected round ${followUp.rounds} of ${runId}`);
+    const mergeHead = await git(ws.path, ["rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"]);
+    if (existsSync(mergeHead)) await git(ws.path, ["merge", "--quit"]);
+    if (head !== pushed) {
+      await git(ws.path, ["update-ref", ref, head]);
+      await git(ws.path, ["reset", "--keep", pushed]);
+      savedRef = ref;
+    } else if (await git(ws.path, ["rev-parse", "--verify", "-q", ref]).catch(() => "")) {
+      // A previous rejection saved the commit before it was interrupted.
+      savedRef = ref;
+    }
+  }
+  removeEnrolment(home, repo, runId);
+  const closed = store.save(finishClosedFollowUp(run, now));
+  recordHumanDecision(store, runId, decider, false, now);
+  return { run: closed, savedRef, stashed };
 }
 
 /** Continue a run that stopped for a reason that is not a person's decision, such as an interrupted process. */
 export async function resumeRun(deps: DriveDeps, runId: string): Promise<Run> {
-  const run = deps.store.load(runId);
-  if (run.state === "awaiting_human") {
-    throw new Error(`run ${runId} is waiting for a person (${run.reason ?? "no reason recorded"}); use approve or reject`);
+  const lock = lockRun(deps.store, runId);
+  try {
+    const run = deps.store.load(runId);
+    if (run.state === "awaiting_human") {
+      throw new Error(`run ${runId} is waiting for a person (${run.reason ?? "no reason recorded"}); use approve or reject`);
+    }
+    if (run.state === "done" || run.state === "failed") {
+      throw new TerminalRunError(`run ${runId} is ${run.state} and cannot be resumed`);
+    }
+    if (!run.followUp?.active) await resumeInWorkspace(deps.store, runId); // stashes an interrupted attempt's partial changes, then resets it
+    return await driveLocked(deps, runId);
+  } finally {
+    lock.release();
   }
-  await resumeInWorkspace(deps.store, runId); // stashes an interrupted attempt's partial changes, then resets it
-  return drive(deps, runId);
 }

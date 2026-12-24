@@ -12,24 +12,29 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { coveredScenarios } from "../planning/coverage.js";
 import type { Plan, PlanTask } from "../schemas/plan.js";
 
 // The role instructions and rules live in src/prompts (core layer) and assets/prompts. These build the run input.
 
-export function planContext(plan: Plan, task: PlanTask): string {
+export function planContext(plan: Plan, task?: PlanTask): string {
   const reqs = plan.requirements
     .map((r) => `### ${r.name}\n${r.text}\n${r.scenarios.map((s) => `- scenario id \`${s.id}\`: ${s.name}\n    WHEN ${s.when}\n    THEN ${s.then}`).join("\n")}`)
     .join("\n\n");
   const removed = plan.removed.length
     ? `\n\nREQUIREMENTS THIS PLAN REMOVES (existing behavior and tests for these no longer hold)\n${plan.removed.map((r) => `- ${r.name}${r.reason ? `: ${r.reason}` : ""}`).join("\n")}`
     : "";
-  return `PLAN: ${plan.name}\n${plan.purpose}\n\nREQUIREMENTS AND SCENARIOS\n${reqs}${removed}\n\nTASK ${task.id}: ${task.description}`;
+  return `PLAN: ${plan.name}\n${plan.purpose}\n\nREQUIREMENTS AND SCENARIOS\n${reqs}${removed}${task ? `\n\nTASK ${task.id}: ${task.description}` : ""}`;
 }
 
 const section = (title: string, body: string | undefined) => (body ? `\n\n${title}:\n${body}` : "");
 
 export function verifyPrompt(plan: Plan, task: PlanTask, feedback?: string): string {
-  return `PHASE: VERIFY\n${planContext(plan, task)}\n\nWrite the acceptance tests for this task's scenarios.${section("YOUR PREVIOUS TESTS WERE REJECTED", feedback)}`;
+  const covered = coveredScenarios(plan, task);
+  const coverage = covered.length
+    ? `Each scenario needs a test that claims it with \`scenario: <id>\`.\n${covered.map((id) => `- ${id}`).join("\n")}`
+    : undefined;
+  return `PHASE: VERIFY\n${planContext(plan, task)}\n\nWrite the acceptance tests for this task's scenarios.${section("SCENARIOS THIS TASK MUST PROVE", coverage)}${section("YOUR PREVIOUS TESTS WERE REJECTED", feedback)}`;
 }
 
 export function supersedePrompt(plan: Plan, task: PlanTask, paths: readonly string[]): string {

@@ -34,6 +34,14 @@ export const PullRequestConfigSchema = z.object({
 });
 export type PullRequestConfig = z.infer<typeof PullRequestConfigSchema>;
 
+const FollowUpConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  pollMinutes: z.number().positive().default(5),
+  settleMinutes: z.number().nonnegative().default(10),
+  maxRounds: z.number().int().nonnegative().default(3),
+  comments: z.enum(["everyone", "trusted"]).default("everyone"),
+});
+
 export const BudgetsSchema = z.object({
   maxCalls: z.number().int().positive().default(60),
   maxRetriesPerTask: z.number().int().nonnegative().default(3),
@@ -115,6 +123,7 @@ export const ConfigSchema = z.object({
     publisher: RoleBindingSchema.optional(),
   }),
   pullRequest: PullRequestConfigSchema.default(() => PullRequestConfigSchema.parse({})),
+  followUp: FollowUpConfigSchema.default(() => FollowUpConfigSchema.parse({})),
   budgets: BudgetsSchema.default(() => BudgetsSchema.parse({})),
   /** Fresh session or resume the previous one when a role is retried. */
   retrySession: z.partialRecord(AgentRole, z.enum(["fresh", "resume"])).default({}),

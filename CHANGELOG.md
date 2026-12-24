@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.6.0](https://github.com/ayeshLK/software-factory/compare/v0.5.1...v0.6.0) (2026-12-22)
+
+
+### Features
+
+* **cli:** add report --suggest ([#39](https://github.com/ayeshLK/software-factory/issues/39)) ([2d32920](https://github.com/ayeshLK/software-factory/commit/2d32920f682789eb9d0464ad42063eb8d272e8a3))
+* **publisher:** draft pull request text from the repository's conventions ([#45](https://github.com/ayeshLK/software-factory/issues/45)) ([c42970e](https://github.com/ayeshLK/software-factory/commit/c42970e385dacda5bec2a914d46aeafffd804af6))
+* **run:** reopen a run that a call or time budget stopped ([#49](https://github.com/ayeshLK/software-factory/issues/49)) ([f753052](https://github.com/ayeshLK/software-factory/commit/f7530520597dbe5b04bbd495498497b49f9b3cf9))
+
+
+### Bug Fixes
+
+* **approve:** re-run the final checks on an unchanged blocked branch ([#47](https://github.com/ayeshLK/software-factory/issues/47)) ([4a04c8b](https://github.com/ayeshLK/software-factory/commit/4a04c8b6ac62c4e4b6508d4261653b5555bdffd0))
+* **pipeline:** give tests that a plan makes obsolete an owner ([#43](https://github.com/ayeshLK/software-factory/issues/43)) ([cadd53c](https://github.com/ayeshLK/software-factory/commit/cadd53c6105aa66ca5620a0e02b5b4cc3708ea3f))
+* **run:** count only working time against the elapsed-time budget ([#41](https://github.com/ayeshLK/software-factory/issues/41)) ([459013d](https://github.com/ayeshLK/software-factory/commit/459013d383db790e011e4ad0599f23934f48da52))
+
 ## [0.5.1](https://github.com/ayeshLK/software-factory/compare/v0.5.0...v0.5.1) (2026-12-21)
 
 

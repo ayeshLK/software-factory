@@ -45,7 +45,6 @@ const get = (path: string, headers: Record<string, string> = {}): Res => {
 };
 
 describe("dashboard page and script", () => {
-  // scenario: visual-design-and-accessibility/themes-and-motion
   it("serves HTML with a strict CSP and no external URLs", () => {
     const page = get("/");
     expect(page.status).toBe(200);
@@ -61,7 +60,6 @@ describe("dashboard page and script", () => {
     expect(page.text).not.toMatch(/\son[a-z]+\s*=/i); // no inline handlers
   });
 
-  // scenario: read-only-control-plane/only-get-requests-from-the-dashboard
   it("serves the script from the same server without external URLs", () => {
     const js = get("/app.js");
     expect(js.status).toBe(200);
@@ -71,7 +69,6 @@ describe("dashboard page and script", () => {
     expect(js.text).not.toMatch(/https?:\/\//);
   });
 
-  // scenario: refresh-keeps-context/polling-interval-kept
   it("reads the token from the fragment, sends it as a bearer header and polls every 3 seconds", () => {
     const js = get("/app.js").text;
     expect(js).toContain("location.hash");
@@ -83,19 +80,5 @@ describe("dashboard page and script", () => {
     expect(js).toMatch(/3000|3_000/);
     expect(js).toContain("textContent");
     expect(js).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(/);
-  });
-});
-
-describe("read-only control plane dashboard", () => {
-  // scenario: read-only-control-plane/dashboard-points-to-the-cli-for-decisions
-  it("shows the approve and reject commands and sends only GET requests", () => {
-    const all = get("/").text + "\n" + get("/app.js").text;
-    expect(all).toContain("software-factory approve");
-    expect(all).toContain("software-factory reject");
-    expect(all).not.toMatch(/<form/i);
-    expect(all).not.toMatch(/["'](POST|PUT|DELETE|PATCH)["']/i);
-    expect(all).not.toMatch(/method\s*:/);
-    expect(all).not.toContain("XMLHttpRequest");
-    expect(all).not.toContain("WebSocket");
   });
 });

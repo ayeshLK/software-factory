@@ -64,14 +64,37 @@ function runTitle(run) {
   return run.request?.trim() ? run.request : run.id;
 }
 
-function decisionCommands(id) {
-  const argument = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(id)
+function runArgument(id) {
+  return /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(id)
     ? id
     : "-- '" + id.replaceAll("'", "'\\''") + "'";
+}
+
+function decisionCommands(id) {
+  const argument = runArgument(id);
   return {
     approve: "software-factory approve " + argument,
     reject: "software-factory reject " + argument,
   };
+}
+
+function cardActions(run) {
+  const running = Boolean(run.driving);
+  const canDecide = run.state === "awaiting_human" && run.resumeTo !== "shipping" && !running;
+  return { approve: canDecide, reject: canDecide, running };
+}
+
+function planApprovalCommands(run) {
+  return run.state === "awaiting_plan_approval" && !run.driving
+    ? { resume: "software-factory resume " + runArgument(run.id) }
+    : {};
+}
+
+function validateDecision({ name, reason }) {
+  if (!name.trim()) return "Your name is required.";
+  if (name.length > 100) return "Your name must be at most 100 characters.";
+  if (reason?.length > 500) return "The reason is too long. Use at most 500 characters.";
+  return "";
 }
 
 function safeLink(url) {

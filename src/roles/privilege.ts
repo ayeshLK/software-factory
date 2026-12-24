@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 import { runCommand } from "../platform/index.js";
 import type { RoleDefinition } from "./registry.js";
@@ -79,7 +79,9 @@ export async function snapshot(cwd: string): Promise<Snapshot> {
     const path = entry.slice(3);
     if (status[0] === "R" || status[0] === "C") i++; // the next entry is the original path
     const file = join(cwd, path);
-    snap.set(path, existsSync(file) ? createHash("sha256").update(readFileSync(file)).digest("hex") : "<deleted>");
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    const content = stat?.isSymbolicLink() ? readlinkSync(file) : stat?.isFile() ? readFileSync(file) : "";
+    snap.set(path, stat ? `${stat.mode}:${createHash("sha256").update(content).digest("hex")}` : "<deleted>");
   }
   return snap;
 }

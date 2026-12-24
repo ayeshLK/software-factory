@@ -319,3 +319,45 @@ describe("settings the project loosens", () => {
     expect(resolveIt({ configFile: other }).loosened).toEqual([]);
   });
 });
+
+describe("follow-up settings", () => {
+  const defaults = { enabled: true, pollMinutes: 5, settleMinutes: 10, maxRounds: 3, comments: "everyone" };
+
+  it("has defaults when there is no followUp section, and fills the rest of a partial one // scenario: follow-up-settings-are-configurable/defaults", () => {
+    project({ roles: roles("p") });
+    expect(resolveIt().config).toHaveProperty("followUp", defaults);
+    project({ roles: roles("p"), followUp: { comments: "trusted", maxRounds: 1 } });
+    expect(resolveIt().config).toHaveProperty("followUp", { ...defaults, comments: "trusted", maxRounds: 1 });
+  });
+
+  const loosened = (u: object, pr: object): string[] => {
+    user({ roles: roles("u"), followUp: u });
+    project({ followUp: pr });
+    return resolveIt().loosened;
+  };
+
+  it("lists a project that accepts everyone when the user accepts trusted commenters only, not the reverse // scenario: follow-up-settings-are-configurable/project-loosens-a-follow-up-setting", () => {
+    const l = loosened({ comments: "trusted" }, { comments: "everyone" });
+    expect(l).toHaveLength(1);
+    expect(l[0]).toContain("followUp.comments");
+    expect(l[0]).toContain("everyone");
+    expect(l[0]).toContain("trusted");
+    expect(loosened({ comments: "everyone" }, { comments: "trusted" })).toEqual([]);
+  });
+
+  it("lists more rounds than the user allows, not fewer // scenario: follow-up-settings-are-configurable/project-loosens-a-follow-up-setting", () => {
+    const l = loosened({ maxRounds: 2 }, { maxRounds: 7 });
+    expect(l).toHaveLength(1);
+    expect(l[0]).toContain("followUp.maxRounds");
+    expect(l[0]).toContain("7");
+    expect(l[0]).toContain("2");
+    expect(loosened({ maxRounds: 7 }, { maxRounds: 2 })).toEqual([]);
+  });
+
+  it("lists a project that enables follow-up the user disabled, not the reverse // scenario: follow-up-settings-are-configurable/project-loosens-a-follow-up-setting", () => {
+    const l = loosened({ enabled: false }, { enabled: true });
+    expect(l).toHaveLength(1);
+    expect(l[0]).toContain("followUp.enabled");
+    expect(loosened({ enabled: true }, { enabled: false })).toEqual([]);
+  });
+});

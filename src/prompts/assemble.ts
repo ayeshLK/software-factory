@@ -57,7 +57,7 @@ const HEADINGS = { core: "Factory rules (fixed)", role: "Role instructions", add
 export function assemble(set: PromptSet, key: PromptKey, input: AssembleInput): Assembled {
   const values: PromptValues = { role: key.split(".")[0], harness: input.harness, model: input.model, ...input.values };
   const { role, additions } = set.resolve(key, input.harness);
-  const core = coreLayer(key, { mode: input.mode, ui: input.ui });
+  const core = coreLayer(key, { mode: input.mode, ui: input.ui, followUp: input.followUp });
   const roleText = substitute(role.text, values);
   const addText = additions.map((a) => `(from ${a.origin} guidance)\n${substitute(a.text, values)}`).join("\n\n");
   const layer = (name: LayerName, source: string, text: string): Layer => ({ name, source, text, hash: hash(text) });

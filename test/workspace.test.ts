@@ -12,14 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { RunStore, TerminalRunError } from "../src/run/store.js";
 import { abandonTask, completeTask, startAttempt } from "../src/run/tasks.js";
 import { PlanSchema } from "../src/schemas/plan.js";
-import { commitSubjects, commitTask, createWorkspace, detectBaseBranch, discardUncommitted, GitError, NotAGitRepositoryError, WorkspaceMissingError, reuseWorkspace } from "../src/workspace/git.js";
+import { commitSubjects, commitTask, createWorkspace, detectBaseBranch, discardUncommitted, GitError, NotAGitRepositoryError, resolveBase, WorkspaceMissingError, reuseWorkspace, type BaseResolution } from "../src/workspace/git.js";
 import { resumeInWorkspace } from "../src/workspace/resume.js";
 import { buildPullRequestBody, GhPullRequestClient, ship, type PullRequestClient, type PullRequestRequest, type PullRequestState } from "../src/workspace/ship.js";
 import { addBareRemote, initRepo, put, sh } from "./support/git.js";
@@ -92,6 +92,13 @@ class FakePrClient implements PullRequestClient {
   async state(): Promise<PullRequestState> {
     return { state: "open" };
   }
+  async facts() {
+    return { state: "open" as const, mergeable: "mergeable" as const, threads: [], reviews: [], comments: [] };
+  }
+  async permission() {
+    return "write" as const;
+  }
+  async reply(): Promise<void> {}
 }
 
 describe("base branch", () => {
@@ -282,5 +289,127 @@ describe("reading a pull request's state", () => {
     try {
       expect(await new GhPullRequestClient().state("u", tmpdir())).toMatchObject({ state: "unreadable" });
     } finally { restore(); }
+  });
+});
+
+describe("the commit a run starts from", () => {
+  /** A repository whose `origin` has the same `main`, and a second clone for moving the remote ahead. */
+  async function withRemote() {
+    const repo = await initRepo();
+    const bare = await addBareRemote(repo);
+    await sh(repo, ["push", "-q", "origin", "main"]);
+    const other = realpathSync(mkdtempSync(join(tmpdir(), "other-")));
+    await sh(other, ["clone", "-q", "-b", "main", bare, "."]);
+    await sh(other, ["config", "user.email", "t@example.com"]);
+    await sh(other, ["config", "user.name", "Test"]);
+    /** Commit on the remote through the second clone. */
+    const advance = async (file: string) => {
+      put(other, file, "merged on the remote\n");
+      await sh(other, ["add", "."]);
+      await sh(other, ["commit", "-qm", `add ${file}`]);
+      await sh(other, ["push", "-q", "origin", "main"]);
+      return sh(other, ["rev-parse", "HEAD"]);
+    };
+    return { repo, bare, advance };
+  }
+  const start = async (repo: string) => {
+    let base: (BaseResolution & { branch: string }) | undefined;
+    const ws = await createWorkspace(repo, "run1", { fetchBase: true, onBase: (b) => { base = b; } });
+    return { ws, base: base! };
+  };
+
+  // scenario: project-base-branch/local-base-is-behind-the-remote
+  it("starts from the remote tip when the local base branch is behind, and leaves the local branch alone", async () => {
+    const { repo, advance } = await withRemote();
+    const localBefore = await sh(repo, ["rev-parse", "main"]);
+    const remoteTip = await advance("merged.txt");
+
+    const { ws, base } = await start(repo);
+
+    expect(ws.baseCommit).toBe(remoteTip);
+    expect(base).toMatchObject({ source: "origin", leftOut: 0, commit: remoteTip });
+    expect(existsSync(join(ws.path, "merged.txt"))).toBe(true);
+    expect(await sh(repo, ["rev-parse", "main"])).toBe(localBefore);
+    expect(await sh(repo, ["status", "--porcelain"])).toBe("");
+  });
+
+  // scenario: project-base-branch/local-base-has-commits-the-remote-lacks
+  it("starts from the remote tip and reports the commits left out when the local base branch is ahead", async () => {
+    const { repo } = await withRemote();
+    const remoteTip = await sh(repo, ["rev-parse", "origin/main"]);
+    put(repo, "local-only.txt", "not pushed\n");
+    await sh(repo, ["add", "."]);
+    await sh(repo, ["commit", "-qm", "local only"]);
+    const localTip = await sh(repo, ["rev-parse", "main"]);
+
+    const { ws, base } = await start(repo);
+
+    expect(ws.baseCommit).toBe(remoteTip);
+    expect(base).toMatchObject({ source: "origin", leftOut: 1 });
+    expect(existsSync(join(ws.path, "local-only.txt"))).toBe(false);
+    expect(await sh(repo, ["rev-parse", "main"])).toBe(localTip);
+  });
+
+  // scenario: project-base-branch/local-base-has-commits-the-remote-lacks
+  it("starts from the remote tip when the local and remote base branches have diverged", async () => {
+    const { repo, advance } = await withRemote();
+    put(repo, "local-only.txt", "not pushed\n");
+    await sh(repo, ["add", "."]);
+    await sh(repo, ["commit", "-qm", "local only"]);
+    const remoteTip = await advance("merged.txt");
+
+    const { ws, base } = await start(repo);
+
+    expect(ws.baseCommit).toBe(remoteTip);
+    expect(base).toMatchObject({ source: "origin", leftOut: 1 });
+    expect(existsSync(join(ws.path, "merged.txt"))).toBe(true);
+    expect(existsSync(join(ws.path, "local-only.txt"))).toBe(false);
+  });
+
+  // scenario: project-base-branch/no-remote
+  it("starts from the local base branch when there is no origin remote", async () => {
+    const repo = await initRepo();
+    const { ws, base } = await start(repo);
+    expect(ws.baseCommit).toBe(await sh(repo, ["rev-parse", "main"]));
+    expect(base).toMatchObject({ source: "local", leftOut: 0, reason: "no-remote" });
+  });
+
+  // scenario: project-base-branch/remote-cannot-be-read
+  it("starts from the local base branch when the remote cannot be read", async () => {
+    const { repo, bare } = await withRemote();
+    rmSync(bare, { recursive: true, force: true });
+    const { ws, base } = await start(repo);
+    expect(ws.baseCommit).toBe(await sh(repo, ["rev-parse", "main"]));
+    expect(base).toMatchObject({ source: "local", reason: "unreachable" });
+  });
+
+  // scenario: project-base-branch/remote-cannot-be-read
+  it("gives up on a fetch that takes longer than its limit instead of waiting", async () => {
+    const { repo } = await withRemote();
+    await sh(repo, ["remote", "set-url", "origin", "ssh://git@example.invalid/x.git"]);
+    const saved = process.env.GIT_SSH_COMMAND;
+    process.env.GIT_SSH_COMMAND = "sleep 30 #";
+    const started = Date.now();
+    try {
+      const base = await resolveBase(repo, "main", { timeoutMs: 300 });
+      expect(base).toMatchObject({ source: "local", reason: "unreachable" });
+      expect(Date.now() - started).toBeLessThan(10_000);
+    } finally {
+      if (saved === undefined) delete process.env.GIT_SSH_COMMAND;
+      else process.env.GIT_SSH_COMMAND = saved;
+    }
+  });
+
+  it("starts from the local base branch when origin has no such branch yet", async () => {
+    const repo = await initRepo();
+    await addBareRemote(repo); // nothing pushed
+    const { base } = await start(repo);
+    expect(base).toMatchObject({ source: "local", reason: "missing" });
+  });
+
+  it("keeps the archive flow strict: it fails rather than falling back when it cannot read the remote", async () => {
+    const { repo, bare } = await withRemote();
+    rmSync(bare, { recursive: true, force: true });
+    await expect(createWorkspace(repo, "run1", { fromRemote: true })).rejects.toThrow(GitError);
   });
 });

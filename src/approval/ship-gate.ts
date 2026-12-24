@@ -39,14 +39,16 @@ export async function collectRiskFacts(ws: Workspace, run: Run, reviewerConcerns
 }
 
 /** The facts that come from the branch's diff against its base. */
-export async function collectDiffFacts(ws: Workspace): Promise<Pick<RiskFacts, "changedPaths" | "diffLines">> {
-  const names = await git(ws.path, ["diff", "--name-only", `${ws.baseCommit}..HEAD`]);
-  const numstat = await git(ws.path, ["diff", "--numstat", `${ws.baseCommit}..HEAD`]);
-  const diffLines = numstat.split("\n").filter(Boolean).reduce((n, l) => {
-    const [add, del] = l.split("\t");
-    return n + (Number(add) || 0) + (Number(del) || 0); // binary files show "-"
-  }, 0);
-  return { changedPaths: names.split("\n").filter(Boolean), diffLines };
+export async function collectDiffFacts(ws: Workspace, head = "HEAD", paths: string[] = []): Promise<Pick<RiskFacts, "changedPaths" | "diffLines">> {
+  const numstat = await git(ws.path, ["--literal-pathspecs", "diff", "--no-renames", "--numstat", "-z", ws.baseCommit, head, "--", ...paths]);
+  const changedPaths: string[] = [];
+  let diffLines = 0;
+  for (const entry of numstat.split("\0").filter(Boolean)) {
+    const [add, del] = entry.split("\t", 2);
+    changedPaths.push(entry.slice(add!.length + del!.length + 2));
+    diffLines += (Number(add) || 0) + (Number(del) || 0); // binary files show "-"
+  }
+  return { changedPaths, diffLines };
 }
 
 /** Concerns the reviewer attached to approvals during the run, counted from the trace. */
@@ -59,7 +61,7 @@ export function countReviewerConcerns(log: EventLog): number {
 
 export type ShipGateResult =
   /** Verification or traceability failed again at the end; nothing was asked of a human, nothing was shipped. */
-  | { status: "blocked"; problems: string[] }
+  | { status: "blocked"; problems: string[]; unclaimed: string[] }
   | { status: "pr_opened"; url: string; risk: string; /** Set when the pull request text was not drafted. */ note?: string }
   | { status: "no_remote"; message: string; risk: string };
 
@@ -112,8 +114,11 @@ export async function shipGate(input: {
   log.append({ type: "gate", gate: "final-traceability", ok: trace.ok, ...(blocked ? { data: { fingerprint: await branchFingerprint(ws.path) } } : trace.existingOnly.length ? { data: { existingOnly: trace.existingOnly.join(", ") } } : {}) });
   if (blocked) {
     const problems = [...results.filter((r) => !r.ok).map((r) => `${r.name} failed (exit ${r.exitCode})`), ...trace.problems];
-    store.move(runId, "awaiting_human", { reason: `final checks failed: ${problems.join("; ")}`, resumeTo: "building" });
-    return { status: "blocked", problems };
+    store.move(runId, "awaiting_human", {
+      reason: `final checks failed: ${problems.join("; ")}`,
+      resumeTo: trace.unclaimed.length > 0 ? "shipping" : "building",
+    });
+    return { status: "blocked", problems, unclaimed: trace.unclaimed };
   }
 
   const computed = computeRisk(await collectRiskFacts(ws, run, countReviewerConcerns(log)), input.riskConfig);
@@ -125,13 +130,15 @@ export async function shipGate(input: {
     ? await draftPullRequestText({ store, runId, workspace: ws, plan, log, clock: input.clock, publisher: input.publisher.agent, budgets: input.publisher.budgets, titlePattern: input.publisher.titlePattern, stepTimeoutMs: input.publisher.stepTimeoutMs, prompts: input.publisher.prompts })
     : { text: { title: `chore: ${plan.name}`, description: "" }, drafted: false, drafts: 0 };
 
+  const lastPushedCommit = await git(ws.path, ["rev-parse", `refs/heads/${ws.branch}`]);
   const result = await ship(
     ws,
     { plan, text: { ...drafted.text, note: drafted.note }, tasks: run.tasks.map((t) => ({ id: t.id, description: plan.tasks.find((p) => p.id === t.id)?.description ?? t.id, status: t.status })), verification: results.map((r) => ({ name: r.name, ok: r.ok })), effectiveRisk: effective.level, riskReasons },
     input.client,
   );
   if (result.status === "pr_opened") {
-    store.save({ ...store.load(runId), pullRequestUrl: result.url });
+    const shipped = store.load(runId);
+    store.save({ ...shipped, pullRequestUrl: result.url, followUp: { rounds: 0, ...shipped.followUp, lastPushedCommit } });
     store.move(runId, "done");
     log.append({ type: "shipped", ok: true, data: { url: result.url } });
     return { status: "pr_opened", url: result.url, risk: effective.level, ...(drafted.note ? { note: drafted.note } : {}) };

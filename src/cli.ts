@@ -14,19 +14,22 @@
 // limitations under the License.
 
 import { once } from "node:events";
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { pathToFileURL } from "node:url";
-import { CliChannel, type ApprovalChannel } from "./approval/channel.js";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { CliChannel, NoPromptChannel, type ApprovalChannel } from "./approval/channel.js";
 import { ConfigError, factoryHome, PROJECT_DIR, resolveConfig, type ResolveOptions } from "./config/load.js";
 import { startControlPlane } from "./control-plane/server.js";
 import { defaultAdapters, type AdapterSet } from "./harness/preflight.js";
-import { approveAndContinue, rejectRun, resumeRun, startRun, StartError, type DriveDeps } from "./orchestrator/drive.js";
+import { approveAndContinue, rejectFollowUpRound, rejectRun, resumeRun, startRun, StartError, type DriveDeps } from "./orchestrator/drive.js";
 import { openTerminalChat } from "./planning/terminal-chat.js";
+import { startBackground } from "./platform/index.js";
 import { HARNESS_VARIANTS } from "./prompts/core.js";
 import { loadPromptSet, PromptError, type Harness } from "./prompts/load.js";
 import { showPrompt } from "./prompts/show.js";
+import { acquireRunLock, RunBusyError } from "./run/lock.js";
 import { reopenRun, budgetStopKind } from "./run/reopen.js";
 import { RunStore } from "./run/store.js";
 import type { Config } from "./schemas/config.js";
@@ -39,6 +42,8 @@ import { renderSuggestions, suggest } from "./trace/suggest.js";
 import { FACTORY_VERSION } from "./version.js";
 import { factoryDir, git } from "./workspace/git.js";
 import { archivePlan } from "./orchestrator/archive-plan.js";
+import { isEnrolled } from "./watch/registry.js";
+import { watchRuns } from "./watch/watcher.js";
 import { GhPullRequestClient, type PullRequestClient } from "./workspace/ship.js";
 
 export { startControlPlane };
@@ -54,7 +59,8 @@ interface Command {
 export const COMMANDS: Command[] = [
   { name: "init", usage: "init [--user]", summary: "Write a starter .software-factory/config.json, or with --user ~/.software-factory/config.json (never overwrites).", example: "init" },
   { name: "run", usage: "run \"<request>\" [--interactive|--headless] [--planning-ui chat|native] [--planner openspec|builtin] [--base <branch>] [--probe]", summary: "Plan, build, verify, review and open a pull request for a request.", example: "run \"add a slugify helper\"" },
-  { name: "resume", usage: "resume <run>", summary: "Continue a run that was interrupted.", example: "resume <run>" },
+  { name: "resume", usage: "resume <run> [--no-prompt]", summary: "Continue an interrupted run. Use --no-prompt for headless planning and to leave plan and ship approvals pending.", example: "resume <run>" },
+  { name: "watch", usage: "watch [--once]", summary: "Check enrolled pull requests across repositories for follow-up work.", example: "watch --once" },
   { name: "status", usage: "status [<run>]", summary: "Show one run, or list all runs.", example: "status" },
   { name: "approve", usage: "approve <run>", summary: "Let a run that stopped for a person continue (retries are renewed).", example: "approve <run>" },
   { name: "reopen", usage: "reopen <run>", summary: "Let a run that a call or time budget stopped continue, with a fresh budget (then approve it).", example: "reopen <run>" },
@@ -64,7 +70,7 @@ export const COMMANDS: Command[] = [
   { name: "archive-plan", usage: "archive-plan <run>", summary: "After the run's pull request has merged, archive its OpenSpec plan on a fresh branch and open a pull request for it.", example: "archive-plan <run>" },
   { name: "archive", usage: "archive <run> [--include-sessions]", summary: "Keep a redacted copy of a finished run under the factory directory.", example: "archive <run>" },
   { name: "report", usage: "report [<run>] [--all] [--suggest]", summary: "A run's timeline, or first-pass rate, failures per gate and cost across runs with optional tuning suggestions.", example: "report --all" },
-  { name: "serve", usage: "serve [--port <n>]", summary: "Serve a read-only dashboard on loopback (default port 7420).", example: "serve --port 0" },
+  { name: "serve", usage: "serve [--port <n>]", summary: "Serve a dashboard on loopback (default port 7420).", example: "serve --port 0" },
 ];
 
 export function helpText(): string {
@@ -127,6 +133,21 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
     }
     const known = COMMANDS.find((c) => c.name === command);
     if (!known) throw new UsageError(`unknown command "${command}". Run with --help to see the commands.`);
+    if (command === "watch") {
+      const { values } = parseArgs({ args: rest, options: { once: { type: "boolean" } } });
+      const parentEnv = env.parentEnv ?? process.env;
+      const home = factoryHome(parentEnv);
+      await watchRuns({
+        home, env: parentEnv, once: values.once ?? false, signal: env.signal, out,
+        report: (line) => env.stderr.write(`${line}\n`),
+        deps: {
+          adapters: env.adapters ?? defaultAdapters(), prClient: env.prClient, verifyTimeoutMs: env.verifyTimeoutMs,
+          userPromptDir: env.userPromptDir ?? join(home, "prompts"),
+          channel: { request: async () => { throw new Error("watch cannot request approval"); } },
+        },
+      });
+      return 0;
+    }
     if (command === "serve") {
       const { values } = parseArgs({
         args: rest,
@@ -136,7 +157,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       if (!/^\d+$/.test(port) || Number(port) > 65535) throw new UsageError("--port must be an integer from 0 to 65535");
       const repo = await repoRoot(resolve(env.cwd, values.repo ?? "."));
       const store = new RunStore(join(await factoryDir(repo), "runs"));
-      await serve(store, Number(port), out, env.signal);
+      await serve(repo, store, Number(port), out, env.signal);
       return 0;
     }
     const { values, positionals } = parseArgs({
@@ -147,6 +168,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         "planning-ui": { type: "string" },
         probe: { type: "boolean" }, reason: { type: "string" }, out: { type: "string" }, "include-sessions": { type: "boolean" }, all: { type: "boolean" },
         ...(command === "report" ? { suggest: { type: "boolean" } as const } : {}),
+        ...(command === "resume" ? { "no-prompt": { type: "boolean" } as const } : {}),
         harness: { type: "string" }, "project-dir": { type: "string" }, "user-dir": { type: "string" }, user: { type: "boolean" },
       },
     });
@@ -158,9 +180,10 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
     }
     const repo = await repoRoot(resolve(env.cwd, values.repo ?? "."));
     const penv = env.parentEnv ?? process.env;
+    const home = factoryHome(penv);
     const explicitConfig = values.config ? resolve(repo, values.config) : undefined;
     const resolveOpts = { repo, configFile: explicitConfig, env: penv };
-    const userPromptDir = env.userPromptDir ?? join(factoryHome(penv), "prompts");
+    const userPromptDir = env.userPromptDir ?? join(home, "prompts");
     const store = new RunStore(join(await factoryDir(repo), "runs"));
     const needRun = (): string => {
       const id = positionals[0];
@@ -170,7 +193,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
     };
     const deps = (resolved = resolveConfig(resolveOpts)): DriveDeps => {
       return {
-        repo, store, config: resolved.config, loosened: resolved.loosened, adapters: env.adapters ?? defaultAdapters(),
+        repo, home, store, config: resolved.config, loosened: resolved.loosened, adapters: env.adapters ?? defaultAdapters(),
         channel: env.channel ?? new CliChannel({ input: env.stdin as NodeJS.ReadableStream & import("node:stream").Readable, output: env.stdout as unknown as import("node:stream").Writable }),
         prClient: env.prClient ?? new GhPullRequestClient(), out, terminal: env.terminal, userPromptDir, verifyTimeoutMs: env.verifyTimeoutMs,
         openPlanningChat: () => openTerminalChat(env.stdin, env.stdout),
@@ -179,7 +202,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
 
     switch (command) {
       case "init": {
-        const target = values.user ? join(factoryHome(penv), "config.json") : (explicitConfig ?? join(repo, PROJECT_DIR, "config.json"));
+        const target = values.user ? join(home, "config.json") : (explicitConfig ?? join(repo, PROJECT_DIR, "config.json"));
         if (existsSync(target)) throw new UsageError(`${target} already exists; it is not overwritten`);
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, JSON.stringify(STARTER_CONFIG, null, 2) + "\n");
@@ -205,10 +228,16 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         });
         return summarize(run, out);
       }
-      case "resume":
-        return summarize(await resumeRun(deps(), needRun()), out);
+      case "resume": {
+        const runDeps = deps();
+        if (values["no-prompt"]) {
+          runDeps.channel = new NoPromptChannel();
+          runDeps.terminal = false;
+        }
+        return summarize(await resumeRun(runDeps, needRun()), out);
+      }
       case "approve":
-        return summarize(await approveAndContinue(deps(), needRun()), out);
+        return summarize(await approveAndContinue(deps(), needRun(), { by: userInfo().username, via: "cli" }), out);
       case "reopen": {
         const id = needRun();
         const files = runFiles(store, id);
@@ -217,12 +246,31 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         return 0;
       }
       case "reject": {
-        const run = rejectRun(store, needRun(), values.reason ?? "no reason given");
-        out(`run ${run.id} rejected: ${run.reason}`);
-        return 0;
+        const runId = needRun();
+        const release = acquireRunLock(store, runId, "cli");
+        try {
+          const reason = values.reason ?? "no reason given";
+          const decider = { by: userInfo().username, via: "cli" as const };
+          if (store.load(runId).followUp?.active) {
+            const { run, savedRef, stashed } = await rejectFollowUpRound({ store, home, repo }, runId, reason, decider);
+            out(`follow-up round for run ${run.id} rejected (${reason}). The run is done.`);
+            if (savedRef) out(`Unpushed commits are saved at ${savedRef}.`);
+            if (stashed) out("Uncommitted changes were stashed. Find them with `git stash list`.");
+          } else {
+            const run = rejectRun(store, runId, reason, decider);
+            out(`run ${run.id} rejected: ${run.reason}`);
+          }
+          return 0;
+        } finally {
+          release();
+        }
       }
       case "status": {
-        if (positionals[0]) return describe(store, needRun(), out), 0;
+        if (positionals[0]) {
+          const id = needRun();
+          describe(store, id, isEnrolled(home, repo, id), out);
+          return 0;
+        }
         const ids = store.list();
         if (ids.length === 0) out("no runs yet");
         for (const id of ids) {
@@ -280,12 +328,12 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
     }
     return 0;
   } catch (e) {
-    if ((command === "serve" || ((command === "run" || command === "prompts") && e instanceof Error && e.message.includes("--planning-ui"))) &&
+    if ((command === "watch" || command === "serve" || ((command === "run" || command === "prompts") && e instanceof Error && e.message.includes("--planning-ui"))) &&
         e instanceof TypeError && "code" in e && String(e.code).startsWith("ERR_PARSE_ARGS_")) {
       env.stderr.write(`${e.message}\n`);
       return 2;
     }
-    if (e instanceof UsageError || e instanceof ConfigError || e instanceof PromptError || e instanceof StartError) {
+    if (e instanceof UsageError || e instanceof ConfigError || e instanceof PromptError || e instanceof StartError || e instanceof RunBusyError) {
       env.stderr.write(`${e.message}\n`);
       return e instanceof UsageError ? 2 : 1;
     }
@@ -294,7 +342,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
   }
 }
 
-async function serve(store: RunStore, port: number, out: (s: string) => void, signal?: AbortSignal): Promise<void> {
+async function serve(repo: string, store: RunStore, port: number, out: (s: string) => void, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return;
   const shutdown = new AbortController();
   const stopped = once(shutdown.signal, "abort");
@@ -303,10 +351,18 @@ async function serve(store: RunStore, port: number, out: (s: string) => void, si
   process.on("SIGTERM", stop);
   signal?.addEventListener("abort", stop, { once: true });
   try {
-    const server = await startControlPlane({ store, port });
+    const server = await startControlPlane({
+      store,
+      port,
+      launch: (runId) => {
+        const logFile = join(runFiles(store, runId).dir, "dashboard-resume.log");
+        appendFileSync(logFile, `\n${new Date().toISOString()} Resuming run ${JSON.stringify(runId)}\n`, { mode: 0o600 });
+        return startBackground(process.execPath, [fileURLToPath(import.meta.url), "resume", "--no-prompt", "--repo", repo, "--", runId], { cwd: repo, logFile });
+      },
+    });
     try {
       out(server.url);
-      out("Read-only dashboard. Use the CLI to approve or reject runs.");
+      out("Dashboard can approve or reject runs waiting for you. Answer plan and ship approvals in the terminal.");
       await stopped;
     } finally {
       await server.close();
@@ -331,7 +387,7 @@ function redaction(opts: ResolveOptions, env: CliEnv) {
   return { patterns: config?.trace.redactPatterns, envNames: config?.trace.redactEnv, env: env.parentEnv };
 }
 
-function describe(store: RunStore, id: string, out: (s: string) => void): void {
+function describe(store: RunStore, id: string, watched: boolean, out: (s: string) => void): void {
   const r = store.load(id);
   out(`run ${r.id}: ${r.state}${r.reason ? ` (${r.reason})` : ""}`);
   if (r.idea) out(`request: ${r.idea}`);
@@ -339,6 +395,10 @@ function describe(store: RunStore, id: string, out: (s: string) => void): void {
   if (r.approval) out(`plan approved by ${r.approval.approvedBy}`);
   for (const t of r.tasks) out(`  ${t.id}  ${t.status.padEnd(11)} attempts ${t.attempts}`);
   if (r.pullRequestUrl) out(`pull request: ${r.pullRequestUrl}`);
+  out(`follow-up rounds: ${r.followUp?.rounds ?? 0} (${watched ? "watched" : "not watched"})`);
+  for (const item of r.followUp?.open ?? []) {
+    out(`  ${item.suspicious ? "suspicious comment" : "comment left for a person"}: ${item.url}`);
+  }
   if (r.state === "done" && r.pullRequestUrl && r.plannerKind === "openspec" && !readEvents(runFiles(store, id).events).some((e) => e.type === "archive.pr")) {
     out(`plan not archived: once the pull request is merged, run \`software-factory archive-plan ${r.id}\``);
   }

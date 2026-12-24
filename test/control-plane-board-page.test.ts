@@ -37,10 +37,9 @@ const get = (path: string): string => {
 };
 
 describe("board page", () => {
-  // scenario: board-columns-by-run-state/columns-in-lifecycle-order, visual-design-and-accessibility/status-region
   it("lists the seven column names in lifecycle order", () => {
     const page = get("/");
-    expect(page).toMatch(/role="status"/); // scenario: visual-design-and-accessibility/status-region
+    expect(page).toMatch(/role="status"/);
     let from = 0;
     for (const name of ["Planning", "Plan approval", "Building", "Needs you", "Shipping", "Done", "Failed"]) {
       const at = page.indexOf(name, from);
@@ -49,7 +48,6 @@ describe("board page", () => {
     }
   });
 
-  // scenario: visual-design-and-accessibility/themes-and-motion
   it("has theme and motion rules and no external fonts or urls", () => {
     const page = get("/");
     expect(page).toContain("prefers-color-scheme");
@@ -58,29 +56,24 @@ describe("board page", () => {
     expect(page).not.toContain("url(");
   });
 
-  // scenario: keyword-filter/filter-matches-request-text
   it("offers a Filter by keyword input", () => {
     expect(get("/")).toContain("Filter by keyword");
   });
 
-  // scenario: detail-panel-navigation/escape-closes
   it("handles Escape in the script", () => {
     expect(get("/app.js")).toContain("Escape");
   });
 
-  // scenario: refresh-keeps-context/polling-interval-kept
   it("schedules a refresh every 3000 milliseconds", () => {
     const js = get("/app.js");
     expect(js).toMatch(/setInterval\([\s\S]*3000/);
   });
 
-  // scenario: read-only-control-plane/only-get-requests-from-the-dashboard, read-only-control-plane/dashboard-points-to-the-cli-for-decisions
-  it("makes every request through one GET read helper with the bearer token", () => {
+  it("makes every request through one helper with the bearer token", () => {
     const page = get("/");
     const js = get("/app.js");
     expect(page + js).not.toMatch(/<form/i);
-    expect(page + js).not.toMatch(/["'](POST|PUT|DELETE|PATCH)["']/i);
-    expect(page + js).not.toMatch(/method\s*:/);
+    expect(page + js).not.toMatch(/["'](PUT|DELETE|PATCH)["']/i);
     expect(page + js).not.toContain("XMLHttpRequest");
     expect(page + js).not.toContain("WebSocket");
     expect(js.match(/\bfetch\(/g) ?? []).toHaveLength(1);
@@ -92,7 +85,6 @@ describe("board page", () => {
     expect(js).toContain("/api/runs/");
   });
 
-  // scenario: run-detail-panel/panel-content, run-detail-panel/run-disappears, detail-panel-sidebar/sidebar-fields
   it("builds the panel from the run API and the shared board logic", () => {
     const js = get("/app.js");
     expect(js).toContain("groupRuns");

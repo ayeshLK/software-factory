@@ -78,6 +78,9 @@ const prClient: PullRequestClient = {
     return `local://${r.head}`;
   },
   state: async () => ({ state: "open" }),
+  facts: async () => ({ state: "open", mergeable: "mergeable", threads: [], reviews: [], comments: [] }),
+  permission: async () => "write",
+  reply: async () => undefined,
 };
 
 const request =

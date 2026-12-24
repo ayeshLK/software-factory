@@ -46,6 +46,7 @@ A repository you clone can set its own risk thresholds and budgets, and the proj
 
 - a larger budget (calls, retries, elapsed time) or a higher risk threshold;
 - a sensitive path pattern from your list that the project no longer has.
+- enabling follow-up, accepting comments from everyone, checking more often, shortening the settle time, or allowing more follow-up rounds.
 
 It only compares settings your user file actually sets, and it is a notice, not a block. The plan gate itself cannot be switched off by any configuration: a named person approves every plan before code is written, and a run only ever opens a pull request.
 
@@ -98,6 +99,16 @@ Only named humans can approve plans or decide whether a blocked run should conti
 }
 ```
 
+### Task scenario coverage
+
+Add `(covers: <id>, ...)` at the end of a task line in `tasks.md` to declare the scenarios the task covers. Use a scenario ID such as `slugify-text/punctuation-and-case`, or use a requirement ID such as `slugify-text` to cover all its scenarios. A requirement ID comes from its heading, lowercased, with runs of characters outside `a-z` and `0-9` replaced by hyphens and leading and trailing hyphens removed. A scenario ID joins the requirement ID and the scenario heading slug with a slash.
+
+For example, `- [ ] 1.1 Implement slugify (covers: slugify-text) (depends: none)` covers all scenarios for “Slugify text”. The `covers` and `depends` markers can appear in either order. Omitting `covers` leaves the task with no declared coverage. The plan summary lists the expanded scenario IDs under each task that covers them.
+
+Both planners reject plans with uncovered scenarios, unknown `covers` IDs, or any `covers` marker on a `(verify-only)` task. The factory checks coverage before showing the plan for approval and again before approving the current files. Each error names the scenario, ID, or task to fix.
+
+If you upgrade while a run is awaiting plan approval, use `software-factory status <run>` to find its worktree, add the missing `covers` markers to the plan's `tasks.md`, and run `software-factory resume <run>` to return to the plan gate. Runs with already approved plans can continue with their original task lists.
+
 ### Tasks that only verify
 
 Every task in a plan goes through the same pipeline: the reviewer writes tests that must fail, then the coder makes them pass. A task that changes nothing, such as "run the project's checks and confirm they pass", has nothing to test, so the pipeline cannot finish it. Plans should not contain such tasks, because the factory runs the pinned verification commands itself before it opens a pull request, and the planner is told so.
@@ -129,6 +140,19 @@ If the publisher fails, runs out of call budget, or cannot produce a valid draft
 
 The factory opens the pull request without approval. The person merging it can review the description and correct the title before merging. Squash merges use the title as the commit message.
 
+## Pull request follow-up
+
+Set `followUp` in the user or project configuration. Omitted fields inherit the user setting when present and otherwise use the defaults below.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Enables follow-up for runs with open pull requests. |
+| `pollMinutes` | `5` | Minutes between checks. Use a positive number. |
+| `settleMinutes` | `10` | Minutes to wait after the newest unhandled comment before acting on comments. Use a nonnegative number. |
+| `maxRounds` | `3` | Number of rounds allowed on a pull request before a person must approve more. Use a nonnegative whole number. |
+| `comments` | `everyone` | Accepts comments from everyone. Set to `trusted` to accept only people with write access and GitHub App bots. |
+
+
 ### After the pull request merges: `archive-plan`
 
 With the OpenSpec planner, a run's pull request carries the approved plan still in `openspec/changes/<change>/`; the run does not archive it, because archiving merges the plan's delta specs into `openspec/specs/` and that should happen only once the code has landed. After you merge the pull request, run `software-factory archive-plan <run>`. It reads the pull request's state through `gh` and refuses unless it is merged (it says whether it is still open, was closed, or could not be read), fetches the base branch, and archives the plan on a fresh branch `factory/<run>-archive`. The factory computes and records the effective risk of the archive, then opens a second pull request without approval. A person merges it.
@@ -150,6 +174,8 @@ It works only on a run that is `done` and has a pull request. Running it again a
 Before opening a pull request, the factory re-runs your verification commands and the scenario check on the run's branch. Every plan scenario must be claimed by some test, and tests you already had count, so a scenario a plan carries forward does not need a new test. Claims of ids that are not in the plan are judged only in the test files the run changed or added, compared with the commit the run started from, so claim-like text in tests you already had (a parser's fixtures, say) never blocks a run. Scenarios covered only by existing tests are listed in the trace. If a check fails, nothing is shipped: the run waits for a person and prints each problem. A claim that is not in the plan is listed with the files that make it.
 
 Fix the problem in the run's worktree (`software-factory status <run>` shows its path), commit it on the run's branch, then `approve <run>`; or `reject <run>` to give up. The branch and the trace stay in place either way. You can also `approve` without changing anything: the factory notices that the branch is exactly as it was when the checks failed (same head commit, no new uncommitted changes), warns you, and runs the checks again. That helps when the cause was outside the branch, such as an older factory version that you have since upgraded or a tool missing from the environment, and the run is blocked again, with the same explanation, if they still fail.
+
+If a scenario is unclaimed, the factory prints the claim line to add to its test. Use your test language's comment syntax, commit a test for each unclaimed scenario on the run's branch, then run `software-factory approve <run>`.
 
 If the problem is `scenario:` text that is not a claim, inside a test file the run changed (a parser's fixture, for example), the message names the file. Reword the text so it no longer reads as `scenario:` followed by an id, for instance `"scenario" + ": a-b/c"`, commit it, and approve.
 
@@ -216,6 +242,8 @@ Only a budget stop can be reopened. The factory decides this from the run's reco
 
 A run starts from the tip of the base branch and its pull request targets it. Without `baseBranch` the factory uses, in order: the remote's default branch, a local `main` or `master`, `init.defaultBranch`, and only then whatever you have checked out. `run --base <branch>` overrides it for one run. Your checkout, index and branch are never touched; each run works in its own git worktree under your data directory (`$XDG_DATA_HOME/software-factory/worktrees`, by default `~/.local/share/software-factory/worktrees`). Worktrees cannot live inside `.git`: Claude Code refuses to let an agent write there.
 
+The tip is the remote's: when the repository has an `origin` remote, `run` fetches the base branch and starts from `origin/<base>`, whatever your local branch holds. Pull requests are merged on GitHub, so a local `main` that you have not pulled is often behind, and a run started from it would miss what was merged since and conflict with it. Your local branch is not changed. If it has commits that are not on `origin`, they are not in the run or its pull request, and `run` says how many it left out. With no `origin` remote the run starts from the local branch. If `origin` cannot be reached (the fetch fails or takes longer than 30 seconds, and it never asks for a password) or has no such branch yet, the run starts from the local branch, says so, and the base may be behind. The commit a run started from, and whether it came from `origin`, is recorded in its trace as a `run.base` event.
+
 ## Prompts
 
 Each agent's instructions are assembled from four layers, in order:
@@ -240,7 +268,7 @@ software-factory prompts show reviewer.review --harness codex
 | User | `~/.software-factory/prompts` (`$SOFTWARE_FACTORY_HOME/prompts` when set) |
 | Project | `.software-factory/prompts` (set with `risk.promptDir`) |
 
-A file is named after the prompt it adds to: `planner.openspec.md`, `planner.builtin.md`, `coder.md`, `reviewer.verify.md`, `reviewer.review.md`, `publisher.md`. Add `.claude` or `.codex` before `.md` for a variant that applies only when the role runs on that harness (`coder.codex.md`); with no variant, the plain file applies. A file with any other name is rejected, so a typo is not silently ignored.
+A file is named after the prompt it adds to: `planner.openspec.md`, `planner.builtin.md`, `coder.md`, `reviewer.verify.md`, `reviewer.review.md`, `reviewer.triage.md`, `publisher.md`. Add `.claude` or `.codex` before `.md` for a variant that applies only when the role runs on that harness (`coder.codex.md`); with no variant, the plain file applies. A file with any other name is rejected, so a typo is not silently ignored.
 
 Files are markdown. By default they are appended to the built-in role guidance, user files first and project files last, so the project has the last word. Changes to project prompt files raise the computed risk to at least high.
 

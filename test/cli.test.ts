@@ -15,13 +15,14 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { COMMANDS, helpText, main } from "../src/cli.js";
 import { parseConfig } from "../src/config/load.js";
 import { openspecAvailable } from "../src/planning/select.js";
 import { RunStore } from "../src/run/store.js";
 import { runFiles } from "../src/trace/paths.js";
 import { factoryDir } from "../src/workspace/git.js";
+import { countedTest } from "./support/flag.js";
 import { put, sh } from "./support/git.js";
 import { words, world, type World } from "./support/e2e.js";
 
@@ -60,7 +61,6 @@ describe("run: request to pull request", () => {
     expect(w.prs).toHaveLength(1);
     expect(w.prs[0]).toMatchObject({ head: `factory/${id}`, base: "main" });
     expect(w.prs[0]!.body).toContain("PASS test");
-    // old-spec: workspace-shipping/draft-follows-the-repository, workspace-shipping/facts-are-not-the-models
     expect(w.calls.publish).toBe(1);
     expect(w.prs[0]!.title).toBe("feat(slug): add slugify");
     expect(w.prs[0]!.body).toMatch(/^Adds a slugify helper\.\n\n---\n/);
@@ -158,7 +158,6 @@ describe("run: request to pull request", () => {
     expect(await sh(store.load(id).workspace!.path, ["stash", "list"])).toContain("before approval of");
   });
 
-  // old-spec: run-lifecycle/time-budget-stop-reopened, run-lifecycle/call-budget-stop-reopened, run-lifecycle/run-that-is-not-failed
   it("reopens a run that the call budget stopped, and approve takes it on to a pull request", async () => {
     const w = await world({ config: { ...JSON.parse(JSON.stringify(configOf())), budgets: { maxCalls: 4, maxRetriesPerTask: 3 } } });
     expect(await main(["run", "add a slugify helper"], w.env())).toBe(1);
@@ -213,7 +212,6 @@ describe("run: request to pull request", () => {
     expect(w.stdout()).toContain("or reject the run");
     expect(w.prs).toHaveLength(0);
 
-    // old-spec: approval-policy/approved-without-any-fix, approval-policy/still-failing
     w.clearOutput();
     expect(await main(["approve", id], w.env())).toBe(0); // nothing changed: it warns, runs the checks again, and they still fail
     expect(w.stdout()).toContain("nothing on the run's branch has changed since the final checks blocked it");
@@ -221,7 +219,6 @@ describe("run: request to pull request", () => {
     expect(store.load(id).state).toBe("awaiting_human");
     expect(w.prs).toHaveLength(0);
 
-    // old-spec: approval-policy/approved-after-a-fix
     w.clearOutput();
 
     await sh(ws, ["rm", "-q", "test/zz-red.test.js"]);
@@ -231,6 +228,94 @@ describe("run: request to pull request", () => {
     expect(store.load(id).state).toBe("done");
     expect(w.prs).toHaveLength(1);
     expect(w.asked.filter((r) => (r.kind as string) === "ship")).toEqual([]);
+  });
+
+  // scenario: a-block-on-unclaimed-scenarios-explains-the-fix/unclaimed-scenario-at-the-ship-gate, a-block-on-unclaimed-scenarios-explains-the-fix/blocked-for-another-reason
+  it("explains how to claim unclaimed scenarios when the final checks block for them, and only then", async () => {
+    const w = await world();
+    // The three tasks run this test five times and the final checks run it a sixth, so only they see it fail and the
+    // run waits at shipping.
+    const flag = countedTest(5);
+    onTestFinished(flag.cleanup);
+    const coder = w.env().adapters!.codex;
+    const original = coder.run.bind(coder);
+    coder.run = async (req) => {
+      const r = await original(req);
+      if (req.prompt.includes("task 1.1") || req.prompt.includes("TASK 1.1")) writeFileSync(join(req.cwd, "test/zz-count.test.js"), flag.source);
+      return r;
+    };
+    await main(["run", "add a slugify helper"], w.env()).catch(() => 1);
+    const store = await storeOf(w);
+    const id = await lastRun(w);
+    expect(store.load(id)).toMatchObject({ state: "awaiting_human", resumeTo: "building" });
+    flag.cleanup();
+    const ws = store.load(id).workspace!.path;
+
+    // Built by concatenation, so this file does not itself claim a fixture scenario.
+    const claim = (scenario: string) => "// scenario" + ": " + scenario;
+    const missing = ["truncate-by-words/text-longer-than-the-limit", "truncate-by-words/invalid-limit"];
+
+    // Blocked only because a verification command fails: no advice about claims.
+    put(ws, "test/zz-red.test.js", "require('node:test')('red', () => { throw new Error('red'); });\n");
+    await sh(ws, ["add", "-A"]);
+    await sh(ws, ["commit", "-qm", "break the suite"]);
+    w.clearOutput();
+    await main(["approve", id], w.env());
+    expect(w.stdout()).toContain("the final checks failed, so nothing was shipped");
+    expect(w.stdout()).not.toContain("// scenario" + ": ");
+    expect(w.stdout()).not.toMatch(/commit a test/i);
+
+    // Blocked because scenarios are claimed by no test.
+    await sh(ws, ["rm", "-q", "test/zz-red.test.js"]);
+    const files = (await sh(ws, ["ls-files", "test"])).split("\n").filter(Boolean);
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const text = readFileSync(join(ws, file), "utf8");
+      writeFileSync(join(ws, file), missing.reduce((t, s) => t.replace(`, ${s}`, ""), text));
+    }
+    await sh(ws, ["commit", "-qam", "drop two claims"]);
+    w.clearOutput();
+    await main(["approve", id], w.env());
+    const out = w.stdout();
+    expect(out).toContain("the final checks failed, so nothing was shipped");
+    expect(out).toMatch(/commit a test/i);
+    expect(out).toMatch(/run's branch/);
+    expect(out).toContain("approve");
+    for (const s of missing) expect(out).toContain(claim(s));
+    expect(out).not.toContain(claim("slugify-text/punctuation-and-case")); // still claimed
+    // The check itself is unchanged: the run still waits, with nothing shipped.
+    expect(store.load(id)).toMatchObject({ state: "awaiting_human", resumeTo: "shipping" });
+    expect(w.prs).toHaveLength(0);
+  });
+
+  // scenario: project-base-branch/local-base-has-commits-the-remote-lacks, project-base-branch/base-is-recorded
+  it("starts a run from the remote tip when the local base branch has diverged, says what it left out and records the base", async () => {
+    const w = await world();
+    await sh(w.repo, ["push", "-q", "origin", "main"]);
+    const other = realpathSync(mkdtempSync(join(tmpdir(), "other-")));
+    await sh(other, ["clone", "-q", "-b", "main", w.bare, "."]);
+    await sh(other, ["config", "user.email", "t@example.com"]);
+    await sh(other, ["config", "user.name", "Test"]);
+    put(other, "merged.txt", "merged on the remote\n");
+    await sh(other, ["add", "merged.txt"]);
+    await sh(other, ["commit", "-qm", "merged on the remote"]);
+    await sh(other, ["push", "-q", "origin", "main"]);
+    const remoteTip = await sh(other, ["rev-parse", "HEAD"]);
+    put(w.repo, "local-only.txt", "not pushed\n");
+    await sh(w.repo, ["add", "local-only.txt"]);
+    await sh(w.repo, ["commit", "-qm", "local only"]);
+
+    expect(await main(["run", "add a slugify helper"], w.env())).toBe(0);
+
+    const store = await storeOf(w);
+    const id = await lastRun(w);
+    const run = store.load(id);
+    expect(run.workspace!.baseCommit).toBe(remoteTip);
+    expect(existsSync(join(run.workspace!.path, "merged.txt"))).toBe(true);
+    expect(existsSync(join(run.workspace!.path, "local-only.txt"))).toBe(false);
+    expect(w.stdout()).toContain("1 local commit on main is not on origin/main and is not in this run");
+    const event = readFileSync(runFiles(store, id).events, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).find((e) => e.type === "run.base");
+    expect(event.data).toEqual({ source: "origin", commit: remoteTip, leftOut: 1 });
   });
 
   it("lets a person give up on a stopped run, keeping the branch and the trace", async () => {
@@ -499,7 +584,7 @@ describe("init and errors", () => {
     return { m, port: m ? Number(m[1]) : 0, token: m?.[2] ?? "", done, stop };
   }
 
-  it("serve: starts, prints its address and answers requests, without a harness config // old-spec: serve-command/server-starts-and-prints-its-address, loopback-only/bound-address", async () => {
+  it("serve: starts, prints its address and answers requests, without a harness config", async () => {
     const w = await world({ withConfig: false });
     covered.add("serve");
     const s = await serving(w);
@@ -513,7 +598,7 @@ describe("init and errors", () => {
     }
   });
 
-  it("serve: a new token on every start // old-spec: access-token/token-differs-between-starts", async () => {
+  it("serve: a new token on every start", async () => {
     const a = await serving(await world());
     await a.stop();
     const b = await serving(await world());
@@ -522,7 +607,7 @@ describe("init and errors", () => {
     expect(a.token).not.toBe(b.token);
   });
 
-  it("serve: invalid port is a usage error and starts no server // old-spec: serve-command/invalid-port", async () => {
+  it("serve: invalid port is a usage error and starts no server", async () => {
     const w = await world();
     for (const bad of ["abc", "-1", "65536", "1.5"]) {
       w.clearOutput();
@@ -533,7 +618,7 @@ describe("init and errors", () => {
     expect(w.stdout()).not.toContain("#token=");
   });
 
-  it("serve: --host is refused // old-spec: loopback-only/host-option-refused", async () => {
+  it("serve: --host is refused", async () => {
     const w = await world();
     expect(await main(["serve", "--host", "0.0.0.0", "--port", "0"], w.env())).toBe(2);
     expect(w.stderr()).not.toContain("unknown command");
@@ -541,7 +626,7 @@ describe("init and errors", () => {
     expect(w.stdout()).not.toContain("#token=");
   });
 
-  it("serve: is listed in help with usage and an example // old-spec: serve-command/listed-in-help", async () => {
+  it("serve: is listed in help with usage and an example", async () => {
     const w = await world();
     expect(await main(["--help"], w.env())).toBe(0);
     const out = w.stdout();
@@ -549,6 +634,12 @@ describe("init and errors", () => {
     expect(out).toContain("--port");
     expect(out).toMatch(/software-factory serve/);
     expect(COMMANDS.find((c) => c.name === "serve")?.example).toContain("serve");
+  });
+
+  it("watch: the documented example makes one pass and exits // scenario: one-watcher-follows-runs-in-every-repository/single-pass", async () => {
+    const w = await world();
+    expect(COMMANDS.find((c) => c.name === "watch")?.example).toContain("--once");
+    expect(await example(w, "watch")).toBe(0);
   });
 
   it("documents every command with an example, and every example was run above", () => {

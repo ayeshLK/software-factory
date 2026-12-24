@@ -166,3 +166,60 @@ A run blocked by the final checks SHALL record a fingerprint of its branch. When
 #### Scenario: Approved after a fix
 - **WHEN** a person commits a fix on the run's branch and approves
 - **THEN** the final checks run again on the changed branch with no warning
+
+### Requirement: Needs-you decisions recorded
+Every approval or rejection of a run in `awaiting_human`, made with the `approve` or `reject` command or from the dashboard, SHALL be recorded in the run's trace as one event with the decision, the name of the person who made it, the channel (`cli` or `dashboard`) and the time. The CLI SHALL use the operating-system user's name. The event SHALL NOT contain the rejection reason. A decision that is refused SHALL record nothing.
+
+#### Scenario: CLI approval recorded
+- **GIVEN** a run in `awaiting_human` with resume state `building`
+- **WHEN** a user runs `software-factory approve <run>` as operating-system user `ada`
+- **THEN** the trace has one human-decision event with decision approved, name `ada` and channel `cli`, appended before any event of the continued run
+
+#### Scenario: Dashboard rejection recorded
+- **WHEN** a waiting run is rejected from the dashboard with name `Grace` and reason `secret detail`
+- **THEN** the trace has one human-decision event with decision rejected, name `Grace` and channel `dashboard`, and the string `secret detail` does not appear in `events.jsonl`
+
+#### Scenario: Refused decision not recorded
+- **GIVEN** a run in `building`
+- **WHEN** a user runs `software-factory reject <run>`
+- **THEN** the command fails and no event is appended to the trace
+
+### Requirement: Missing prompt is not a decision
+When a process has no way to ask a person, the factory SHALL neither approve nor reject a plan or ship request on that person's behalf: it SHALL stop at the gate and leave the request open. This does not change that a closed or empty answer to a prompt that was shown is a rejection.
+
+#### Scenario: No prompt at the plan gate
+- **WHEN** a process started without a prompt reaches the plan gate
+- **THEN** the plan is neither approved nor rejected and the run stays in `awaiting_plan_approval`
+
+#### Scenario: Closed input still rejects
+- **WHEN** a terminal prompt for the plan receives end of input before an answer
+- **THEN** the request is rejected, as before
+
+### Requirement: Plan approval re-checks scenario coverage
+The factory SHALL apply the plan's coverage rules when a plan reaches the plan gate and again to the files as they stand when a person approves. It SHALL NOT start building a plan that breaks them, and the error SHALL name what to fix.
+
+#### Scenario: Edit removes an owner
+- **WHEN** a person edits the plan at the gate so that a scenario is covered by no task, and approves
+- **THEN** approval fails naming the scenario, and the run stays awaiting plan approval
+
+#### Scenario: Uncovered plan reaches the gate
+- **WHEN** a plan with an uncovered scenario reaches the plan gate
+- **THEN** nobody is asked to approve it and the error names the scenario
+
+### Requirement: Coverage is visible at the plan gate
+The plan gate summary SHALL show, for each task that covers scenarios, the ids of those scenarios.
+
+#### Scenario: Summary lists coverage
+- **WHEN** a plan whose first task covers a requirement with two scenarios reaches the plan gate
+- **THEN** the summary shows both scenario ids with that task
+
+### Requirement: A block on unclaimed scenarios explains the fix
+When the final checks block a run because scenarios are unclaimed, the factory SHALL also print that a person must commit a test for each of them on the run's branch and then approve, and SHALL print the claim to put in the test for each id. The check itself SHALL stay unchanged.
+
+#### Scenario: Unclaimed scenario at the ship gate
+- **WHEN** the final checks block a run because one scenario is claimed by no test
+- **THEN** the output says to commit a test on the run's branch and approve, and shows a claim line containing that scenario's id
+
+#### Scenario: Blocked for another reason
+- **WHEN** the final checks block a run only because a verification command fails
+- **THEN** the output does not contain the advice about unclaimed scenarios
