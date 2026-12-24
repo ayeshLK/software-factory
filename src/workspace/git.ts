@@ -42,10 +42,24 @@ export async function factoryDir(repo: string, signal?: AbortSignal): Promise<st
  * inside it is unusable. They are still invisible to the user's `git status`, and `git worktree` tracks them.
  */
 export async function worktreeRoot(repo: string, env: NodeJS.ProcessEnv = process.env): Promise<string> {
-  const dataHome = env.XDG_DATA_HOME || join(homedir(), ".local", "share");
+  return join(dataRoot(env), "worktrees", repoFolder(repo));
+}
+
+/**
+ * Where a parallel task's tester works: a folder beside the run worktrees and not inside them, so denying the
+ * worktree folder to the tester does not deny it its own files.
+ */
+export async function testerRoot(repo: string, env: NodeJS.ProcessEnv = process.env): Promise<string> {
+  return join(dataRoot(env), "testers", repoFolder(repo));
+}
+
+function dataRoot(env: NodeJS.ProcessEnv): string {
+  return join(env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "software-factory");
+}
+
+function repoFolder(repo: string): string {
   const real = realpathSync(repo);
-  const id = `${basename(real).replace(/[^A-Za-z0-9._-]/g, "_")}-${createHash("sha1").update(real).digest("hex").slice(0, 8)}`;
-  return join(dataHome, "software-factory", "worktrees", id);
+  return `${basename(real).replace(/[^A-Za-z0-9._-]/g, "_")}-${createHash("sha1").update(real).digest("hex").slice(0, 8)}`;
 }
 
 async function refExists(repo: string, ref: string): Promise<boolean> {

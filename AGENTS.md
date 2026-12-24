@@ -26,7 +26,7 @@ The factory exists to make agent work safe, so changes here are held to a higher
 - Approval comes from policy and people, never from a model. Plans need human approval whatever the policy says.
 - The core prompt layer cannot be overridden, and prompt files cannot change limits, budgets, allow-lists or verification commands.
 - Agents receive only an allow-listed environment. Never pass secrets to them, and never write secrets or file contents into the run trace (it holds metadata only).
-- Acceptance tests are written by the reviewer role before the coder runs, and the coder cannot change them or the approved plan.
+- Acceptance tests are written by the tester from the plan, without sight of the implementation, and are fixed before the coder's work is accepted. The coder cannot change them or the approved plan.
 
 ## Specs
 

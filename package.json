@@ -27,6 +27,7 @@
     "license:check": "tsx scripts/license-headers.ts --check",
     "license:fix": "tsx scripts/license-headers.ts --fix",
     "deps:check": "tsx scripts/check-dep-licenses.ts",
+    "probe:boundary": "tsx scripts/boundary-probe.ts",
     "ci": "npm run build && npm run typecheck && npm run lint && npm run test && npm run license:check && npm run deps:check"
   },
   "devDependencies": {

@@ -36,6 +36,8 @@ export interface StepRequest {
   timeoutMs?: number;
   signal?: AbortSignal;
   maxBudgetUsd?: number;
+  /** Absolute directories this step must not be able to read, through its tools or the commands it starts. */
+  denyRead?: string[];
   /** Called as soon as the session id is known, before the step finishes, so a crash still leaves a reference. */
   onSession?: (ref: SessionRef) => void;
 }
@@ -61,6 +63,8 @@ export interface HarnessAdapter {
   /** The CLI's version string. Rejects if the CLI is not installed. */
   version(): Promise<string>;
   run(request: StepRequest): Promise<StepResult>;
+  /** Whether a step can be given `denyRead` and have it enforced. Without this, the harness is taken not to. */
+  canDenyRead?(): Promise<boolean>;
   /** Run one non-interactive conversation turn, streaming only assistant message text. */
   chatTurn?(request: StepRequest, onText: (text: string) => void): Promise<StepResult>;
   /**

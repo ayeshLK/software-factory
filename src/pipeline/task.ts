@@ -56,6 +56,7 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
       testsFirst: true,
       claimsRequired: true,
       covered: coveredScenarios(plan, task),
+      interface: task.interface,
       prompts: {
         verify: (feedback) => verifyPrompt(plan, task, feedback),
         code: (files, feedback) => codePrompt(plan, task, files, pinned, feedback),

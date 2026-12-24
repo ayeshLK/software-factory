@@ -1,0 +1,53 @@
+// Copyright 2026 Ayesh Almeida
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+
+import { existsSync, mkdirSync, rmSync, symlinkSync, appendFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { runCommand } from "../platform/index.js";
+import { git } from "./git.js";
+
+/**
+ * Copy HEAD's files into a folder of their own and make it a repository of its own, so the privilege checks that
+ * need git work there. It has no link to the run's repository: `git worktree list` in the run does not show it and
+ * no object or ref is shared. Untracked dependency folders cannot be exported, so `node_modules` is linked in; the
+ * link is kept out of the new repository.
+ */
+export async function exportTree(source: string, dest: string): Promise<string> {
+  mkdirSync(dest, { recursive: true, mode: 0o700 });
+  // The commit's files, written with a throwaway index so whatever the run has staged is not exported.
+  const index = join(dirname(dest), `${dest.split("/").pop()}.index`);
+  const env = { ...process.env, GIT_INDEX_FILE: index };
+  try {
+    for (const args of [["read-tree", "HEAD"], ["checkout-index", "-a", "-f", `--prefix=${dest}/`]]) {
+      const r = await runCommand("git", args, { cwd: source, env });
+      if (r.code !== 0) throw new Error(`could not export ${source}: ${r.stderr.trim()}`);
+    }
+  } finally {
+    rmSync(index, { force: true });
+  }
+  await git(dest, ["init", "-q"]);
+  const linked = existsSync(join(source, "node_modules")) && !existsSync(join(dest, "node_modules"));
+  if (linked) {
+    symlinkSync(join(source, "node_modules"), join(dest, "node_modules"));
+    appendFileSync(join(dest, ".git", "info", "exclude"), "node_modules\n");
+  }
+  await git(dest, ["add", "-A"]);
+  await git(dest, ["-c", "user.name=software-factory", "-c", "user.email=factory@localhost", "commit", "-q", "--allow-empty", "-m", "task start"]);
+  return git(dest, ["rev-parse", "HEAD"]);
+}
+
+export function removeTree(dest: string): void {
+  rmSync(dest, { recursive: true, force: true });
+}
