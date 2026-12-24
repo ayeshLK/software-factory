@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runCommand, runInteractive } from "../platform/index.js";
 import type { SessionRef } from "../schemas/events.js";
+import { canDenyRead, codexHome, writeCodexProfile } from "./boundary.js";
 import { buildEnv } from "./env.js";
 import { findCodexRollout, findNewestCodexRollout } from "./session.js";
 import type { HarnessAdapter, Privilege, StepRequest, StepResult } from "./types.js";
@@ -88,6 +89,10 @@ export class CodexAdapter implements HarnessAdapter {
     };
   }
 
+  canDenyRead(): Promise<boolean> {
+    return canDenyRead("codex");
+  }
+
   run(req: StepRequest): Promise<StepResult> {
     return this.exec(req);
   }
@@ -127,9 +132,15 @@ export class CodexAdapter implements HarnessAdapter {
     };
 
     const common = ["--skip-git-repo-check", "--json", "-o", lastFile, "-m", req.model];
+    // A read boundary replaces the sandbox mode with a permission profile, which a resumed thread would not keep.
+    const profile = req.denyRead?.length && !req.resumeSessionId
+      ? writeCodexProfile(codexHome(this.env(), this.options.home), req.denyRead, req.privilege !== "read-only")
+      : undefined;
     const args = req.resumeSessionId
       ? ["exec", "resume", req.resumeSessionId, ...common, "-"] // a resumed thread keeps its original sandbox
-      : ["exec", "--sandbox", CODEX_SANDBOX[req.privilege], ...common, "-"];
+      : profile
+        ? ["exec", "--profile", profile.name, ...common, "-"]
+        : ["exec", "--sandbox", CODEX_SANDBOX[req.privilege], ...common, "-"];
     const input = onText && req.resumeSessionId ? req.prompt : `${req.system}\n\n---\n\n${req.prompt}`;
 
     try {
@@ -154,6 +165,7 @@ export class CodexAdapter implements HarnessAdapter {
       };
     } finally {
       rmSync(scratch, { recursive: true, force: true });
+      profile?.remove();
     }
   }
 }

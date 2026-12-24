@@ -17,6 +17,7 @@ import { realpathSync } from "node:fs";
 import { runCommand, runInteractive } from "../platform/index.js";
 import type { SessionRef } from "../schemas/events.js";
 import { buildEnv } from "./env.js";
+import { canDenyRead, claudeDenyReadArgs } from "./boundary.js";
 import { claudeLogPath } from "./session.js";
 import type { HarnessAdapter, Privilege, StepRequest, StepResult } from "./types.js";
 
@@ -95,6 +96,10 @@ export class ClaudeAdapter implements HarnessAdapter {
     };
   }
 
+  canDenyRead(): Promise<boolean> {
+    return canDenyRead("claude");
+  }
+
   run(req: StepRequest): Promise<StepResult> {
     return this.print(req);
   }
@@ -124,6 +129,7 @@ export class ClaudeAdapter implements HarnessAdapter {
       "--append-system-prompt", req.system,
       ...(req.resumeSessionId ? ["--resume", req.resumeSessionId] : ["--session-id", sessionId]),
       ...(req.maxBudgetUsd ? ["--max-budget-usd", String(req.maxBudgetUsd)] : []),
+      ...(req.denyRead?.length ? claudeDenyReadArgs(req.denyRead) : []),
     ];
     let parsed: ClaudeResult | undefined;
     const onStdoutLine = onText && ((line: string) => {

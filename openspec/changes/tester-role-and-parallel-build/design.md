@@ -37,6 +37,15 @@ Read isolation does not come from the working directory, which restricts nothing
 
 **8. The invariant is reworded.** AGENTS.md and the README say "written by the tester from the plan, without sight of the implementation, and fixed before the coder's work is accepted". The sequential path still satisfies the older wording. The parallel path satisfies the new one: the tester has no implementation to see, and the tests are protected from the moment they are copied in.
 
+### How each harness enforces the read boundary
+
+Found by running both CLIs against a secret file in a second directory (Claude Code 2.1.354, Codex 0.179.0):
+
+- **Claude Code** needs two settings together. A `--disallowedTools "Read(//<dir>/**)"` rule stops its file tools (Read, Grep) but not a command such as `python3 open()`. A `--settings` sandbox with `filesystem.denyRead: [<dir>]` stops commands at the operating-system level but not the Read tool. Both are passed for the step.
+- **Codex** has no flag for read restrictions and rejects `-c permissions.*`. A layered profile file `<CODEX_HOME>/<name>.config.toml` selected with `--profile <name>` works: `default_permissions` with `":root" = "read"`, the directory set to `"deny"`, and the working directory writable. The factory writes one per step, named uniquely, passes `--profile` in place of `--sandbox`, and deletes it when the step ends. A resumed Codex thread keeps its first sandbox, so a step with a boundary always starts a new session.
+- Both rely on an operating-system sandbox (`bwrap` on Linux, plus `socat` for Claude Code; built in on macOS). The adapter reports `canDenyRead()` by checking for them, and an adapter that does not report it is taken not to support the boundary, so the run is built in sequence.
+- The tester works in a folder under `<data>/software-factory/testers/<repo>/`, beside and not inside the worktrees folder, so denying the worktrees folder to the tester does not deny it its own files. The export is made from a throwaway git index (not `git archive`), becomes a repository of its own, and links `node_modules` from the run's worktree when there is one.
+
 ## Risks / Trade-offs
 
 - **Blind disagreement.** The tests and code can agree on the interface and still disagree on behavior or argument order. This is paid for with coder retries after the merge. Mitigation: the planner declares an interface only for tasks that add public surface; a project that finds the retries cost more than they save can remove the marker from its plan, or from the planner prompt.

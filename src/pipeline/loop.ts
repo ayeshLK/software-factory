@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HarnessAdapter, Privilege, StepResult } from "../harness/types.js";
@@ -29,10 +30,13 @@ import { checkPlanImmutable, restoreApprovedPlan } from "../verify/approval.js";
 import { runCommands } from "../verify/commands.js";
 import { evaluateVerification, failureFeedback } from "../verify/evaluate.js";
 import { checkTraceability, listTestFiles, parseClaims, readClaims } from "../verify/traceability.js";
-import { diffForReview, git, revertPaths } from "../workspace/git.js";
+import { exportTree, removeTree } from "../workspace/export.js";
+import { diffForReview, discardUncommitted, git, revertPaths, testerRoot, worktreeRoot } from "../workspace/git.js";
+import type { InterfaceEntry } from "../planning/tasks.js";
 import { assemble } from "../prompts/assemble.js";
 import type { PromptKey } from "../prompts/core.js";
 import { builtInPromptSet, type PromptSet } from "../prompts/load.js";
+import { classifyRed, copyTests, interfaceProblems } from "./parallel.js";
 import { parseVerdict } from "./verdict.js";
 
 export interface RoleAgent {
@@ -70,6 +74,8 @@ export interface WorkItem {
   claimsRequired: boolean;
   /** Scenarios this item must prove: every one needs a claiming test in the working tree before the coder runs. */
   covered?: readonly string[];
+  /** Files and names the task's code will have. A plan task that declares one may be built with its tests in parallel. */
+  interface?: readonly InterfaceEntry[];
   editTests?: boolean;
   skipCoder?: boolean;
   merge?: {
@@ -165,8 +171,9 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
 
   const lastSession = new Map<string, string>();
 
-  async function step(role: "coder" | "tester" | "reviewer", phase: string, agent: RoleAgent, key: PromptKey, runInput: string, privilege: Privilege, attempt: number): Promise<StepResult> {
-    signal?.throwIfAborted();
+  async function step(role: "coder" | "tester" | "reviewer", phase: string, agent: RoleAgent, key: PromptKey, runInput: string, privilege: Privilege, attempt: number, where: { cwd?: string; denyRead?: string[]; signal?: AbortSignal } = {}): Promise<StepResult> {
+    const stepSignal = where.signal ?? signal;
+    stepSignal?.throwIfAborted();
     const run = recordCall(store.load(runId));
     store.save(run);
     const breach = evaluateBudgets(run, budgets, clock());
@@ -181,11 +188,12 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       values: { base_branch: ws.baseBranch, verification_commands: pinnedForPrompt },
     });
     const sessionKey = `${role}:${phase}`;
-    const resumeSessionId = input.retrySession?.[role] === "resume" ? lastSession.get(sessionKey) : undefined;
-    const res = await agent.adapter.run({ role, prompt: built.prompt, system: built.system, cwd: ws.path, model: agent.model, privilege, timeoutMs: input.stepTimeoutMs, resumeSessionId, signal });
+    // A step with a read boundary starts a new session: a resumed one would not keep the boundary.
+    const resumeSessionId = input.retrySession?.[role] === "resume" && !where.denyRead ? lastSession.get(sessionKey) : undefined;
+    const res = await agent.adapter.run({ role, prompt: built.prompt, system: built.system, cwd: where.cwd ?? ws.path, model: agent.model, privilege, timeoutMs: input.stepTimeoutMs, resumeSessionId, signal: stepSignal, ...(where.denyRead ? { denyRead: where.denyRead } : {}) });
     if (res.sessionRef?.sessionId) lastSession.set(sessionKey, res.sessionRef.sessionId);
     log.append({
-      type: "step", taskId: id, attempt, role, harness: agent.adapter.name, model: agent.model, ok: res.ok && !signal?.aborted,
+      type: "step", taskId: id, attempt, role, harness: agent.adapter.name, model: agent.model, ok: res.ok && !stepSignal?.aborted,
       parent: lastFailureSeq, sessionRef: res.sessionRef, costUsd: res.costUsd, tokens: res.tokens, durationMs: res.durationMs,
       versions: { harnessCli: res.harnessVersion, promptHashes: built.promptHashes },
       data: built.customizations.length ? { phase, customizations: built.customizations.join(" | ") } : { phase },
@@ -198,6 +206,158 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       throw new StopRun(reason);
     }
     return res;
+  }
+
+
+  // ── Parallel build: the tester and the coder start from the same commit and see only the plan and the interface ──
+  const useParallel = !merge && item.testsFirst && !item.skipCoder && (item.interface?.length ?? 0) > 0;
+  let boundary: boolean | undefined;
+  let build: { dir: string; accepted?: Map<string, string | null> } | undefined;
+  let preCoded: { res: StepResult; before: Awaited<ReturnType<typeof snapshot>>; changed: string[] } | undefined;
+
+  /** Both harnesses must be able to keep a step out of the other's files; otherwise the task is built in sequence. */
+  async function boundarySupported(): Promise<boolean> {
+    if (boundary !== undefined) return boundary;
+    const testerOk = (await tester.adapter.canDenyRead?.()) ?? false;
+    const coderOk = (await input.coder.adapter.canDenyRead?.()) ?? false;
+    boundary = testerOk && coderOk;
+    log.append({
+      type: "gate", gate: "parallel", ok: true, taskId: id,
+      data: boundary ? { mode: "parallel" } : { mode: "sequential", reason: `the ${testerOk ? "coder" : "tester"}'s harness cannot restrict reads` },
+    });
+    return boundary;
+  }
+
+  /** Stop both roles' work: the run's worktree goes back to the task's starting commit and the tester's folder is deleted. */
+  async function abandonBuild(): Promise<void> {
+    await discardUncommitted(ws);
+    if (build) removeTree(build.dir);
+    build = undefined;
+  }
+
+  async function buildInParallel(attempt: number): Promise<"ready" | "continue"> {
+    const interfaceEntries = item.interface!;
+    if (!build) {
+      const dir = join(await testerRoot(ws.repo), `${runId}-${id.replace(/[^A-Za-z0-9._-]/g, "_")}-${randomBytes(3).toString("hex")}`);
+      await exportTree(ws.path, dir);
+      build = { dir };
+    }
+    const current = build;
+    const dir = current.dir;
+    const dirWs: Workspace = { ...ws, path: dir };
+    const testerDeny = [await worktreeRoot(ws.repo), join(ws.repo, ".git")];
+    const ctl = new AbortController();
+    const forward = () => ctl.abort();
+    signal?.addEventListener("abort", forward, { once: true });
+    const redOptions = { ...verifyOptions, signal: ctl.signal };
+
+    type TesterOutcome = { ok: true; accepted: Map<string, string | null> } | { ok: false; reason: string; environment?: boolean };
+    const testerRun = async (): Promise<TesterOutcome> => {
+      let n = attempt;
+      let feedback = testFeedback;
+      for (;;) {
+        const before = await snapshot(dir);
+        const res = await step("tester", "verify", tester, "tester.verify", item.prompts.verify(feedback), registry.privilegeFor("tester", "verify"), n, { cwd: dir, denyRead: testerDeny, signal: ctl.signal });
+        const violations = findViolations(testerRole, changedBetween(before, await snapshot(dir)), rules);
+        if (violations.length > 0) await revertPaths(dirWs, violations.map((v) => v.path));
+        ctl.signal.throwIfAborted();
+        let problem: string | undefined;
+        if (violations.length > 0) {
+          problem = `You may only write test files. These changes were reverted: ${violations.map((v) => v.path).join(", ")}`;
+          gate("privilege-tester-verify", false, n, problem);
+        } else if (!res.ok) {
+          problem = `The previous attempt failed: ${res.error}`;
+          gate("tester-verify-step", false, n, res.error ?? "step failed");
+        } else {
+          gate("privilege-tester-verify", true, n);
+          const tests = [...(await snapshot(dir)).keys()].filter((p) => isTestFile(p, rules));
+          const trace = await traceTests(readClaims(dir, tests));
+          const problems = tests.length === 0 ? ["No test files were written."] : [...trace.problems];
+          if (item.covered && item.covered.length > 0) {
+            const claimed = readClaims(dir, await listTestFiles(dir, rules));
+            const missing = item.covered.filter((c) => !claimed.has(c));
+            if (missing.length > 0) problems.push(`scenarios not claimed by any test: ${missing.join(", ")}`);
+          }
+          if (!gate("acceptance-tests-valid", problems.length === 0, n, problems.join("\n"))) problem = problems.join("\n");
+          else {
+            const red = await runCommands(dir, pinned!, redOptions);
+            const kind = red.every((r) => r.ok) ? undefined : classifyRed(red, interfaceEntries);
+            if (kind?.kind === "environment") {
+              gate("red", false, n, kind.reason);
+              return { ok: false, reason: `the red check could not tell a missing implementation from a broken environment: ${kind.reason}`, environment: true };
+            }
+            if (!kind) {
+              problem = "Your tests pass without any implementation, so they do not test anything yet. Write tests that fail until the behavior exists.";
+              gate("red", false, n, problem);
+            } else {
+              gate("red", true, n, "", { tests: tests.length });
+              return { ok: true, accepted: new Map(tests.map((p) => [p, readOrNull(dir, p)] as const)) };
+            }
+          }
+        }
+        feedback = problem;
+        // A failed attempt of either role counts against the task's one retry limit.
+        const run = store.load(runId);
+        const work = run.tasks.find((x) => x.id === id)!;
+        if (!canRetry(work, budgets)) return { ok: false, reason: problem ?? "the tests were never accepted" };
+        store.save(startAttempt(run, id));
+        n = work.attempts + 1;
+        log.append({ type: "attempt", taskId: id, attempt: n, parent: lastFailureSeq });
+      }
+    };
+
+    const coderRun = async () => {
+      const before = await snapshot(ws.path);
+      const res = await step("coder", "code", input.coder, "coder", item.prompts.code([], codeFeedback), "workspace-write", attempt, { denyRead: [dir], signal: ctl.signal });
+      return { res, before };
+    };
+
+    const testerPart: Promise<TesterOutcome> = current.accepted
+      ? Promise.resolve({ ok: true, accepted: current.accepted })
+      : testerRun().then((r) => { if (!r.ok) ctl.abort(); return r; }, (e: unknown) => { ctl.abort(); throw e; });
+    const coderPart = coderRun().catch((e: unknown) => { if (!current.accepted) ctl.abort(); throw e; });
+    const [t, c] = await Promise.allSettled([testerPart, coderPart]);
+    signal?.removeEventListener("abort", forward);
+
+    if (signal?.aborted || t.status === "rejected" || c.status === "rejected") {
+      await abandonBuild();
+      signal?.throwIfAborted();
+      if (t.status === "rejected") throw t.reason;
+      if (c.status === "rejected") throw c.reason;
+    }
+    const tested = (t as PromiseFulfilledResult<TesterOutcome>).value;
+    if (!tested.ok) {
+      await abandonBuild();
+      if (tested.environment) {
+        store.save(transition(store.load(runId), "awaiting_human", clock(), { reason: tested.reason, resumeTo: "building" }));
+        throw new StopRun(tested.reason);
+      }
+      return "continue"; // the retry limit is reached, so the top of the loop escalates
+    }
+    current.accepted = tested.accepted;
+    const { res, before } = (c as PromiseFulfilledResult<{ res: StepResult; before: Awaited<ReturnType<typeof snapshot>> }>).value;
+    if (!res.ok && !signal?.aborted) {
+      codeFeedback = `The previous attempt failed: ${res.error}`;
+      gate("coder-step", false, attempt, res.error ?? "step failed", undefined, codeFeedback);
+      return "continue";
+    }
+    const changed = changedBetween(before, await snapshot(ws.path));
+    const missing = interfaceProblems(ws.path, interfaceEntries);
+    if (!gate("interface", missing.length === 0, attempt, missing.join("; "))) {
+      codeFeedback = `The code does not match the declared interface: ${missing.join("; ")}`;
+      return "continue";
+    }
+    const overwritten = changed.filter((p) => tested.accepted.has(p));
+    copyTests(dir, ws.path, tested.accepted);
+    for (const p of tested.accepted.keys()) acceptance.set(p, readOrNull(ws.path, p));
+    gate("parallel-merge", true, attempt, "", { tests: tested.accepted.size, overwritten: overwritten.join(", ").slice(0, 300) });
+    removeTree(dir);
+    build = undefined;
+    needsTests = false;
+    testFeedback = undefined;
+    codeFeedback = undefined;
+    preCoded = { res, before, changed: changed.filter((p) => !tested.accepted.has(p)) };
+    return "ready";
   }
 
   try {
@@ -237,6 +397,10 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           codeFeedback = failure.reason;
           continue;
         }
+      }
+
+      if (needsTests && useParallel && (await boundarySupported())) {
+        if ((await buildInParallel(attempt)) === "continue") continue;
       }
 
       // ── VERIFY: the tester writes acceptance tests that must fail before any implementation exists ──
@@ -282,8 +446,10 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
 
       if (!item.skipCoder) {
         // ── CODE ──
-        const beforeCode = await snapshot(ws.path);
-        const coded = await step("coder", "code", input.coder, "coder", item.prompts.code([...acceptance].filter(([, c]) => c !== null).map(([p]) => p), codeFeedback), "workspace-write", attempt);
+        const prebuilt = preCoded;
+        preCoded = undefined;
+        const beforeCode = prebuilt?.before ?? await snapshot(ws.path);
+        const coded = prebuilt?.res ?? await step("coder", "code", input.coder, "coder", item.prompts.code([...acceptance].filter(([, c]) => c !== null).map(([p]) => p), codeFeedback), "workspace-write", attempt);
 
         const imm = checkPlanImmutable(store.load(runId), ws.path);
         gate("spec-immutable", imm.ok, attempt, "the approved plan was modified");
@@ -294,7 +460,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           store.save(transition(store.load(runId), "failed", clock(), { reason }));
           throw new StopRun(reason);
         }
-        const changedByCoder = changedBetween(beforeCode, await snapshot(ws.path));
+        const changedByCoder = prebuilt?.changed ?? changedBetween(beforeCode, await snapshot(ws.path));
         const violations = findViolations(coderRole, changedByCoder, rules);
         const tampered = [...acceptance].filter(([p, content]) => readOrNull(ws.path, p) !== content).map(([p]) => p);
         // Existing tests that are not acceptance tests are not the coder's to edit or delete either: if the plan supersedes one, the
@@ -412,6 +578,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     throw e;
   } finally {
     await merge?.abort();
+    if (build) removeTree(build.dir);
   }
 }
 

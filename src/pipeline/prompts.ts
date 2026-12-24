@@ -48,7 +48,10 @@ export function supersedePrompt(plan: Plan, task: PlanTask, paths: readonly stri
 }
 
 export function codePrompt(plan: Plan, task: PlanTask, acceptanceFiles: readonly string[], commands: readonly { name: string; command: string }[], feedback?: string): string {
-  return `PHASE: CODE\n${planContext(plan, task)}\n\nPROTECTED ACCEPTANCE TESTS (do not modify): ${acceptanceFiles.join(", ")}\nVERIFICATION COMMANDS: ${commands.map((c) => `${c.name}: ${c.command}`).join("; ")}${section("FEEDBACK FROM THE LAST ATTEMPT", feedback)}`;
+  const tests = acceptanceFiles.length > 0
+    ? `PROTECTED ACCEPTANCE TESTS (do not modify): ${acceptanceFiles.join(", ")}`
+    : "ACCEPTANCE TESTS: another agent writes them from the plan at the same time, and you cannot see them. Follow the INTERFACE exactly, so they find the paths and names they expect.";
+  return `PHASE: CODE\n${planContext(plan, task)}\n\n${tests}\nVERIFICATION COMMANDS: ${commands.map((c) => `${c.name}: ${c.command}`).join("; ")}${section("FEEDBACK FROM THE LAST ATTEMPT", feedback)}`;
 }
 
 export function reviewPrompt(plan: Plan, task: PlanTask, diff: string): string {
