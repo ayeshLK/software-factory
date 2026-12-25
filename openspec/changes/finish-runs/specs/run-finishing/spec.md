@@ -34,7 +34,7 @@ The factory SHALL provide `finish <run>`, which lists the worktrees and branches
 Finishing a run SHALL remove the run's worktree and local branch, and the worktree and local branch that `archive-plan` created for it. It SHALL NOT delete a remote branch, a git stash, the run's directory, or any other worktree or branch, and SHALL leave the run's state as `done` or `failed`.
 
 #### Scenario: Run and archive worktrees removed
-- **GIVEN** a done run with a worktree on `factory/<run>` and one on `factory/<run>-archive`
+- **GIVEN** a done run with a worktree on `factory/<run>` and one on `factory/<run>-archive` in the folder where `archive-plan` creates it, the run's worktree path followed by `-archive`
 - **WHEN** the run is finished
 - **THEN** both worktrees and both local branches are gone, `git worktree list` shows neither, and the run's state is still `done`
 
@@ -97,6 +97,11 @@ Finishing SHALL be refused, with the reason and with nothing changed, when the r
 - **GIVEN** a done run whose worktree was switched to a detached commit or another branch
 - **WHEN** a person finishes it
 - **THEN** it is refused with the worktree's path in the message, and nothing is changed
+
+#### Scenario: Archive branch checked out elsewhere
+- **GIVEN** a done run whose `factory/<run>-archive` branch is checked out, with no changes, in a folder other than the run's worktree path followed by `-archive`
+- **WHEN** a person finishes the run, with or without `--discard`
+- **THEN** it is refused with that folder in the message, and the folder, the branches, the run's worktree and `run.json` are unchanged
 
 #### Scenario: Branch checked out elsewhere
 - **GIVEN** a done run whose branch is checked out in the user's main working tree

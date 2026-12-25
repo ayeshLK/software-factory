@@ -52,19 +52,19 @@ finishRun(deps, runId, options: { by: string; via: "cli" | "dashboard"; discard?
 Both throw `FinishRefusedError` for a refusal. `inspectFinish` changes nothing. `finishRun` takes the driver lock with `acquireRunLock(store, runId, via)` (a held lock throws the existing `RunBusyError`), and repeats every check under it, so an answer given to an old preview cannot remove something new. Git commands run in the run's recorded `workspace.repo`, so `finish` also works when started inside the worktree it removes.
 
 ### D3. What belongs to a run
-Only these are candidates: the recorded `workspace.path` and `workspace.branch`, and the branch `<workspace.branch>-archive` with the worktree that has it checked out. Worktrees are looked up in `git worktree list --porcelain`. A path that git does not list is never deleted. A run without a workspace has nothing to remove and is finished normally.
+Only these are candidates: the recorded `workspace.path` and `workspace.branch`, the branch `<workspace.branch>-archive`, and the archive worktree at `<workspace.path>-archive`, which is where `archive-plan` creates it. Worktrees are looked up in `git worktree list --porcelain`. A path that git does not list is never deleted. A run without a workspace has nothing to remove and is finished normally.
 
-It is refused when the run's worktree is not on its branch, since a detached commit could be lost, or when the run's branch is checked out in any other worktree.
+It is refused when the run's worktree is not on its branch, since a detached commit could be lost, or when the run's branch is checked out in any other worktree. It is also refused when the archive branch is checked out anywhere but `<workspace.path>-archive`. A matching branch name does not show that the factory made a folder, so such a checkout is refused even when it is clean, and with `--discard`. The message names the folder. Paths are compared after resolving symbolic links.
 
 ### D4. Order
 1. Check the state, then look for what is left. If the run is finished and nothing is left, stop: already finished.
-2. Check the pull request with `prClient.state`, only when the run has a URL. Then check branches and uncommitted changes (`git status --porcelain`, which omits ignored files).
-3. Create the refs with `git update-ref`: `refs/factory/finished/<run>` and `refs/factory/finished/<run>-archive`. They cannot collide with the existing `refs/factory/<run>/round-<n>`.
+2. Check the pull request with `prClient.state(url, workspace.repo)`, only when the run has a URL; the `PullRequestClient` interface does not change. Then read the worktrees and branches, after that call, and check them and their uncommitted changes (`git status --porcelain`, which omits ignored files). A branch that no longer points to the commit saved by an unfinished finish is refused.
+3. Create the refs with `git update-ref`: `refs/factory/finished/<run>` and `refs/factory/finished/<run>-archive`. They cannot collide with the existing `refs/factory/<run>/round-<n>`. A saved ref is never moved. An archive branch recreated after a completed finish gets its own ref, `refs/factory/finished/<run>-archive-<short commit>`.
 4. Save the record without `completedAt`, and remove the run's watcher enrolment with `removeEnrolment`.
-5. For each worktree, add its path and size to the record, then run `git worktree remove --force` and save. Then delete each branch with `git branch -D`.
-6. Set `completedAt`, save, and append the `run.finished` event.
+5. For each worktree, add its path and size to the record, then run `git worktree remove`, with `--force` only under `--discard`, and save. Then delete each branch only if it still points to the saved commit (`git update-ref -d <ref> <commit>`), and remove its configuration section.
+6. Append the `run.finished` event unless the trace already has one, then set `completedAt` and save. An interruption between the two therefore neither loses nor repeats the event.
 
-`--force` is needed for `--discard` and for worktrees with submodules; the check in step 2 is what protects the user's files. `branch -D` is needed because squash merges leave the branch unmerged in git's eyes.
+Without `--discard`, git itself refuses to remove a worktree that gained changes after the check in step 2. It also refuses one with submodules; the finish then stops, and `--discard` completes it. `git branch -d` cannot be used, because squash merges leave the branch unmerged in git's eyes.
 
 On a repeated finish the first record's `by`, `via`, `at`, `commits` and `diff` are kept. Branches are merged by name, and paths and bytes are added.
 
