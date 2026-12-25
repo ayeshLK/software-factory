@@ -357,3 +357,49 @@ describe("the reviewer's verify input lists what the task must prove", () => {
     expect(input([])).not.toContain(HEADING);
   });
 });
+
+describe("scope guidance", () => {
+  const replace = () => files(dir(), { "coder.md": "---\nmode: replace\n---\nOwn. {{verification_commands}}", "reviewer.review.md": "---\nmode: replace\n---\nOwn." });
+
+  // scenario: the-reviewer-rejects-only-for-the-task-and-its-scenarios/scope-guidance-in-the-core-layer
+  it("tells the reviewer to reject only for the task and its scenarios, and to cite the ground", () => {
+    const core = assemble(builtInPromptSet(), "reviewer.review", { runInput: "" }).layers[0]!.text;
+    expect(core).toMatch(/reject ONLY when/i);
+    expect(core).toContain("a defect or a security problem");
+    expect(core).toContain("does not name");
+    expect(core).toContain('"concerns"');
+    expect(core).toMatch(/name the task line, scenario or file/);
+    expect(core).toContain('"approve": true|false');
+  });
+
+  // scenario: the-reviewer-rejects-only-for-the-task-and-its-scenarios/replacement-prompt-keeps-the-guidance
+  it("keeps the reviewer's scope guidance when a prompt file replaces the role prompt", () => {
+    const set = load({ projectDir: replace(), allowReplace: true });
+    const built = assemble(set, "reviewer.review", { runInput: "" });
+    expect(built.layers[0]!.text).toMatch(/reject ONLY when/i);
+    expect(built.layers[1]!.text).toContain("Own.");
+  });
+
+  // scenario: the-coder-is-told-to-stay-within-its-task/scope-guidance-in-the-core-layer
+  it("tells the coder to stay within the task, for a task and for a follow-up, whatever a prompt file says", () => {
+    for (const extra of [{}, { followUp: { testsFirst: false } }] as const) {
+      const core = coder(builtInPromptSet(), extra as never).layers[0]!.text;
+      expect(core).toContain("Do the task and nothing else");
+      expect(core).toContain("Add no file, module or mechanism that the plan does not name");
+      expect(core).toContain('A "Not in this task" sentence');
+    }
+    const replaced = coder(load({ projectDir: replace(), allowReplace: true }));
+    expect(replaced.layers[0]!.text).toContain("Do the task and nothing else");
+  });
+
+  // scenario: planners-are-told-to-state-what-a-task-does-not-do/exclusion-guidance-in-the-core-layer
+  it("tells both planners, in either mode, to state what a task does not do", () => {
+    for (const role of ["planner.openspec", "planner.builtin"] as const) {
+      for (const mode of ["interactive", "headless"] as const) {
+        const core = assemble(builtInPromptSet(), role, { runInput: "", mode }).layers[0]!.text;
+        expect(core, `${role}/${mode}`).toContain('"Not in this task:"');
+        expect(core, `${role}/${mode}`).toMatch(/Leave the sentence out when nothing invites it/);
+      }
+    }
+  });
+});
