@@ -34,7 +34,7 @@ import { acquireRunLock, RunBusyError } from "./run/lock.js";
 import { reopenRun, budgetStopKind } from "./run/reopen.js";
 import { RunStore } from "./run/store.js";
 import type { Config } from "./schemas/config.js";
-import { readEvents, summarizeRun } from "./trace/events.js";
+import { planNotArchived, readEvents, summarizeRun } from "./trace/events.js";
 import { EventLog } from "./trace/log.js";
 import { archiveRun, exportRun, sessionStatus } from "./trace/export.js";
 import { runFiles } from "./trace/paths.js";
@@ -400,7 +400,7 @@ function describe(store: RunStore, id: string, watched: boolean, out: (s: string
   for (const item of r.followUp?.open ?? []) {
     out(`  ${item.suspicious ? "suspicious comment" : "comment left for a person"}: ${item.url}`);
   }
-  if (r.state === "done" && r.pullRequestUrl && r.plannerKind === "openspec" && !readEvents(runFiles(store, id).events).some((e) => e.type === "archive.pr")) {
+  if (planNotArchived(r, readEvents(runFiles(store, id).events))) {
     out(`plan not archived: once the pull request is merged, run \`software-factory archive-plan ${r.id}\``);
   }
   if (r.state === "failed" && budgetStopKind(r, readEvents(runFiles(store, id).events))) {

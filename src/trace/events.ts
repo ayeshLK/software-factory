@@ -24,6 +24,11 @@ export function readEvents(file: string): FactoryEvent[] {
     .map((line) => EventSchema.parse(JSON.parse(line)));
 }
 
+/** Whether a done run has an OpenSpec plan and a pull request, and `archive-plan` has not archived the plan. */
+export function planNotArchived(run: Run, events: readonly FactoryEvent[]): boolean {
+  return run.state === "done" && Boolean(run.pullRequestUrl) && run.plannerKind === "openspec" && !events.some((e) => e.type === "archive.pr");
+}
+
 export function summarizeRun(run: Run) {
   return {
     id: run.id,
