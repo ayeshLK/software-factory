@@ -84,6 +84,8 @@ export function startFollowUpLocked(
   store: RunStore, runId: string, { maxRounds, log, now = new Date(), commentIds }: StartFollowUpOptions,
 ): Run {
   const run = store.load(runId);
+  // Any finish record counts: an interrupted finish may already have removed the worktree.
+  if (run.finished) throw new Error(`run ${runId} is finished; no follow-up round can be started`);
   if (run.state !== "done" || !run.pullRequestUrl) {
     throw new Error(`run ${runId} must be done with a pull request to start a follow-up round`);
   }

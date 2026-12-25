@@ -42,9 +42,11 @@ export function budgetStopKind(run: Run, events: readonly FactoryEvent[]): Extra
  */
 export function reopenRun(store: RunStore, runId: string, events: readonly FactoryEvent[], log: EventLog, now: Date = new Date()): Run {
   const run = store.load(runId);
+  // Any finish record counts: an interrupted finish may already have removed the worktree.
+  if (run.finished) throw new ReopenError(`run ${runId} is finished; it cannot be reopened`);
   if (run.state !== "failed") throw new ReopenError(`run ${runId} is ${run.state}; only a failed run can be reopened`);
   const why = run.reason ?? "no reason recorded";
-  if (why.startsWith("rejected by a person")) throw new ReopenError(`run ${runId} was rejected by a person; only a run stopped by a budget can be reopened`);
+  if (why.startsWith("rejected by a person")) throw new ReopenError(`run ${runId} was rejected by a person; only budget stops can be reopened`);
   if (why.includes("modified the approved plan")) throw new ReopenError(`run ${runId} was stopped because an agent changed the approved plan; only a run stopped by a budget can be reopened`);
   const kind = budgetStopKind(run, events);
   if (!kind) throw new ReopenError(`run ${runId} failed for another reason (${why}); only a run stopped by a budget can be reopened`);
