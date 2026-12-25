@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.1](https://github.com/ayeshLK/software-factory/compare/v0.9.0...v0.9.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **prompts:** keep reviewer, coder and planner to the approved task ([#77](https://github.com/ayeshLK/software-factory/issues/77)) ([579f6f9](https://github.com/ayeshLK/software-factory/commit/579f6f959612b952babb0d34df0ef7b42bf3d2f0))
+
 ## [0.9.0](https://github.com/ayeshLK/software-factory/compare/v0.8.0...v0.9.0) (2026-12-24)
 
 
