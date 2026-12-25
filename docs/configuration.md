@@ -351,6 +351,10 @@ Write `{{name}}` in a prompt file. Available: `role`, `harness`, `model`, `base_
 
 The only thing a file may declare about itself is `mode`. Tool allow-lists, sandbox modes, verification commands and budgets are not prompt settings; text in a prompt that looks like one is just text, and the harness restrictions are applied by the factory regardless. A file called `core.md`, or any front matter key other than `mode`, stops the run before it starts.
 
+### Staying within the task
+
+The core layer, which no file can remove, keeps the agents to the approved task. The planner ends a task with "Not in this task: ..." when the requirements invite over-building. The coder adds no file, module or mechanism the plan does not name, and leaves unrelated files out. The reviewer rejects only for a missing behavior or scenario, a defect or security problem in the changed code, or an addition the plan does not name, and names the task line, scenario or file behind each rejection. Anything else it notices, such as extra hardening, reaches you as a concern and does not stop the task.
+
 ## Traces and redaction
 
 ```json
