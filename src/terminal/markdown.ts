@@ -31,6 +31,30 @@ const LIST_MARKER = /^([-*+•]|\d+\.)$/;
 
 type Styled = (text: string) => string;
 
+// How far an unfinished element has read its line, so that later parts are read
+// without starting again.
+interface Scan {
+  at: number;
+  depth: number; // open parentheses in a link's address
+  close: number; // the "]" before a link's address, 0 until it is found
+  code: number; // where the text of an unclosed code span starts
+  codeAt: number; // how far its closing run has been looked for
+  opener: boolean; // whether the element holds a run that could open a nested one
+  openerAt: number; // how far such a run has been looked for
+  growing: string; // the character of a run that reaches the end of the line
+}
+
+const newScan = (): Scan => ({
+  at: 0,
+  depth: 0,
+  close: 0,
+  code: 0,
+  codeAt: 0,
+  opener: false,
+  openerAt: 0,
+  growing: "",
+});
+
 interface Fragment {
   text: string;
   styled?: Styled;
@@ -58,6 +82,10 @@ export function createMarkdownWriter(
   // A code line's newline is held: before a closing fence it is not written.
   let held = false;
   let reset = ""; // closes the style of a heading or code line that is still open
+  // What must arrive before an unfinished element is scanned again.
+  let waiting: RegExp | undefined;
+  let tail = ""; // the last character of the line
+  let scan = newScan(); // of the element at `pos`
 
   // Wrapping: the output line so far, and what waits for the end of a word.
   let column = margin; // code points written on it
@@ -85,7 +113,8 @@ export function createMarkdownWriter(
     if (words === 1 && item) hang = column + measure(spaces) - margin;
     if (column + measure(spaces) + size > width) {
       if (words) {
-        const under = Math.max(0, Math.min(hang, width - margin - size));
+        // A word that fits no line keeps the hanging indent.
+        const under = size > width - margin ? hang : Math.max(0, Math.min(hang, width - margin - size));
         put("\n");
         put(" ".repeat(under));
         column = margin + under;
@@ -202,15 +231,22 @@ export function createMarkdownWriter(
     else if (length >= tildes && /^[ \t]*$/.test(run[2]!)) tildes = 0;
   };
 
-  const advance = (complete: boolean): void => {
+  // `recent` is what has arrived since the last call, and the character before it.
+  const advance = (complete: boolean, recent = ""): void => {
     if (kind === "start") startLine(complete);
     if (kind === "start" || kind === "fence" || kind === "closing") return;
     if (kind === "inline") {
+      if (waiting && !complete && !waiting.test(recent)) return;
+      waiting = undefined;
       while (pos < line.length) {
-        const next = inline(line, pos, complete, style);
-        if (!next) return; // the element is unfinished
+        const next = inline(line, pos, complete, style, scan);
+        if (!next) {
+          waiting = settledBy(line[pos]!, scan); // the element is unfinished
+          return;
+        }
         emit(next.text, next.styled);
         pos = next.end;
+        scan = newScan();
       }
       return;
     }
@@ -242,13 +278,22 @@ export function createMarkdownWriter(
   };
 
   const endPlainLine = (): void => {
-    const run = /^ *(`{3,})(.*)$/.exec(line);
+    // Not ".", which stops at a Unicode line separator.
+    const run = /^ *(`{3,})([^]*)$/.exec(line);
     if (kind === "fence") fence = run![1]!.length;
     else if (kind === "code" && run && run[1]!.length >= fence && /^[ \t]*$/.test(run[2]!)) {
       fence = 0;
     }
     trackTildes();
     emit("\n");
+  };
+
+  const nextLine = (): void => {
+    line = tail = "";
+    pos = 0;
+    kind = "start";
+    waiting = undefined;
+    scan = newScan();
   };
 
   const feed = (text: string): void => {
@@ -259,8 +304,10 @@ export function createMarkdownWriter(
     for (const part of text.split(/(\n)/)) {
       if (part !== "\n") {
         if (!part) continue;
+        const recent = tail + part;
+        tail = part.slice(-1);
         line += part;
-        if (style.color) advance(false);
+        if (style.color) advance(false, recent);
         else advancePlain(false);
         continue;
       }
@@ -274,9 +321,7 @@ export function createMarkdownWriter(
         advancePlain(true);
         endPlainLine();
       }
-      line = "";
-      pos = 0;
-      kind = "start";
+      nextLine();
     }
   };
 
@@ -307,9 +352,7 @@ export function createMarkdownWriter(
       closeStyle();
       release();
       finishLine();
-      line = "";
-      pos = 0;
-      kind = "start";
+      nextLine();
       fence = tildes = 0;
       flush();
     },
@@ -345,10 +388,17 @@ const WORD_AFTER = /^[\p{L}\p{N}]/u;
 
 // The next piece of a line from `start`, or undefined if more of the line is
 // needed to tell what it is. An element that never closes is written as it is.
-function inline(line: string, start: number, complete: boolean, style: Style): Piece | undefined {
+function inline(
+  line: string,
+  start: number,
+  complete: boolean,
+  style: Style,
+  scan: Scan,
+): Piece | undefined {
   const literal = (end: number): Piece => ({ text: line.slice(start, end), end });
   const unclosed = (end: number) => (complete ? literal(end) : undefined);
   const char = line[start]!;
+  scan.growing = "";
 
   const plain = line.slice(start).search(/[\\`*_[]/);
   if (plain !== 0) return literal(plain < 0 ? line.length : start + plain);
@@ -357,7 +407,7 @@ function inline(line: string, start: number, complete: boolean, style: Style): P
     if (start + 1 === line.length) return unclosed(line.length);
     return literal(start + ("\\`*_[".includes(line[start + 1]!) ? 2 : 1));
   }
-  if (char === "[") return link(line, start, complete);
+  if (char === "[") return link(line, start, complete, scan);
 
   const runEnd = (from: number) => {
     let end = from;
@@ -366,81 +416,153 @@ function inline(line: string, start: number, complete: boolean, style: Style): P
   };
   const open = runEnd(start);
   const length = open - start;
-  if (open === line.length) return unclosed(open);
+  if (open === line.length) {
+    scan.growing = char;
+    return unclosed(open);
+  }
   if (/\s/.test(line[open]!)) return literal(open);
   if (char === "*" && length > 2) return literal(open);
   if (char === "_" && (length > 1 || WORD_BEFORE.test(line.slice(0, start).slice(-2)))) {
     return literal(open);
   }
 
-  for (let at = findMarker(line, char, open); at >= 0; ) {
+  for (let at = findMarker(line, char, Math.max(open, scan.at), scan); at >= 0; ) {
     const end = runEnd(at);
+    // The run may still grow, or a letter may follow.
+    if (end === line.length && !complete) {
+      scan.growing = char;
+      return undefined;
+    }
     // In "**a *b***" the closing run of three also closes the nested marker,
     // which belongs to the text.
     const nested =
-      char === "*" && end - at === 3 && opensRun(line.slice(open, at), 3 - length) ? 3 - length : 0;
+      char === "*" && end - at === 3 && opensRun(line, open, at, 3 - length, scan) ? 3 - length : 0;
     if (end - at - nested === length && (char === "`" || !/[\s\\]/.test(line[at - 1]!))) {
-      // The run may still grow, or a letter may follow.
-      if (end === line.length && !complete) return undefined;
       if (char !== "_" || !WORD_AFTER.test(line.slice(end, end + 2))) {
         const styled = char === "`" ? style.code : length === 2 ? style.bold : style.italic;
         return { text: line.slice(open, at + nested), end, styled };
       }
     }
-    at = findMarker(line, char, end);
+    at = findMarker(line, char, end, scan);
   }
   // After an unclosed "**" or backtick, the rest of the line is written as it is.
   return unclosed(char === "`" || length === 2 ? line.length : open);
 }
 
+// The characters of which one must arrive to settle an unfinished element that
+// starts with `first`, or follow it. Undefined if any character may.
+function settledBy(first: string, scan: Scan): RegExp | undefined {
+  // A run that may still grow is settled only by another character.
+  if (scan.growing) return new RegExp(`[^${scan.growing}]`);
+  switch (first) {
+    case "*":
+      return /[*`]/;
+    case "_":
+      return /[_`]/;
+    case "`":
+      return /`/;
+    case "[":
+      return scan.close ? /[()\s]/ : /[[\]]/;
+    default:
+      return undefined;
+  }
+}
+
+// The closing run of the code span whose text starts at `from`, or -1. A later
+// call for the same span goes on where this one stopped.
+function closingCode(line: string, from: number, length: number, scan: Scan): number {
+  const close = closingRun(line, scan.code === from ? scan.codeAt : from, length);
+  let next = close < 0 ? line.length : close;
+  // A run of backticks at the end may still grow, so it is read again.
+  while (close < 0 && next > from && line[next - 1] === "`") next--;
+  scan.code = from;
+  scan.codeAt = next;
+  return close;
+}
+
+// Where the next run of exactly `length` backticks starts, or -1.
+function closingRun(line: string, from: number, length: number): number {
+  const runs = /`+/g;
+  runs.lastIndex = from;
+  for (let run = runs.exec(line); run; run = runs.exec(line)) {
+    if (run[0].length === length) return run.index;
+  }
+  return -1;
+}
+
 // Where `char` next appears outside inline code, whose markers are text. -1 if
-// it does not, or if a backtick on the way is not closed.
-function findMarker(line: string, char: string, from: number): number {
-  if (char === "`") return line.indexOf(char, from);
+// it does not, or if a backtick on the way is not closed. `scan` keeps where to
+// look again when the line has grown.
+function findMarker(line: string, char: string, from: number, scan: Scan): number {
+  if (char === "`") {
+    const found = line.indexOf(char, from);
+    scan.at = found < 0 ? line.length : found;
+    return found;
+  }
   for (let at = from; at < line.length; at++) {
+    scan.at = at;
     if (line[at] === char) return at;
     if (line[at] !== "`" || line[at - 1] === "\\") continue;
     let after = at;
     while (line[after] === "`") after++;
     const length = after - at;
+    if (after === line.length) {
+      scan.growing = "`";
+      return -1;
+    }
     at = after - 1;
     // A backtick before a space opens nothing.
     if (/\s/.test(line.charAt(after))) continue;
-    const close = [...line.slice(after).matchAll(/`+/g)].find((run) => run[0].length === length);
-    if (!close) return -1;
-    at = after + close.index + length - 1;
+    const close = closingCode(line, after, length, scan);
+    if (close < 0) return -1;
+    at = close + length - 1;
   }
   return -1;
 }
 
-// Whether the text has a run of exactly `length` asterisks that could open an element.
-function opensRun(text: string, length: number): boolean {
-  return [...text.matchAll(/\*+(?=[^\s*])/g)].some((run) => run[0].length === length);
+// Whether there is a run of exactly `length` asterisks that could open an element
+// between `from` and `to`. A later call for the same element goes on where this
+// one stopped.
+function opensRun(line: string, from: number, to: number, length: number, scan: Scan): boolean {
+  if (scan.opener) return true;
+  const text = line.slice(0, to);
+  const runs = /\*+(?=[^\s*])/g;
+  runs.lastIndex = Math.max(from, scan.openerAt);
+  for (let run = runs.exec(text); run; run = runs.exec(text)) {
+    if (run[0].length === length) return (scan.opener = true);
+  }
+  scan.openerAt = to;
+  return false;
 }
 
-function link(line: string, start: number, complete: boolean): Piece | undefined {
+function link(line: string, start: number, complete: boolean, scan: Scan): Piece | undefined {
   const bracket: Piece = { text: "[", end: start + 1 };
   const unclosed = complete ? bracket : undefined;
-  // A link's text does not start with a space.
-  if (/\s/.test(line.charAt(start + 1))) return bracket;
-  let close = start + 1;
-  while (close < line.length && line[close] !== "[" && line[close] !== "]") close++;
-  if (close === line.length) return unclosed;
-  const text = line.slice(start + 1, close);
-  if (line[close] === "[" || !text) return bracket;
-  if (close + 1 === line.length) return unclosed;
-  if (line[close + 1] !== "(") return bracket;
+  if (!scan.close) {
+    // A link's text does not start with a space.
+    if (/\s/.test(line.charAt(start + 1))) return bracket;
+    let close = start + 1;
+    while (close < line.length && line[close] !== "[" && line[close] !== "]") close++;
+    if (close === line.length) return unclosed;
+    if (line[close] === "[" || close === start + 1) return bracket;
+    if (close + 1 === line.length) return unclosed;
+    if (line[close + 1] !== "(") return bracket;
+    scan.close = close;
+    scan.at = close + 2;
+  }
 
-  let depth = 0;
-  for (let at = close + 2; at < line.length; at++) {
+  const { close } = scan;
+  for (let at = scan.at; at < line.length; at++) {
     const char = line[at]!;
     if (/\s/.test(char)) return bracket;
-    if (char === "(") depth++;
-    if (char !== ")" || depth-- > 0) continue;
+    scan.at = at + 1;
+    if (char === "(") scan.depth++;
+    if (char !== ")" || scan.depth-- > 0) continue;
     const address = line.slice(close + 2, at);
     if (!address) return bracket;
     // An image is written as it is.
     const image = line[start - 1] === "!";
+    const text = line.slice(start + 1, close);
     return { text: image ? line.slice(start, at + 1) : `${text} (${address})`, end: at + 1 };
   }
   return unclosed;

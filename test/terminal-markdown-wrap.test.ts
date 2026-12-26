@@ -114,6 +114,35 @@ describe("wrapping prose", () => {
     expect(renderMarkdown(source, { style: colour, indent: "  ", columns: 20 })).toContain(colour.code(code));
   });
 
+  // scenario: wrapping/code-block-lines
+  it("does not wrap multiword code lines that would wrap as prose, with or without colour", () => {
+    const lines = [
+      "let total = alpha + beta + gamma + delta + epsilon;",
+      "return total; // a comment that is clearly longer than twenty columns",
+    ];
+    const source = ["```ts", ...lines, "```"].join("\n");
+    expect(renderMarkdown(source, { style: plain, indent: "  ", columns: 20 })).toBe(
+      ["  ```ts", ...lines.map((line) => `  ${line}`), "  ```"].join("\n"),
+    );
+    const styled = renderMarkdown(source, { style: colour, indent: "  ", columns: 20 });
+    expect(stripSgr(styled)).toBe(lines.map((line) => `  ${line}`).join("\n"));
+    for (const line of lines) expect(styled).toContain(colour.code(line));
+    expect(writeEach(source, { style: colour, indent: "  ", columns: 20 })).toBe(styled);
+  });
+
+  // scenario: wrapping/wrapped-list-item
+  it("keeps the hanging indent when a list item holds a word longer than the column count, with and without colour", () => {
+    const long = "x".repeat(30);
+    for (const style of [plain, colour]) {
+      const marker = style.color ? "•" : "-";
+      expect(stripSgr(renderMarkdown(`- a ${long} b`, { style, columns: 20 })).split("\n")).toEqual([
+        `${marker} a`,
+        `  ${long}`,
+        "  b",
+      ]);
+    }
+  });
+
   // scenario: wrapping/wrapped-list-item
   it("aligns the continuation lines of a list item under the first character of its text", () => {
     const item = "one two three four five six seven eight nine ten eleven twelve";
@@ -151,5 +180,18 @@ describe("wrapping prose", () => {
       expect(styled).toContain(colour.bold("bold"));
       expect(styled).toContain(colour.code("code"));
     }
+  });
+});
+
+describe("fence lines with Unicode line separators", () => {
+  // Regression: wrapping without colour used to throw on a fence line that holds U+2028 or U+2029.
+  it("writes them as in the source, without throwing, when wrapping without colour", () => {
+    const source = "```ts\u2028note with several words in it\nconst a = 1;\u2029and more words here\n```\nafter the block";
+    let out = "";
+    expect(() => {
+      out = renderMarkdown(source, { style: plain, columns: 20 });
+    }).not.toThrow();
+    expect(out).toBe(source);
+    expect(writeEach(source, { style: plain, columns: 20 })).toBe(source);
   });
 });

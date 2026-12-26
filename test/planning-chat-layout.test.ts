@@ -194,6 +194,75 @@ function fromPlanner(text: string): string[] {
 
 const cpLen = (s: string): number => [...s].length;
 
+/**
+ * The rows a terminal shows after `text` is written: printable text, CR, LF, backspace, cursor moves
+ * (A, B, C, D, E, F, G) and erase codes (K, J), with OSC sequences skipped. Colour and other codes are ignored.
+ */
+function screen(text: string): string[] {
+  const rows: string[][] = [[]];
+  let row = 0;
+  let col = 0;
+  const cells = (r: number): string[] => (rows[r] ??= []);
+  for (let i = 0; i < text.length; ) {
+    const c = text[i]!;
+    if (c === ESC && text[i + 1] === "[") {
+      let j = i + 2;
+      while (j < text.length && text.charCodeAt(j) >= 0x30 && text.charCodeAt(j) <= 0x3f) j++;
+      const params = text.slice(i + 2, j).replace(/^\?/, "");
+      const final = text[j] ?? "";
+      const parsed = Number.parseInt(params, 10);
+      const count = Number.isNaN(parsed) ? 1 : parsed;
+      switch (final) {
+        case "A": row = Math.max(0, row - count); cells(row); break;
+        case "B": row += count; cells(row); break;
+        case "E": row += count; col = 0; cells(row); break;
+        case "F": row = Math.max(0, row - count); col = 0; cells(row); break;
+        case "G": col = Math.max(0, count - 1); break;
+        case "C": col += count; break;
+        case "D": col = Math.max(0, col - count); break;
+        case "K": {
+          const line = cells(row);
+          if (params === "2") line.length = 0;
+          else if (params === "1") for (let k = 0; k <= col; k++) line[k] = " ";
+          else line.length = Math.min(line.length, col);
+          break;
+        }
+        case "J":
+          if (params === "2") for (const line of rows) line.length = 0;
+          else {
+            cells(row).length = Math.min(cells(row).length, col);
+            rows.length = row + 1;
+          }
+          break;
+        default:
+          break;
+      }
+      i = j + 1;
+    } else if (c === ESC && text[i + 1] === "]") {
+      let end = i + 2;
+      while (end < text.length && text[end] !== BEL && !(text[end] === ESC && text[end + 1] === "\\")) end++;
+      i = text[end] === BEL ? end + 1 : end + 2;
+    } else if (c === ESC) {
+      i += 2;
+    } else {
+      if (c === "\r") col = 0;
+      else if (c === "\n") {
+        row++;
+        col = 0;
+        cells(row);
+      } else if (c === "\b") col = Math.max(0, col - 1);
+      else if (c.charCodeAt(0) >= 0x20 && c.charCodeAt(0) !== 0x7f) {
+        const line = cells(row);
+        while (line.length < col) line.push(" ");
+        line[col] = c;
+        col++;
+      }
+      i++;
+    }
+  }
+  return rows.map((line) => line.join("").trimEnd());
+}
+
 describe("planning chat: first turn and resume", () => {
   // scenario: planning-chat-inside-the-factory-cli/first-turn-starts-the-conversation
   it("scenario: planning-chat-inside-the-factory-cli/first-turn-starts-the-conversation — the first turn is a non-interactive harness turn with the planner prompt, the reply is shown and the interactive program is never launched", async () => {
@@ -277,8 +346,16 @@ describe("planning chat layout", () => {
     const erase = csiSequences(before).filter((s) => s.final !== "m");
     expect(erase.length).toBeGreaterThan(0);
     // Some indicator text is written before the erase code.
-    expect(stripCsi(before.slice(0, erase[0]!.index)).trim()).not.toBe("");
+    const indicator = stripCsi(before.slice(0, erase[0]!.index)).trim();
+    expect(indicator).not.toBe("");
     expect(stripCsi(shown)).toContain("  Hello there.");
+    // On the screen the indicator is gone and the label starts its own row.
+    const rows = screen(shown);
+    expect(rows.join("\n")).not.toContain(indicator);
+    expect(rows).toContain("Planner");
+    // No part of the indicator is left above the label.
+    expect(rows.slice(0, rows.indexOf("Planner")).join("").trim()).toBe("");
+    expect(rows).toContain("  Hello there.");
   });
 
   // scenario: planning-chat-layout/indicator-erased-on-a-terminal
@@ -290,7 +367,15 @@ describe("planning chat layout", () => {
     const before = shown.slice(0, shown.indexOf("Planner"));
     const erase = csiSequences(before).filter((s) => s.final !== "m");
     expect(erase.length).toBeGreaterThan(0);
-    expect(stripCsi(before.slice(0, erase[0]!.index)).trim()).not.toBe("");
+    const indicator = stripCsi(before.slice(0, erase[0]!.index)).trim();
+    expect(indicator).not.toBe("");
+    // On the screen the indicator is gone and the label starts its own row.
+    const rows = screen(shown);
+    expect(rows.join("\n")).not.toContain(indicator);
+    expect(rows).toContain("Planner");
+    // No part of the indicator is left above the label.
+    expect(rows.slice(0, rows.indexOf("Planner")).join("").trim()).toBe("");
+    expect(rows).toContain("  Hello there.");
   });
 
   // scenario: planning-chat-layout/blank-lines-around-a-reply
@@ -375,6 +460,30 @@ describe("planning chat layout", () => {
     for (const line of second) expect(cpLen(line)).toBeLessThanOrEqual(24);
     expect(second.map((l) => l.slice(2)).join(" ")).toBe(LONG);
   });
+
+  // scenario: planning-chat-layout/resize-between-messages
+  it("scenario: planning-chat-layout/resize-between-messages — within one turn, a message written after the column count changed wraps at the new count", async () => {
+    const t = terminal({ lines: ["/done"], columns: 60 });
+    const { adapter } = fakeAdapter([{ steps: [MESSAGE, LONG, () => t.setColumns(24), MESSAGE, LONG] }]);
+    const r = await runChat({ adapter, request: request(), io: t.io });
+    expect(r.ok).toBe(true);
+    const lines = t.text().split("\n");
+    const body = lines.slice(lines.indexOf("Planner") + 1);
+    // Each message's lines run up to the blank line or the next prompt.
+    const block = (from: number): string[] => {
+      const out: string[] = [];
+      for (let i = from; i < body.length && body[i] !== "" && !body[i]!.startsWith("You>"); i++) out.push(body[i]!);
+      return out;
+    };
+    const first = block(0);
+    const second = block(first.length + 1);
+    expect(first.length).toBeGreaterThan(1);
+    expect(Math.max(...first.map(cpLen))).toBeGreaterThan(24);
+    expect(Math.max(...first.map(cpLen))).toBeLessThanOrEqual(60);
+    expect(second.length).toBeGreaterThan(1);
+    for (const line of second) expect(cpLen(line)).toBeLessThanOrEqual(24);
+    expect(second.map((l) => l.slice(2)).join(" ")).toBe(LONG);
+  });
 });
 
 describe("planning chat colours", () => {
@@ -454,5 +563,17 @@ describe("planning chat message boundaries", () => {
     // One reply line: the parts are joined with no blank line between them.
     expect(shown).toContain("Planner\n  Part one, part two.\n");
     expect(shown).not.toContain("Part one, \n");
+  });
+
+  // scenario: message-boundaries-in-the-planning-chat/two-messages-in-one-turn
+  it("scenario: message-boundaries-in-the-planning-chat/two-messages-in-one-turn — with colour, an unfinished element at the end of one message does not style text in the next message", async () => {
+    const { adapter } = fakeAdapter([{ steps: [MESSAGE, "see **open", MESSAGE, "close** here."] }]);
+    const t = terminal({ lines: ["/done"], isTTY: true, style: colourStyle });
+    await runChat({ adapter, request: request(), io: t.io });
+    const shown = t.snapshots[0]!;
+    expect(stripCsi(shown)).toContain("Planner\n  see **open\n\n  close** here.");
+    expect(shown).not.toContain(`${ESC}[1m`);
+    expect(shown).not.toContain(colourStyle.bold("open"));
+    expect(shown).not.toContain(colourStyle.bold("close"));
   });
 });

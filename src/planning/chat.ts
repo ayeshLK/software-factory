@@ -59,21 +59,33 @@ function createReply(io: ChatIO, style: Style, clearWorking: () => void) {
   let shown = false; // the current message has visible text
   let held = ""; // whitespace that is written only if more text follows
 
+  // Whether the text shows nothing: whitespace, styled or not.
+  const blank = (text: string): boolean => !stripControls(text).trim();
+
   const show = (output: string): void => {
+    // More whitespace only joins what already waits, without reading it again.
+    if ((!shown || held) && blank(output)) {
+      held += output;
+      return;
+    }
     let text = held + output;
     if (!shown) {
-      if (!text.trim()) {
+      if (blank(text)) {
         held = text;
         return;
       }
       clearWorking();
       io.write(labelled ? "\n" : `${style.planner("Planner")}\n`);
       labelled = shown = true;
-      text = text.replace(/^\s*\n/, "");
+      const lines = text.split("\n");
+      text = lines.slice(lines.findIndex((line) => !blank(line))).join("\n");
     }
-    const newline = text.indexOf("\n", text.trimEnd().length);
-    held = newline < 0 ? "" : text.slice(newline);
-    if (newline >= 0) text = text.slice(0, newline);
+    // The blank lines at the end wait. Each line is looked at once.
+    const lines = text.split("\n");
+    let last = lines.length - 1;
+    while (last > 0 && blank(lines[last]!)) last--;
+    held = lines.slice(last + 1).map((line) => `\n${line}`).join("");
+    text = lines.slice(0, last + 1).join("\n");
     if (text) io.write(text);
   };
 

@@ -203,3 +203,17 @@ describe("what the writer holds back", () => {
     expect(written([`a${high}`, `${low}b`], tagged)).toEqual(["a", "😀b"]);
   });
 });
+
+describe("streamed inline elements that never close", () => {
+  // Regression: an unfinished element used to be rescanned on every streamed character, which is quadratic.
+  it("writes a long unfinished element one character at a time without rescanning it each time", () => {
+    for (const opener of ["**", "`", "*"]) {
+      const source = `${opener}${"word ".repeat(6_000)}\nnext line`;
+      const started = performance.now();
+      const out = written(source.split(""), tagged).join("");
+      const elapsed = performance.now() - started;
+      expect(out).toBe(source);
+      expect(elapsed, `opener ${opener}`).toBeLessThan(1000);
+    }
+  }, 60_000);
+});
