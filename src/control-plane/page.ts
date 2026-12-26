@@ -135,6 +135,8 @@ export const dashboardPage = `<!doctype html>
       display: grid; gap: .5rem; overflow-wrap: anywhere; cursor: pointer;
       background: var(--card); border: 1px solid var(--border); border-radius: .55rem; padding: .8rem;
     }
+    .card[data-finished] { color: var(--muted); background: var(--surface); border: 1px dashed var(--border); }
+    .card[data-finished] a { color: var(--muted); }
     .card:hover, .card:focus-within { border-color: var(--accent); }
     .card-title {
       padding: 0; border: 0; background: transparent; text-align: start;
@@ -251,6 +253,8 @@ export const dashboardPage = `<!doctype html>
   </aside>
   <dialog id="decision-dialog" class="decision-dialog" aria-labelledby="decision-title">
     <h2 id="decision-title"></h2>
+    <p id="decision-explanation" hidden>The run's worktrees and local branches will be removed. Its history is kept. The run cannot be continued afterwards.</p>
+    <p id="decision-warning" hidden></p>
     <label>Your name <input id="decision-name" type="text" required autofocus></label>
     <label id="reason-field">Reason (optional) <input id="decision-reason" type="text"></label>
     <p id="decision-error" role="alert"></p>
@@ -281,6 +285,8 @@ const detailMain = document.querySelector("#detail-main");
 const metadata = document.querySelector("#detail-metadata");
 const decisionDialog = document.querySelector("#decision-dialog");
 const decisionTitle = document.querySelector("#decision-title");
+const decisionExplanation = document.querySelector("#decision-explanation");
+const decisionWarning = document.querySelector("#decision-warning");
 const decisionName = document.querySelector("#decision-name");
 const reasonField = document.querySelector("#reason-field");
 const decisionReason = document.querySelector("#decision-reason");
@@ -404,7 +410,7 @@ function decisionActions(run) {
   const actions = cardActions(run);
   const group = element("div", "", "decision-actions");
   if (actions.running) group.append(element("span", "Running…", "chip"));
-  for (const [action, label] of [["approve", "Approve"], ["reject", "Reject"]]) {
+  for (const [action, label] of [["approve", "Approve"], ["reject", "Reject"], ["finish", "Finish"]]) {
     if (!actions[action]) continue;
     const button = element("button", label, "action");
     button.type = "button";
@@ -422,13 +428,34 @@ async function openDecision(id, action, label) {
   decisionName.value = decisionReason.value = "";
   decisionError.textContent = "";
   reasonField.hidden = action !== "reject";
-  decisionConfirm.disabled = decisionCancel.disabled = false;
+  decisionExplanation.hidden = action !== "finish";
+  decisionWarning.textContent = "";
+  decisionWarning.hidden = true;
+  decisionCancel.disabled = false;
+  // A finish cannot be confirmed before the person has had the chance to see its warning.
+  decisionConfirm.disabled = action === "finish";
   decisionDialog.showModal();
+  if (action === "finish") showFinishWarning(decision);
   try {
     const { name } = await api("/api/whoami");
     if (decisionDialog.open && activeDecision === decision && !decisionName.value) decisionName.value = name;
   } catch {
     // The person can enter their name even if whoami is unavailable.
+  }
+}
+
+async function showFinishWarning(decision) {
+  const path = "/api/runs/" + encodeURIComponent(decision.id);
+  try {
+    const [run, events] = await Promise.all([api(path), api(path + "/events")]);
+    if (activeDecision !== decision) return;
+    decisionWarning.textContent = finishWarning(run, events);
+    decisionWarning.hidden = !decisionWarning.textContent;
+    decisionConfirm.disabled = false;
+  } catch (error) {
+    if (activeDecision !== decision) return;
+    decisionError.textContent = "Could not check whether the plan is archived: " + error.message
+      + " Close this dialog and try again.";
   }
 }
 
@@ -441,7 +468,8 @@ async function confirmDecision() {
   if (error) return;
   decisionConfirm.disabled = decisionCancel.disabled = true;
   try {
-    await api("/api/runs/" + encodeURIComponent(decision.id) + "/" + decision.action, {
+    const actionPath = { approve: "/approve", reject: "/reject", finish: "/finish" }[decision.action];
+    await api("/api/runs/" + encodeURIComponent(decision.id) + actionPath, {
       method: "POST",
       body: JSON.stringify(body),
     });
@@ -461,6 +489,7 @@ async function confirmDecision() {
 function card(run) {
   const item = element("li", "", "card");
   item.dataset.runId = run.id;
+  if (run.finishedAt) item.dataset.finished = "true";
   const title = element("button", runTitle(run), "card-title");
   title.type = "button";
   title.setAttribute("aria-haspopup", "dialog");
@@ -473,6 +502,7 @@ function card(run) {
   updated.dateTime = run.updatedAt;
   updated.title = run.updatedAt;
   footer.append(element("span", run.calls + " calls", "chip"), updated);
+  if (run.finishedAt) footer.append(element("span", "Finished", "chip"));
   const link = pullRequest(run.pullRequestUrl);
   if (link) footer.append(link);
   item.append(footer);
@@ -743,7 +773,7 @@ async function refreshBoard() {
 decisionConfirm.addEventListener("click", confirmDecision);
 decisionCancel.addEventListener("click", () => decisionDialog.close());
 decisionDialog.addEventListener("cancel", (event) => {
-  if (decisionConfirm.disabled) event.preventDefault();
+  if (decisionCancel.disabled) event.preventDefault();
 });
 filter.addEventListener("input", renderBoard);
 closeButton.addEventListener("click", () => showRun(null));

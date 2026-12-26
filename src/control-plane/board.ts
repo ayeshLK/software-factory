@@ -34,7 +34,8 @@ function groupRuns(runs) {
     if (Object.hasOwn(groups, run.state)) groups[run.state].push(run);
   }
   for (const column of Object.values(groups)) {
-    column.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.id.localeCompare(b.id));
+    column.sort((a, b) => Boolean(a.finishedAt) - Boolean(b.finishedAt)
+      || Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.id.localeCompare(b.id));
   }
   return groups;
 }
@@ -81,7 +82,16 @@ function decisionCommands(id) {
 function cardActions(run) {
   const running = Boolean(run.driving);
   const canDecide = run.state === "awaiting_human" && run.resumeTo !== "shipping" && !running;
-  return { approve: canDecide, reject: canDecide, running };
+  const finish = (run.state === "done" || run.state === "failed") && !run.finishedAt && !running;
+  return { approve: canDecide, reject: canDecide, finish, running };
+}
+
+function finishWarning(run, events) {
+  const unarchived = run.state === "done" && Boolean(run.pullRequestUrl) && (run.plannerKind ?? run.planner) === "openspec"
+    && !events.some((event) => event.type === "archive.pr");
+  return unarchived
+    ? "This run's plan has not been archived. Archive it, before or after finishing, with: software-factory archive-plan " + runArgument(run.id)
+    : "";
 }
 
 function planApprovalCommands(run) {
