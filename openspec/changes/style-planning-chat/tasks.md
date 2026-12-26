@@ -8,7 +8,7 @@
 
 ## 2. Message boundaries
 
-- [ ] 2.1 Give `chatTurn` an optional third argument `onMessage`, a function without arguments, in `HarnessAdapter` and both adapters. Claude Code calls it on a `content_block_start` stream event whose block type is `text`; Codex calls it before the text of each completed `agent_message`; neither calls it after an abort. Verified by adapter tests against stub binaries that record the order of `onMessage` and `onText` calls. (depends: none) (covers: message-boundaries-in-the-planning-chat/claude-code-messages, message-boundaries-in-the-planning-chat/codex-messages, message-boundaries-in-the-planning-chat/callback-omitted) (interface: src/harness/types.ts exports HarnessAdapter; src/harness/claude.ts exports ClaudeAdapter; src/harness/codex.ts exports CodexAdapter)
+- [x] 2.1 Give `chatTurn` an optional third argument `onMessage`, a function without arguments, in `HarnessAdapter` and both adapters. Claude Code calls it on a `content_block_start` stream event whose block type is `text`; Codex calls it before the text of each completed `agent_message`; neither calls it after an abort. Verified by adapter tests against stub binaries that record the order of `onMessage` and `onText` calls. (depends: none) (covers: message-boundaries-in-the-planning-chat/claude-code-messages, message-boundaries-in-the-planning-chat/codex-messages, message-boundaries-in-the-planning-chat/callback-omitted) (interface: src/harness/types.ts exports HarnessAdapter; src/harness/claude.ts exports ClaudeAdapter; src/harness/codex.ts exports CodexAdapter)
 
 ## 3. The chat
 

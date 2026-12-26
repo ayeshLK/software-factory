@@ -46,7 +46,7 @@ interface ClaudeResult {
 
 interface ClaudeStreamEvent extends ClaudeResult {
   type?: string;
-  event?: { type?: string; delta?: { type?: string; text?: string } };
+  event?: { type?: string; delta?: { type?: string; text?: string }; content_block?: { type?: string } };
 }
 
 export class ClaudeAdapter implements HarnessAdapter {
@@ -104,11 +104,11 @@ export class ClaudeAdapter implements HarnessAdapter {
     return this.print(req);
   }
 
-  chatTurn(req: StepRequest, onText: (text: string) => void): Promise<StepResult> {
-    return this.print(req, onText);
+  chatTurn(req: StepRequest, onText: (text: string) => void, onMessage?: () => void): Promise<StepResult> {
+    return this.print(req, onText, onMessage);
   }
 
-  private async print(req: StepRequest, onText?: (text: string) => void): Promise<StepResult> {
+  private async print(req: StepRequest, onText?: (text: string) => void, onMessage?: () => void): Promise<StepResult> {
     const started = Date.now();
     const harnessVersion = await this.version(req.signal);
     const cwd = realpathSync(req.cwd);
@@ -139,6 +139,8 @@ export class ClaudeAdapter implements HarnessAdapter {
         updateSession(e.session_id);
       } else if (e?.type === "system" && e.subtype === "init") {
         updateSession(e.session_id);
+      } else if (e?.type === "stream_event" && e.event?.type === "content_block_start") {
+        if (!req.signal?.aborted && e.event.content_block?.type === "text") onMessage?.();
       } else if (e?.type === "stream_event" && e.event?.type === "content_block_delta") {
         const delta = e.event.delta;
         if (!req.signal?.aborted && delta?.type === "text_delta" && typeof delta.text === "string") {
