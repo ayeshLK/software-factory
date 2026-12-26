@@ -43,7 +43,15 @@ Text cleaning SHALL remove complete CSI, OSC and other escape sequences, and the
 - **THEN** the control characters are removed, the rest of that line is kept as text, and the next line is unchanged
 
 ### Requirement: Streamed Markdown with colour
-With colour, the Markdown writer SHALL style headings, bold, italic, inline code, fenced code blocks, list items and links, and SHALL give the same visible text however the source is split into parts. Every other construct, and any marker nested inside a styled element, SHALL be written as it is in the source. A table row is preserved in this way only when it starts with `|`. The rows of a table written without outer pipes are treated as prose.
+With colour, the Markdown writer SHALL style headings, bold, italic, inline code, fenced code blocks, list items and links, and SHALL give the same visible text however the source is split into parts. Every other construct, and any marker nested inside a styled element, SHALL be written as it is in the source.
+
+#### Scenario: Table rows
+- **WHEN** a line that starts with `|` holds inline markers
+- **THEN** the markers are kept, though Wrapping may still break the line
+
+#### Scenario: Table without outer pipes
+- **WHEN** a table row does not start with `|`
+- **THEN** it is treated as prose, so its inline markers are styled
 
 #### Scenario: Headings
 - **WHEN** a line starts with one to six `#` characters and a space
@@ -133,6 +141,10 @@ With a column count of 20 or more, the Markdown writer SHALL wrap prose between 
 #### Scenario: Code block lines
 - **WHEN** a code block line is longer than the column count, with or without colour
 - **THEN** it is indented and not wrapped
+
+#### Scenario: Long table row or block quote
+- **WHEN** a table row or block quote is longer than the column count, with or without colour
+- **THEN** it is wrapped like prose, so its line layout is not kept
 
 #### Scenario: Wrapped list item
 - **WHEN** a list item is longer than the column count and each of its words fits after the marker
