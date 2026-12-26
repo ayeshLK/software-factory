@@ -43,7 +43,7 @@ Text cleaning SHALL remove complete CSI, OSC and other escape sequences, and the
 - **THEN** the control characters are removed, the rest of that line is kept as text, and the next line is unchanged
 
 ### Requirement: Streamed Markdown with colour
-With colour, the Markdown writer SHALL style headings, bold, italic, inline code, fenced code blocks, list items and links, and SHALL give the same visible text however the source is split into parts. Every other construct, and any marker nested inside a styled element, SHALL be written as it is in the source.
+With colour, the Markdown writer SHALL style headings, bold, italic, inline code, fenced code blocks, list items and links, and SHALL give the same visible text however the source is split into parts. Every other construct, and any marker nested inside a styled element, SHALL be written as it is in the source. A table row is preserved in this way only when it starts with `|`. The rows of a table written without outer pipes are treated as prose.
 
 #### Scenario: Headings
 - **WHEN** a line starts with one to six `#` characters and a space
@@ -108,7 +108,7 @@ The Markdown writer SHALL write text as it arrives and SHALL hold back only what
 - **THEN** the two halves are written together in one call
 
 ### Requirement: Wrapping
-With a column count of 20 or more, the Markdown writer SHALL wrap prose between words so that no line, including its indent, has more code points than the column count, unless a single word is longer. Styling codes and hidden markers SHALL NOT count. Display width SHALL NOT be considered.
+With a column count of 20 or more, the Markdown writer SHALL wrap prose between words so that no line, including its indent, has more code points than the column count, unless a single word is longer. Styling codes and hidden markers SHALL NOT count. Display width SHALL NOT be considered. A list item's continuation lines SHALL align under its text. A word that fits the line but not the space after that indent SHALL start further left, so that the line stays within the column count.
 
 #### Scenario: Wrap between words
 - **WHEN** a paragraph longer than the column count is written with an indent of two spaces
@@ -135,7 +135,7 @@ With a column count of 20 or more, the Markdown writer SHALL wrap prose between 
 - **THEN** it is indented and not wrapped
 
 #### Scenario: Wrapped list item
-- **WHEN** a list item is longer than the column count
+- **WHEN** a list item is longer than the column count and each of its words fits after the marker
 - **THEN** its continuation lines align under the first character of the item's text
 
 #### Scenario: Styling does not count
