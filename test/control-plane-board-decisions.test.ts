@@ -92,14 +92,14 @@ const functionBody = (src: string, from: number): string => {
 const callOf = (name: string): RegExp => new RegExp(`(?<!function\\s)\\b${name}\\(`);
 
 describe("decision buttons", () => {
-  it("offers approve and reject for a waiting run", () => {
+  it("scenario: decision-buttons/buttons-for-a-waiting-run offers approve and reject", () => {
     const actions = flags(logic("cardActions")(waiting()));
     expect(actions).toContain("approve");
     expect(actions).toContain("reject");
     expect(actions.some((a) => a.includes("running"))).toBe(false);
   });
 
-  it("keeps only the CLI commands for ship approval", () => {
+  it("scenario: decision-buttons/no-buttons-for-ship-approval keeps only the CLI commands", () => {
     const actions = flags(logic("cardActions")(waiting({ resumeTo: "shipping" })));
     expect(actions).not.toContain("approve");
     expect(actions).not.toContain("reject");
@@ -109,14 +109,14 @@ describe("decision buttons", () => {
     ]);
   });
 
-  it("marks a driven card as running, with no decision buttons", () => {
+  it("scenario: decision-buttons/no-buttons-while-driven marks the card as running", () => {
     const actions = flags(logic("cardActions")(waiting({ driving: true })));
     expect(actions).not.toContain("approve");
     expect(actions).not.toContain("reject");
     expect(actions.some((a) => a.includes("running"))).toBe(true);
   });
 
-  it("renders the decision buttons in the script", async () => {
+  it("scenario: decision-buttons/buttons-for-a-waiting-run, decision-buttons/no-buttons-while-driven are rendered by the script", async () => {
     const js = await get("/app.js");
     expect(js).toMatch(callOf("cardActions"));
     expect(js).toContain("Approve");
@@ -126,7 +126,7 @@ describe("decision buttons", () => {
 });
 
 describe("decision dialog", () => {
-  it("rejects a blank name and says it is required", () => {
+  it("scenario: decision-dialog/blank-name-not-sent rejects a blank name and says it is required", () => {
     const validate = logic("validateDecision");
     for (const name of ["", "   "]) {
       const result = verdict(validate({ name, reason: "" }));
@@ -136,7 +136,7 @@ describe("decision dialog", () => {
     expect(verdict(validate({ name: "Ada", reason: "" })).valid).toBe(true);
   });
 
-  it("rejects a reason of 501 characters but not 500", () => {
+  it("scenario: decision-dialog/reason-too-long rejects 501 characters but not 500", () => {
     const validate = logic("validateDecision");
     const tooLong = verdict(validate({ name: "Ada", reason: "x".repeat(501) }));
     expect(tooLong.valid).toBe(false);
@@ -144,7 +144,7 @@ describe("decision dialog", () => {
     expect(verdict(validate({ name: "Ada", reason: "x".repeat(500) })).valid).toBe(true);
   });
 
-  it("validates the decision dialog with a prefilled name field", async () => {
+  it("scenario: decision-dialog/blank-name-not-sent is validated in a dialog with a prefilled name field", async () => {
     const js = await get("/app.js");
     const all = (await get("/")) + js;
     expect(js).toMatch(callOf("validateDecision"));
@@ -154,14 +154,14 @@ describe("decision dialog", () => {
 });
 
 describe("plan approval left to the terminal", () => {
-  it("gives the resume command for a plan approval", () => {
+  it("scenario: plan-approval-left-to-the-terminal/plan-approval-command gives the resume command", () => {
     const commands = logic("planApprovalCommands");
     const run = { id: "run-2", state: "awaiting_plan_approval", driving: false };
     expect(commandsIn(commands(run))).toEqual(["software-factory resume run-2"]);
     expect(commandsIn(commands({ ...run, driving: true }))).toEqual([]);
   });
 
-  it("shows the plan approval command with a terminal note", async () => {
+  it("scenario: plan-approval-left-to-the-terminal/plan-approval-command is shown with a terminal note", async () => {
     const js = await get("/app.js");
     expect(js).toMatch(callOf("planApprovalCommands"));
     expect(js).toMatch(/answer(ed)?\b[^"'`]*\bterminal|terminal[^"'`]*\banswer/i);
