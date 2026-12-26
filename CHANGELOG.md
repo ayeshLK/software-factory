@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/ayeshLK/software-factory/compare/v0.10.0...v0.11.0) (2026-12-26)
+
+
+### Features
+
+* **cli:** style planning chat and render streaming Markdown ([#85](https://github.com/ayeshLK/software-factory/issues/85)) ([d873b51](https://github.com/ayeshLK/software-factory/commit/d873b5194a30d9919bf1eb1ab1a81d9c65cf22e8))
+
 ## [0.10.0](https://github.com/ayeshLK/software-factory/compare/v0.9.1...v0.10.0) (2026-12-26)
 
 
