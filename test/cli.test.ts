@@ -189,7 +189,6 @@ describe("run: request to pull request", () => {
 
   it("explains a blocked final check, warns and re-checks an unchanged branch, and ships once the branch is fixed", async () => {
     const w = await world();
-    // scenario: final-checks-before-asking/final-branch-is-red
     // A run from before the gate was removed, left waiting at shipping, still ships on approve once the checks pass.
     await main(["run", "add a slugify helper"], w.env());
     const store = await storeOf(w);
@@ -230,7 +229,6 @@ describe("run: request to pull request", () => {
     expect(w.asked.filter((r) => (r.kind as string) === "ship")).toEqual([]);
   });
 
-  // scenario: a-block-on-unclaimed-scenarios-explains-the-fix/unclaimed-scenario-at-the-ship-gate, a-block-on-unclaimed-scenarios-explains-the-fix/blocked-for-another-reason
   it("explains how to claim unclaimed scenarios when the final checks block for them, and only then", async () => {
     const w = await world();
     // The three tasks run this test five times and the final checks run it a sixth, so only they see it fail and the
@@ -288,7 +286,6 @@ describe("run: request to pull request", () => {
     expect(w.prs).toHaveLength(0);
   });
 
-  // scenario: project-base-branch/local-base-has-commits-the-remote-lacks, project-base-branch/base-is-recorded
   it("starts a run from the remote tip when the local base branch has diverged, says what it left out and records the base", async () => {
     const w = await world();
     await sh(w.repo, ["push", "-q", "origin", "main"]);
@@ -354,7 +351,6 @@ describe("run: request to pull request", () => {
       }
       return r;
     };
-    // scenario: pull-request-opens-without-a-human-approval/high-risk-change, every-plan-needs-a-human/low-risk-plan, a-run-stops-at-an-opened-pull-request/pull-request-left-for-a-person
     expect(await main(["run", "add a slugify helper"], w.env())).toBe(0);
     expect(w.asked.map((r) => [r.kind, r.reviewerIndex])).toEqual([["plan", 0]]);
     const run = (await storeOf(w)).load(await lastRun(w));
@@ -378,7 +374,6 @@ describe("run: request to pull request", () => {
 
   it.skipIf(!HAS_OPENSPEC)("continues after approve when shipping stopped for a person, because the plan was never moved", async () => {
     const w = await world();
-    // scenario: pull-request-on-ship/plan-stays-in-place
     // A run from before the gate was removed is left waiting at shipping; approve must still continue it.
     await main(["run", "add a slugify helper", "--planner", "openspec"], w.env());
     const store = await storeOf(w);
@@ -516,7 +511,6 @@ describe("init and errors", () => {
     expect(await example(w, "init", undefined, ["--no-probe"])).toBe(0);
     const file = join(w.repo, ".software-factory/config.json");
     expect(() => parseConfig(JSON.parse(readFileSync(file, "utf8")))).not.toThrow();
-    // scenario: the-removed-policy-setting-is-rejected/starter-file
     expect(JSON.parse(readFileSync(file, "utf8"))).not.toHaveProperty("policy");
     expect(readFileSync(file, "utf8")).not.toContain("policy");
     expect(w.stdout()).not.toContain("policy");
@@ -636,10 +630,21 @@ describe("init and errors", () => {
     expect(COMMANDS.find((c) => c.name === "serve")?.example).toContain("serve");
   });
 
-  it("watch: the documented example makes one pass and exits // scenario: one-watcher-follows-runs-in-every-repository/single-pass", async () => {
+  it("watch: the documented example makes one pass and exits", async () => {
     const w = await world();
     expect(COMMANDS.find((c) => c.name === "watch")?.example).toContain("--once");
     expect(await example(w, "watch")).toBe(0);
+  });
+
+  it("finish: the documented example finishes a run whose pull request merged", async () => {
+    const w = await world();
+    expect(await main(["run", "add a slugify helper"], w.env())).toBe(0);
+    const id = await lastRun(w);
+    w.prState = () => ({ state: "merged" });
+    // The example is run as documented; the question is answered by the flag when the example does not carry it.
+    const documented = COMMANDS.find((c) => c.name === "finish")!.example;
+    expect(await example(w, "finish", id, documented.includes("--yes") ? [] : ["--yes"])).toBe(0);
+    expect((await storeOf(w)).load(id).finished?.completedAt).toEqual(expect.any(String));
   });
 
   it("documents every command with an example, and every example was run above", () => {

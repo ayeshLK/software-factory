@@ -17,6 +17,7 @@ import { once } from "node:events";
 import { appendFileSync, realpathSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { CliChannel, NoPromptChannel, type ApprovalChannel } from "./approval/channel.js";
@@ -43,6 +44,7 @@ import { renderSuggestions, suggest } from "./trace/suggest.js";
 import { FACTORY_VERSION } from "./version.js";
 import { factoryDir, git } from "./workspace/git.js";
 import { archivePlan } from "./orchestrator/archive-plan.js";
+import { finishRun, FinishRefusedError, inspectFinish, type FinishDeps, type FinishPreview } from "./orchestrator/finish.js";
 import { isEnrolled } from "./watch/registry.js";
 import { watchRuns } from "./watch/watcher.js";
 import { GhPullRequestClient, type PullRequestClient } from "./workspace/ship.js";
@@ -66,6 +68,7 @@ export const COMMANDS: Command[] = [
   { name: "approve", usage: "approve <run>", summary: "Let a run that stopped for a person continue (retries are renewed).", example: "approve <run>" },
   { name: "reopen", usage: "reopen <run>", summary: "Let a run that a call or time budget stopped continue, with a fresh budget (then approve it).", example: "reopen <run>" },
   { name: "reject", usage: "reject <run> [--reason <text>]", summary: "Give up on a run that stopped for a person. The branch and trace stay.", example: "reject <run> --reason \"not needed\"" },
+  { name: "finish", usage: "finish <run> [--yes] [--discard]", summary: "Remove a done or failed run's worktrees and local branches, after you confirm. Its history and commits are kept. --discard also deletes uncommitted changes.", example: "finish <run>" },
   { name: "prompts", usage: "prompts show <role> [--harness claude|codex] [--planning-ui chat|native]", summary: "Print the assembled prompt for a role, layer by layer.", example: "prompts show coder" },
   { name: "export", usage: "export <run> --out <dir> [--include-sessions]", summary: "Write a redacted copy of a run to a directory.", example: "export <run> --out ./bundle" },
   { name: "archive-plan", usage: "archive-plan <run>", summary: "After the run's pull request has merged, archive its OpenSpec plan on a fresh branch and open a pull request for it.", example: "archive-plan <run>" },
@@ -161,6 +164,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         probe: { type: "boolean" }, "no-probe": { type: "boolean" }, reason: { type: "string" }, out: { type: "string" }, "include-sessions": { type: "boolean" }, all: { type: "boolean" },
         ...(command === "report" ? { suggest: { type: "boolean" } as const } : {}),
         ...(command === "resume" ? { "no-prompt": { type: "boolean" } as const } : {}),
+        ...(command === "finish" ? { yes: { type: "boolean" } as const, discard: { type: "boolean" } as const } : {}),
         harness: { type: "string" }, "project-dir": { type: "string" }, "user-dir": { type: "string" }, user: { type: "boolean" },
       },
     });
@@ -266,6 +270,31 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
           release();
         }
       }
+      case "finish": {
+        const id = needRun();
+        // No configuration is read: finishing needs only the repository, the run store and the code host.
+        const finishDeps: FinishDeps = { repo, home, store, prClient: env.prClient ?? new GhPullRequestClient() };
+        const discard = values.discard === true;
+        const preview = await inspectFinish(finishDeps, id, { discard });
+        if (preview.alreadyFinished) {
+          out(`run ${id} is already finished; there is nothing left to remove`);
+          return 0;
+        }
+        showPreview(id, preview, out);
+        if (!values.yes) {
+          if (!env.terminal) {
+            env.stderr.write("nothing was changed: there is no terminal to confirm on. Pass --yes to finish without being asked.\n");
+            return 1;
+          }
+          if (!(await confirm(env, `Finish run ${id}? It cannot be continued afterwards. [y/N] `))) {
+            out("nothing was changed");
+            return 0;
+          }
+        }
+        const { run, alreadyFinished } = await finishRun(finishDeps, id, { by: userInfo().username, via: "cli", discard });
+        out(alreadyFinished ? `run ${run.id} is already finished; there is nothing left to remove` : `run ${run.id} is finished; about ${formatBytes(run.finished?.freedBytes ?? 0)} freed`);
+        return 0;
+      }
       case "status": {
         if (positionals[0]) {
           const id = needRun();
@@ -276,7 +305,8 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         if (ids.length === 0) out("no runs yet");
         for (const id of ids) {
           const r = summarizeRun(store.load(id));
-          out(`${id}  ${r.state.padEnd(22)} ${r.tasksDone}/${r.tasksTotal} tasks  ${r.request.slice(0, 60)}`);
+          const finished = store.load(id).finished?.completedAt ? "finished  " : "";
+          out(`${id}  ${r.state.padEnd(22)} ${r.tasksDone}/${r.tasksTotal} tasks  ${finished}${r.request.slice(0, 60)}`);
         }
         return 0;
       }
@@ -334,7 +364,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       env.stderr.write(`${e.message}\n`);
       return 2;
     }
-    if (e instanceof UsageError || e instanceof ConfigError || e instanceof PromptError || e instanceof StartError || e instanceof RunBusyError) {
+    if (e instanceof UsageError || e instanceof ConfigError || e instanceof PromptError || e instanceof StartError || e instanceof RunBusyError || e instanceof FinishRefusedError) {
       env.stderr.write(`${e.message}\n`);
       return e instanceof UsageError ? 2 : 1;
     }
@@ -403,10 +433,42 @@ function describe(store: RunStore, id: string, watched: boolean, out: (s: string
   if (planNotArchived(r, readEvents(runFiles(store, id).events))) {
     out(`plan not archived: once the pull request is merged, run \`software-factory archive-plan ${r.id}\``);
   }
-  if (r.state === "failed" && budgetStopKind(r, readEvents(runFiles(store, id).events))) {
+  if (r.finished?.completedAt) {
+    out(`finished by ${r.finished.by} (${r.finished.via}) at ${r.finished.at}; about ${formatBytes(r.finished.freedBytes)} freed`);
+    for (const b of r.finished.branches) out(`  ${b.name} is saved at ${b.ref}`);
+  }
+  if (!r.finished && r.state === "failed" && budgetStopKind(r, readEvents(runFiles(store, id).events))) {
     out(`a budget stopped this run, not a failure of the work: \`software-factory reopen ${r.id}\` lets it continue with a fresh budget`);
   }
   out(`calls used: ${r.calls}`);
+}
+
+function showPreview(id: string, preview: FinishPreview, out: (s: string) => void): void {
+  if (preview.worktrees.length === 0 && preview.branches.length === 0) out(`run ${id} has no worktree or branch left to remove`);
+  else out(`finishing run ${id} removes (about ${formatBytes(preview.freedBytes)}):`);
+  for (const w of preview.worktrees) out(`  worktree ${w.path}${w.dirty ? " (its uncommitted changes and untracked files will be deleted)" : ""}`);
+  for (const branch of preview.branches) out(`  branch ${branch}`);
+  if (preview.planNotArchived) out(`plan not archived: \`software-factory archive-plan ${id}\` archives it, before or after finishing`);
+}
+
+async function confirm(env: CliEnv, question: string): Promise<boolean> {
+  const rl = createInterface({ input: env.stdin, terminal: false });
+  try {
+    env.stdout.write(question);
+    // A closed input gives no line, which is never a yes.
+    const next = await rl[Symbol.asyncIterator]().next();
+    const answer = next.done ? "" : next.value.trim().toLowerCase();
+    return answer === "y" || answer === "yes";
+  } finally {
+    rl.close();
+  }
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1000) return `${bytes} B`;
+  if (bytes < 1_000_000) return `${(bytes / 1000).toFixed(1)} kB`;
+  if (bytes < 1_000_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`;
+  return `${(bytes / 1_000_000_000).toFixed(1)} GB`;
 }
 
 function summarize(run: import("./schemas/run.js").Run, out: (s: string) => void): number {
