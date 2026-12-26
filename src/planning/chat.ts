@@ -14,6 +14,8 @@
 
 import type { HarnessAdapter, StepRequest, StepResult } from "../harness/types.js";
 import type { SessionRef } from "../schemas/events.js";
+import { createMarkdownWriter, type MarkdownWriter } from "../terminal/markdown.js";
+import { createStyle, stripControls, type Style } from "../terminal/style.js";
 
 export interface ChatIO {
   /** Show the prompt and read one line, or return null at end of input. */
@@ -21,6 +23,10 @@ export interface ChatIO {
   write(text: string): void;
   interrupt: AbortSignal;
   isTTY?: boolean;
+  /** Plain when unset. */
+  style?: Style;
+  /** Read again for each message. */
+  columns?: number;
 }
 
 interface ChatInput {
@@ -33,7 +39,7 @@ interface ChatInput {
 type ChatResult = { turns: number; sessionRef: SessionRef | null } &
   ({ ok: true } | { ok: false; error: string });
 
-function writeMetadata(io: ChatIO, { tokens, costUsd }: StepResult): void {
+function writeMetadata(io: ChatIO, style: Style, { tokens, costUsd }: StepResult): void {
   const counts: string[] = [];
   if (tokens?.input !== undefined) counts.push(`${tokens.input.toLocaleString("en-US")} in`);
   if (tokens?.output !== undefined) counts.push(`${tokens.output.toLocaleString("en-US")} out`);
@@ -41,15 +47,64 @@ function writeMetadata(io: ChatIO, { tokens, costUsd }: StepResult): void {
   if (counts.length) parts.push(counts.join(" / "));
   if (typeof costUsd === "number") parts.push(`$${costUsd}`);
   if (parts.length === 0) return;
-  const line = `· ${parts.join(" · ")}`;
-  io.write(io.isTTY ? `\x1b[2m${line}\x1b[0m\n` : `${line}\n`);
+  io.write(`  ${style.dim(`· ${parts.join(" · ")}`)}\n\n`);
+}
+
+// Lays out one turn's reply: the label, then each message as indented Markdown,
+// with one blank line between messages and after the reply. The blank lines that
+// a message starts or ends with are not shown.
+function createReply(io: ChatIO, style: Style, clearWorking: () => void) {
+  let writer: MarkdownWriter | undefined;
+  let labelled = false;
+  let shown = false; // the current message has visible text
+  let held = ""; // whitespace that is written only if more text follows
+
+  const show = (output: string): void => {
+    let text = held + output;
+    if (!shown) {
+      if (!text.trim()) {
+        held = text;
+        return;
+      }
+      clearWorking();
+      io.write(labelled ? "\n" : `${style.planner("Planner")}\n`);
+      labelled = shown = true;
+      text = text.replace(/^\s*\n/, "");
+    }
+    const newline = text.indexOf("\n", text.trimEnd().length);
+    held = newline < 0 ? "" : text.slice(newline);
+    if (newline >= 0) text = text.slice(0, newline);
+    if (text) io.write(text);
+  };
+
+  const endMessage = (): void => {
+    writer?.end();
+    if (shown) io.write("\n");
+    writer = undefined;
+    shown = false;
+    held = "";
+  };
+
+  return {
+    write(text: string): void {
+      writer ??= createMarkdownWriter({ style, indent: "  ", columns: io.columns, write: show });
+      writer.write(text);
+    },
+    endMessage,
+    end(): void {
+      endMessage();
+      if (labelled) io.write("\n");
+    },
+  };
 }
 
 export async function runChat({ adapter, request, io, onTurn }: ChatInput): Promise<ChatResult> {
   let turns = 0;
   let sessionRef: SessionRef | null = null;
-  const fail = (error: string): ChatResult => {
-    io.write(`${error}\n`);
+  const style = io.style ?? createStyle(false);
+  const fail = (message: string): ChatResult => {
+    const error = stripControls(message);
+    io.write(`${style.failure(error)}\n`);
     return { ok: false, turns, sessionRef, error };
   };
   if (!adapter.chatTurn) return fail(`${adapter.name} does not support planning chat`);
@@ -61,12 +116,16 @@ export async function runChat({ adapter, request, io, onTurn }: ChatInput): Prom
     if (signal.aborted) return fail("Planning chat interrupted");
 
     let working = true;
-    let needsNewline = false;
     const clearWorking = () => {
       if (working && io.isTTY) io.write("\r\x1b[2K");
       working = false;
     };
-    io.write(io.isTTY ? "Working…" : "Working…\n");
+    const reply = createReply(io, style, clearWorking);
+    const endReply = () => {
+      reply.end();
+      clearWorking();
+    };
+    io.write(`${style.dim("Working…")}${io.isTTY ? "" : "\n"}`);
     turns++;
     let step: StepResult;
     try {
@@ -74,22 +133,19 @@ export async function runChat({ adapter, request, io, onTurn }: ChatInput): Prom
         sessionRef = ref;
         request.onSession?.(ref);
       } }, (text) => {
-        if (!text || signal.aborted) return;
-        clearWorking();
-        io.write(text);
-        needsNewline = !text.endsWith("\n");
+        if (!signal.aborted) reply.write(text);
+      }, () => {
+        if (!signal.aborted) reply.endMessage();
       });
     } catch (error) {
-      clearWorking();
-      if (needsNewline) io.write("\n");
+      endReply();
       onTurn?.(turns);
       return fail(signal.aborted ? "Planning chat interrupted" : error instanceof Error ? error.message : String(error));
     }
-    clearWorking();
-    if (needsNewline) io.write("\n");
+    endReply();
     sessionRef = step.sessionRef ?? sessionRef;
     onTurn?.(turns, step);
-    writeMetadata(io, step);
+    writeMetadata(io, style, step);
     if (signal.aborted) return fail("Planning chat interrupted");
     if (step.timedOut) return fail(step.error ?? `${adapter.name} timed out`);
     if (!step.ok) return fail(step.error ?? `${adapter.name} turn failed`);
@@ -99,6 +155,7 @@ export async function runChat({ adapter, request, io, onTurn }: ChatInput): Prom
       line = await io.readLine();
       if (signal.aborted) return fail("Planning chat interrupted");
     } while (line?.trim() === "");
+    if (line !== null) io.write("\n");
     if (line === null || line.trim() === "/done") return { ok: true, turns, sessionRef };
 
     resumeSessionId = sessionRef?.sessionId ?? resumeSessionId;
