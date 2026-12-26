@@ -94,14 +94,14 @@ A traceability failure for claimed ids that are not in the plan SHALL name the t
 - **THEN** the failure lists each unknown id with the files that claim it
 
 ### Requirement: Final traceability judges unknown claims in the run's test files
-The final traceability check SHALL count a plan scenario as claimed when any test file in the working tree claims it, and SHALL report a claimed id that is not in the plan only when a test file the run changed or added, compared with the commit the run started from, makes the claim.
+The final traceability check SHALL count a plan scenario as claimed when any test file in the working tree claims it, and SHALL report a claimed id that is not in the plan only when a test file the run changed or added, compared with the commit the run started from, makes a claim that the same file did not make at that commit.
 
 #### Scenario: Unchanged file contains claim-like text
 - **WHEN** a test file the run did not touch contains `scenario: <id>` text that is not in the plan, such as fixture data for a parser
 - **THEN** the final check ignores that text and does not block the run
 
 #### Scenario: Run's own test claims an unknown id
-- **WHEN** a test file the run changed claims an id that is not in the plan
+- **WHEN** a test file the run changed adds a claim of an id that is not in the plan
 - **THEN** the final check fails and lists the id
 
 #### Scenario: Existing test already claims a retained scenario
@@ -112,6 +112,15 @@ The final traceability check SHALL count a plan scenario as claimed when any tes
 #### Scenario: Scenario claimed nowhere
 - **WHEN** no test file in the working tree claims a plan scenario
 - **THEN** the final check fails and lists the scenario as unclaimed
+
+#### Scenario: Changed file keeps an earlier claim
+- **GIVEN** a test file that claimed an id of earlier work when the run started
+- **WHEN** the run changes the file, keeps the claim and the final check runs
+- **THEN** the claim does not block the run
+
+#### Scenario: Earlier claim copied to another file
+- **WHEN** a test file the run changed or added claims an id that is not in the plan and that only another file claimed when the run started
+- **THEN** the final check fails and lists the id
 
 ### Requirement: Scenarios covered only by existing tests are recorded
 When the final check passes with plan scenarios claimed only by test files the run did not change, the factory SHALL record those scenario ids in the trace.
@@ -166,7 +175,7 @@ A task's acceptance tests SHALL be accepted only when every scenario the task co
 - **THEN** the claims are accepted
 
 ### Requirement: Superseded tests belong to the tester
-A test that checks behavior the plan removes or changes SHALL be updated or deleted by the tester, never by the coder, and the claims of scenarios that are not in the plan SHALL be removed with it. Tests that still describe behavior the plan keeps SHALL NOT be weakened. The tester's changes to existing tests SHALL be protected like the acceptance tests the tester writes.
+A test that checks behavior the plan removes or changes SHALL be updated or deleted by the tester, never by the coder, and the claims of the scenarios the plan removes or replaces SHALL be removed with it. Other claims the file already has SHALL be kept. Tests that still describe behavior the plan keeps SHALL NOT be weakened. The tester's changes to existing tests SHALL be protected like the acceptance tests the tester writes.
 
 #### Scenario: Tester retires a superseded test
 - **WHEN** the tester's step deletes or rewrites an existing test that checks removed behavior
@@ -304,3 +313,14 @@ The reviewer's core prompt layer SHALL tell it to judge the diff against the wor
 #### Scenario: Replacement prompt keeps the guidance
 - **WHEN** a replacement role prompt is in use for the review phase
 - **THEN** the core layer still contains the same guidance
+
+### Requirement: A task's check leaves earlier claims alone
+When a task's tests are checked, a claim of an id that is not in the plan SHALL be reported only when its file did not make it at the commit the run started from, or, in a follow-up round, on the branch as the round found it.
+
+#### Scenario: Tester adds a test to a file with an earlier claim
+- **WHEN** the tester changes a test file that claimed an id of earlier work and keeps that claim
+- **THEN** the tests are not returned for it
+
+#### Scenario: Tester adds a misspelled claim
+- **WHEN** the tester adds a claim of an id that is not in the plan to such a file
+- **THEN** the tests are returned naming that id and file
