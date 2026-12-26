@@ -93,6 +93,26 @@ const FollowUpSchema = z.object({
   }).optional(),
 });
 
+const FinishedSchema = z.object({
+  by: z.string().min(1),
+  via: z.enum(["cli", "dashboard"]),
+  /** When the person asked. */
+  at: z.string(),
+  pullRequest: z.enum(["merged", "closed", "none"]),
+  /** Each deleted branch, its last commit, and the hidden ref that keeps that commit. */
+  branches: z.array(z.object({ name: z.string(), commit: z.string(), ref: z.string() })),
+  /** The run branch's commits since its base, oldest first. */
+  commits: z.array(z.object({ sha: z.string(), subject: z.string() })),
+  diff: z.object({ files: z.number().int().nonnegative(), insertions: z.number().int().nonnegative(), deletions: z.number().int().nonnegative() }),
+  /** Removed worktree paths. */
+  removed: z.array(z.string()),
+  freedBytes: z.number().nonnegative(),
+  /** The worktree being removed, saved first so that an interrupted finish still counts it. */
+  removing: z.object({ path: z.string(), bytes: z.number().nonnegative() }).optional(),
+  /** Set only once the removal is complete: the run counts as finished from then. */
+  completedAt: z.string().optional(),
+});
+
 export const RunSchema = z.object({
   version: z.literal(1),
   id: z.string().min(1),
@@ -120,6 +140,8 @@ export const RunSchema = z.object({
   /** Set when the run ends by opening a pull request. The factory never merges it. */
   pullRequestUrl: z.string().optional(),
   followUp: FollowUpSchema.optional(),
+  /** Present once a person has asked to finish the run, which removes its worktrees and local branches. */
+  finished: FinishedSchema.optional(),
   tasks: z.array(TaskRecordSchema),
   calls: z.number().int().nonnegative(),
   /** Time spent waiting for a person (awaiting_human, awaiting_plan_approval), which the elapsed-time budget does not count. */

@@ -77,6 +77,7 @@ Use `--planning-ui native` to open the harness's own interactive app for one run
 | `approve <run>` / `reject <run>` | Let a run that stopped for a person continue, or give up on it |
 | `reopen <run>` | Let a run that a call or time budget stopped continue with a fresh budget, then `approve` it |
 | `resume <run>` | Continue an interrupted run |
+| `finish <run> [--yes] [--discard]` | Remove a done or failed run's worktrees and local branches, keeping its history and commits. `--discard` also deletes uncommitted changes |
 | `report [<run>] [--all] [--suggest]` | A run's timeline, or first-pass rate, failures per gate and cost across runs, with optional [tuning suggestions](docs/configuration.md#suggestions) |
 | `serve [--port <n>]` | Serve a local, read-only dashboard for the repository's runs. See the [control-plane guide](docs/control-plane.md) |
 | `prompts show <role>` | Print the assembled prompt for a role, layer by layer |

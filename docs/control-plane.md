@@ -12,9 +12,9 @@ Open the full address printed in the terminal, including the `#token=…` fragme
 
 ## What the dashboard shows
 
-The dashboard groups runs into seven board columns in lifecycle order: **Planning**, **Plan approval**, **Building**, **Needs you**, **Shipping**, **Done**, and **Failed**. Each column shows its run count, and its most recently updated cards appear first.
+The dashboard groups runs into seven board columns in lifecycle order: **Planning**, **Plan approval**, **Building**, **Needs you**, **Shipping**, **Done**, and **Failed**. Each column shows its run count. Its most recently updated cards appear first, and finished runs come after all others.
 
-Each card shows the run ID, the request as its title (or the run ID if the request is empty), task progress as a bar and percentage, calls used, and how long ago the run was updated. It also shows the reason when available and links to the pull request if its URL uses HTTP or HTTPS. Cards in **Needs you** show the CLI decision commands with a copy button for each.
+Each card shows the run ID, the request as its title (or the run ID if the request is empty), task progress as a bar and percentage, calls used, and how long ago the run was updated. It also shows the reason when available and links to the pull request if its URL uses HTTP or HTTPS. Cards in **Needs you** show the CLI decision commands with a copy button for each. A finished run stays in the **Done** or **Failed** column and is still counted there; its card is grey and labelled `Finished`.
 
 Use **Filter by keyword** to match the run ID, request, state, or reason, ignoring case. The column counts reflect the filtered cards. The summary strip shows the total number of runs, how many are waiting for a person, the overall first-pass rate, and the total reported cost. It gets these figures from `/api/runs` and `/api/report` and shows `n/a` when a figure has no data.
 
@@ -35,3 +35,35 @@ Answer a plan approval in a terminal in the repository with `software-factory re
 For ship approval, run `software-factory approve <run>` to open the ship approval prompt in the terminal, or `software-factory reject <run>` to abandon the run. **Needs you** cards offer both CLI commands. Runs with an active driver show **Running…**. The decision buttons are available when a run is waiting for a person outside ship approval and has no active driver.
 
 Approving from the dashboard continues the run in the background using `software-factory resume <run> --no-prompt`. The process writes its output to `dashboard-resume.log` in the run's directory. If it reaches an approval gate, it pauses and prints the terminal command for that gate. Stopping the server, including with Ctrl+C, stops the processes it started and their process groups. Continue an interrupted run with `software-factory resume <run>`.
+
+## Finish a run
+
+Every run has its own git worktree and branch, which stay on disk after the run ends. When you no longer need them, finish the run. Only a `done` or `failed` run can be finished, and a finished run cannot be continued: `reopen` and follow-up rounds refuse it.
+
+On the dashboard, cards in **Done** and **Failed** have a **Finish** button unless the run is already finished or is being driven. The dialog asks for **Your name** and, if the run's plan has not been archived, shows the `software-factory archive-plan <run>` command. That command still works after finishing.
+
+In a terminal, run:
+
+```sh
+software-factory finish <run>
+```
+
+It lists what it will remove and the approximate space it will free, then asks for confirmation. `--yes` skips the question and is required without a terminal.
+
+### What is removed and what is kept
+
+Finishing removes the run's worktree and local branch, and the worktree and local branch that `archive-plan` created for it. Files that git ignores in those worktrees, such as `node_modules` or a local `.env`, are deleted with them.
+
+It keeps remote branches, git stashes, other worktrees and branches, and the run's history: `status`, `report` and `export` still work. Before deleting a branch, the factory saves its last commit in a ref under `refs/factory/finished/`.
+
+Finishing is refused, with nothing changed, while the run is in progress or being driven, while its pull request is open or cannot be read, or when a worktree or branch is not where the factory left it. It is also refused when a worktree has uncommitted or untracked files. To delete those changes, use `software-factory finish <run> --discard` in a terminal; the dashboard cannot discard them. Discarded changes cannot be restored.
+
+### Restore a branch
+
+`software-factory status <run>` shows the saved ref of each removed branch. Create the branch again from it:
+
+```sh
+git branch <name> <ref>
+```
+
+For example, `git branch factory/<run> refs/factory/finished/<run>`.

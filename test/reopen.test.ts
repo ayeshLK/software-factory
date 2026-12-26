@@ -53,8 +53,26 @@ function stoppedRun(kind: "time" | "calls", stopHour: number) {
   return { ...f, failed };
 }
 
+const ZERO = "0".repeat(40);
+
+/** The finish record design D1 saves on a run; complete once `completedAt` is set, interrupted before that. */
+function finishRecord(completed: boolean) {
+  return {
+    by: "ayesh",
+    via: "cli" as const,
+    at: at(HOUR).toISOString(),
+    pullRequest: "none" as const,
+    branches: [{ name: "factory/r1", commit: ZERO, ref: "refs/factory/finished/r1" }],
+    commits: [],
+    diff: { files: 0, insertions: 0, deletions: 0 },
+    removed: [],
+    freedBytes: 0,
+    ...(completed ? { completedAt: at(2 * HOUR).toISOString() } : {}),
+  };
+}
+
 describe("reopening a run that a budget stopped", () => {
-  // scenario: run-lifecycle/time-budget-stop-reopened, run-lifecycle/fresh-time-allowance
+  // scenario: a-budget-stopped-run-can-be-reopened/time-budget-stop-reopened
   it("reopens a time-budget stop for a person to approve, and gives it a fresh allowance without counting the days it sat failed", () => {
     const f = stoppedRun("time", 3); // worked 3h of a 2h allowance
     expect(budgetStopKind(f.failed, f.events())).toBe("time");
@@ -70,7 +88,7 @@ describe("reopening a run that a budget stopped", () => {
     expect(evaluateBudgets(approved, budgets, at(33 * HOUR + 60_000))?.kind).toBe("time"); // two hours of new work
   });
 
-  // scenario: run-lifecycle/call-budget-stop-reopened, run-lifecycle/fresh-call-allowance
+  // scenario: a-budget-stopped-run-can-be-reopened/call-budget-stop-reopened
   it("reopens a call-budget stop and allows the configured number of calls again", () => {
     const f = stoppedRun("calls", 1);
     expect(budgetStopKind(f.failed, f.events())).toBe("calls");
@@ -82,7 +100,6 @@ describe("reopening a run that a budget stopped", () => {
     expect(evaluateBudgets({ ...building, calls: 61 + 61 }, budgets, at(2 * HOUR))?.message).toBe("agent call budget exhausted (61 > 60)");
   });
 
-  // scenario: run-lifecycle/totals-preserved
   it("leaves the recorded totals alone, so the report still shows the run's full cost", () => {
     const f = stoppedRun("calls", 1);
     const reopened = reopenRun(f.store, "r1", f.events(), f.log, at(2 * HOUR));
@@ -90,7 +107,6 @@ describe("reopening a run that a budget stopped", () => {
     expect(reopened.createdAt).toBe(at(0).toISOString());
   });
 
-  // scenario: run-lifecycle/reopen-event
   it("records the reopening with the budget kind and nothing else", () => {
     const f = stoppedRun("time", 3);
     reopenRun(f.store, "r1", f.events(), f.log, at(4 * HOUR));
@@ -99,16 +115,16 @@ describe("reopening a run that a budget stopped", () => {
     expect(Object.keys(event.data!)).toEqual(["budget"]);
   });
 
-  // scenario: run-lifecycle/rejected-run-refused
-  it("refuses a run that a person rejected, and leaves it failed", () => {
+  // scenario: a-budget-stopped-run-can-be-reopened/rejected-run-refused
+  it("refuses a run that a person rejected, says only budget stops can be reopened, and leaves it failed", () => {
     const f = fixture();
     const run = f.store.load("r1");
     f.store.save({ ...run, state: "failed", reason: "rejected by a person: not needed" });
-    expect(() => reopenRun(f.store, "r1", f.events(), f.log)).toThrow(/rejected by a person/);
+    expect(() => reopenRun(f.store, "r1", f.events(), f.log)).toThrow(/only budget stops can be reopened/);
     expect(f.store.load("r1").state).toBe("failed");
   });
 
-  // scenario: run-lifecycle/plan-tampering-refused
+  // scenario: a-budget-stopped-run-can-be-reopened/plan-tampering-refused
   it("refuses a run stopped because an agent changed the approved plan", () => {
     const f = fixture();
     f.store.save({ ...f.store.load("r1"), state: "failed", reason: "an agent modified the approved plan; its changes were discarded and the run stopped" });
@@ -127,12 +143,24 @@ describe("reopening a run that a budget stopped", () => {
     expect(f.events().some((e) => e.type === "run.reopened")).toBe(false);
   });
 
-  // scenario: run-lifecycle/run-that-is-not-failed
+  // scenario: a-budget-stopped-run-can-be-reopened/run-that-is-not-failed
   it("refuses a run that is not failed and leaves it as it was", () => {
     const f = fixture();
     const before = f.store.load("r1");
     expect(() => reopenRun(f.store, "r1", f.events(), f.log)).toThrow(/only a failed run can be reopened/);
     expect(f.store.load("r1")).toEqual(before);
+  });
+
+  // scenario: a-budget-stopped-run-can-be-reopened/finished-run-refused
+  it("refuses a budget-stopped run that a person finished, whether the finish completed or was interrupted, and leaves it unchanged", () => {
+    for (const completed of [true, false]) {
+      const f = stoppedRun("time", 3);
+      f.store.save({ ...f.store.load("r1"), finished: finishRecord(completed) } as Run);
+      const before = f.store.load("r1");
+      expect(() => reopenRun(f.store, "r1", f.events(), f.log, at(4 * HOUR))).toThrow(/finished/);
+      expect(f.store.load("r1")).toEqual(before);
+      expect(f.events().some((e) => e.type === "run.reopened")).toBe(false);
+    }
   });
 
   it("loads a run saved before the baselines existed, with both at zero", () => {

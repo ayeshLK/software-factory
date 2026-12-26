@@ -62,21 +62,18 @@ function decisionSection(): string {
 }
 
 describe("docs/control-plane.md: deciding from the dashboard", () => {
-  // scenario: decision-buttons/buttons-for-a-waiting-run
   it("describes the Approve and Reject buttons", () => {
     const text = decisionSection();
     expect(text).toMatch(/button/i);
     expect(text).toMatch(/Needs you/);
   });
 
-  // scenario: decision-dialog/blank-name-not-sent, decision-dialog/reason-too-long
   it("describes the name field and the reject reason", () => {
     const text = decisionSection();
     expect(text).toMatch(/your name|name field/i);
     expect(text).toMatch(/reason/i);
   });
 
-  // scenario: plan-approval-left-to-the-terminal/plan-approval-command, decision-refusals/ship-approval-stays-in-the-terminal
   it("says plan and ship approvals are answered with resume in a terminal", () => {
     const text = decisionSection();
     expect(text).toContain("resume <run>");
@@ -94,7 +91,6 @@ describe("docs/control-plane.md: deciding from the dashboard", () => {
     expect(text).toContain("resume <run>");
   });
 
-  // scenario: decision-endpoints/approve-continues-the-run, decision-endpoints/reject-from-the-dashboard
   it("no longer says the dashboard is read-only or that decisions stay in the CLI", () => {
     const doc = readFileSync("docs/control-plane.md", "utf8");
     expect(doc).not.toMatch(/read[- ]only/i);

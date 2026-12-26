@@ -1,0 +1,12 @@
+# Tasks
+
+## 1. Finish a run
+
+- [x] 1.1 Add the `finished` record to the run schema and the `finishRun` and `inspectFinish` functions, as in design D1 to D5: checks, refs, record, removal, watcher enrolment, trace event, and completion of an interrupted finish. Verified by tests on throwaway repositories with real worktrees and a stub pull request client, including a removal that fails halfway. Not in this task: the CLI command, the endpoint, tester folders, pruning of refs, retries or a restore function. (depends: none) (verify-only)
+- [x] 1.2 Refuse `reopen` and follow-up rounds for a run that has a finish record, complete or not, as in design D1. Verified by tests of both functions with a finished run and with the existing cases. (depends: 1.1) (covers: a-budget-stopped-run-can-be-reopened, a-finished-run-stays-closed/follow-up-refused) (interface: src/run/reopen.ts exports reopenRun; src/run/follow-up.ts exports startFollowUp, startFollowUpLocked)
+- [x] 1.3 Add the `finish <run> [--yes] [--discard]` command and show finished runs in `status`, as in design D6, and add the command to the table in `README.md`. Verified by CLI tests with and without a terminal, and by running `status`, `report`, `export` and `archive-plan` on a finished run. Not in this task: finishing several runs at once, or a JSON output. (depends: 1.1, 1.2) (verify-only)
+
+## 2. Dashboard
+
+- [x] 2.1 Add `POST /api/runs/<run>/finish` and the finished time in the run list, and wire the endpoint in `serve`, as in design D7. Verified by request tests for success, each refusal and each request check, with the worktree checked on disk. Not in this task: a discard option, background jobs or progress reporting. (depends: 1.3) (covers: finish-endpoint, finish-refusals, request-restrictions, run-list-api, decision-request-checks, dashboard-started-processes-end-with-the-server) (interface: src/control-plane/server.ts exports startControlPlane, handle; src/trace/events.ts exports summarizeRun)
+- [x] 2.2 Add the Finish button and dialog text, and show finished cards in grey, labelled and last in their column, as in design D7. Update `docs/control-plane.md` with finishing a run, what is removed and kept, and how to restore a branch from its saved ref. Verified by unit tests of `boardLogic` and tests of the served page, script and docs. Not in this task: hiding or filtering finished runs, or showing the finish record in the detail panel. (depends: 2.1) (verify-only)
