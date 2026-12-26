@@ -65,8 +65,11 @@ export interface HarnessAdapter {
   run(request: StepRequest): Promise<StepResult>;
   /** Whether a step can be given `denyRead` and have it enforced. Without this, the harness is taken not to. */
   canDenyRead?(): Promise<boolean>;
-  /** Run one non-interactive conversation turn, streaming only assistant message text. */
-  chatTurn?(request: StepRequest, onText: (text: string) => void): Promise<StepResult>;
+  /**
+   * Run one non-interactive conversation turn, streaming only assistant message text.
+   * `onMessage` is called when an assistant text message starts, before that message's text.
+   */
+  chatTurn?(request: StepRequest, onText: (text: string) => void, onMessage?: () => void): Promise<StepResult>;
   /**
    * Run the harness's interactive session attached to the user's terminal, seeded with the request's prompt.
    * Used where a human converses with the agent, such as clarifying questions during planning.

@@ -34,6 +34,7 @@ import { showPrompt } from "./prompts/show.js";
 import { acquireRunLock, RunBusyError } from "./run/lock.js";
 import { reopenRun, budgetStopKind } from "./run/reopen.js";
 import { RunStore } from "./run/store.js";
+import { colorEnabled, createStyle } from "./terminal/style.js";
 import type { Config } from "./schemas/config.js";
 import { planNotArchived, readEvents, summarizeRun } from "./trace/events.js";
 import { EventLog } from "./trace/log.js";
@@ -99,8 +100,8 @@ export function helpText(): string {
 /** What the CLI needs from outside. Tests replace these; the real entry point uses the defaults. */
 export interface CliEnv {
   cwd: string;
-  stdout: { write(s: string): unknown; isTTY?: boolean };
-  stderr: { write(s: string): unknown };
+  stdout: { write(s: string): unknown; isTTY?: boolean; columns?: number };
+  stderr: { write(s: string): unknown; isTTY?: boolean };
   stdin: NodeJS.ReadableStream;
   terminal?: boolean;
   adapters?: AdapterSet;
@@ -210,7 +211,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         repo, home, store, config: resolved.config, loosened: resolved.loosened, adapters: env.adapters ?? defaultAdapters(),
         channel: env.channel ?? new CliChannel({ input: env.stdin as NodeJS.ReadableStream & import("node:stream").Readable, output: env.stdout as unknown as import("node:stream").Writable }),
         prClient: env.prClient ?? new GhPullRequestClient(), out, terminal: env.terminal, userPromptDir, verifyTimeoutMs: env.verifyTimeoutMs,
-        openPlanningChat: () => openTerminalChat(env.stdin, env.stdout),
+        openPlanningChat: () => openTerminalChat(env.stdin, env.stdout, { style: createStyle(colorEnabled(env.stdout, penv)) }),
       };
     };
 

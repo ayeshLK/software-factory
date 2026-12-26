@@ -97,11 +97,11 @@ export class CodexAdapter implements HarnessAdapter {
     return this.exec(req);
   }
 
-  chatTurn(req: StepRequest, onText: (text: string) => void): Promise<StepResult> {
-    return this.exec(req, onText);
+  chatTurn(req: StepRequest, onText: (text: string) => void, onMessage?: () => void): Promise<StepResult> {
+    return this.exec(req, onText, onMessage);
   }
 
-  private async exec(req: StepRequest, onText?: (text: string) => void): Promise<StepResult> {
+  private async exec(req: StepRequest, onText?: (text: string) => void, onMessage?: () => void): Promise<StepResult> {
     const started = Date.now();
     const harnessVersion = await this.version(req.signal);
     const scratch = mkdtempSync(join(tmpdir(), "factory-codex-")); // outside the workspace, so it is never shipped
@@ -127,7 +127,10 @@ export class CodexAdapter implements HarnessAdapter {
       else if (e.type === "turn.failed") failure = e.error?.message ?? "turn failed";
       else if (e.type === "item.completed" && e.item?.type === "agent_message" && typeof e.item.text === "string" && e.item.text) {
         lastMessage = e.item.text;
-        if (!req.signal?.aborted) onText?.(lastMessage);
+        if (!req.signal?.aborted) {
+          onMessage?.();
+          onText?.(lastMessage);
+        }
       }
     };
 
