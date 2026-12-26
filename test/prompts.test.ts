@@ -19,7 +19,7 @@ import { describe, expect, it } from "vitest";
 import { shipGate } from "../src/approval/ship-gate.js";
 import { ClaudeAdapter } from "../src/harness/claude.js";
 import { CodexAdapter } from "../src/harness/codex.js";
-import { verifyPrompt } from "../src/pipeline/prompts.js";
+import { supersedePrompt, verifyPrompt } from "../src/pipeline/prompts.js";
 import { parsePlanDir } from "../src/planning/format.js";
 import { listAssets, readAsset } from "../src/platform/assets.js";
 import { assemble } from "../src/prompts/assemble.js";
@@ -51,6 +51,15 @@ const problems = (o: LoadOptions) => {
   }
 };
 const coder = (set = builtInPromptSet(), extra: Partial<Parameters<typeof assemble>[2]> = {}) => assemble(set, "coder", { runInput: "RUN INPUT", harness: "claude", model: "opus", ...extra });
+
+describe("superseded tests", () => {
+  it("asks the tester to keep the claims of earlier work", () => {
+    const plan = parsePlanDir(SLUG_FIXTURE).plan!;
+    const prompt = supersedePrompt(plan, plan.tasks[0]!, ["test/old.test.js"]);
+    expect(prompt).toContain("remove the claims of the scenarios the plan removes or replaces");
+    expect(prompt).toContain("keeping every other scenario claim");
+  });
+});
 
 describe("layered assembly", () => {
   it("assembles core, role, additions and run input, in that order", () => {

@@ -122,15 +122,14 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   const pinnedForPrompt = pinned.map((c) => c.command).join("; ");
   const verifyOptions = { timeoutMs: input.verifyTimeoutMs, signal };
   const claimOptions = item.claimsRequired ? {} : { required: [] };
-  // A claim its file already carried is earlier work's, not this item's to answer for. A follow-up compares with the
-  // branch as the round found it, a task with the commit the run started from, and a merge with nothing.
-  const claimBaseline = merge ? undefined
-    : initialRun.followUp?.active ? await git(ws.path, ["rev-parse", "HEAD"])
-    : ws.baseCommit;
+  // A claim its file already carried is earlier work's, not this item's to answer for. A task compares with the commit
+  // the run started from, and a follow-up also with the branch as the round found it. A merge checks no claims.
+  const claimBaselines = initialRun.followUp?.active && !merge
+    ? [await git(ws.path, ["rev-parse", "HEAD"]), ws.baseCommit]
+    : [ws.baseCommit];
 
   async function traceTests(claims: ReadonlyMap<string, string[]>) {
-    if (!claimBaseline) return checkTraceability(plan, claims, claimOptions);
-    const judgeUnknown = await withoutExistingClaims(ws.path, claims, new Set(planScenarioIds(plan)), [claimBaseline]);
+    const judgeUnknown = await withoutExistingClaims(ws.path, claims, new Set(planScenarioIds(plan)), claimBaselines);
     return checkTraceability(plan, claims, { ...claimOptions, judgeUnknown });
   }
 

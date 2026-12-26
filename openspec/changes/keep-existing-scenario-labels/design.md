@@ -6,7 +6,7 @@ The final check already compares claims with an earlier commit in follow-up roun
 
 - One function, `withoutExistingClaims`, serves both checks. The baseline is the run's base commit for plan tasks and the final check, and in a follow-up round also the branch as the round found it.
 - The comparison is per file. A claim copied into another file is new there.
-- Resolving a merge is unchanged.
+- Resolving a merge is unchanged: it checks no claims.
 
 ## Risks
 

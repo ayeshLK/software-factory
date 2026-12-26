@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: A task's check leaves earlier claims alone
-When a task's tests are checked, a claim of an id that is not in the plan SHALL be reported only when its file did not make it at the commit the run started from, or, in a follow-up round, on the branch as the round found it. Resolving a merge SHALL judge every claim of the files it resolves.
+When a task's tests are checked, a claim of an id that is not in the plan SHALL be reported only when its file did not make it at the commit the run started from, or, in a follow-up round, on the branch as the round found it.
 
 #### Scenario: Tester adds a test to a file with an earlier claim
 - **WHEN** the tester changes a test file that claimed an id of earlier work and keeps that claim

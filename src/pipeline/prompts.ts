@@ -44,7 +44,7 @@ export function verifyPrompt(plan: Plan, task: PlanTask, feedback?: string): str
 }
 
 export function supersedePrompt(plan: Plan, task: PlanTask, paths: readonly string[]): string {
-  return `PHASE: SUPERSEDE\n${planContext(plan, task)}\n\nThe implementation for this task now exists. The coder says these existing tests check behavior this plan removes or changes: ${paths.join(", ")}.\nFor each one decide: if the plan removes or changes the behavior it checks, update the test to the new behavior or delete it, and remove claims of scenario ids that are not in the plan. If it still describes behavior the plan keeps, leave it exactly as it is. Change nothing else.`;
+  return `PHASE: SUPERSEDE\n${planContext(plan, task)}\n\nThe implementation for this task now exists. The coder says these existing tests check behavior this plan removes or changes: ${paths.join(", ")}.\nFor each one decide: if the plan removes or changes the behavior it checks, update the test to the new behavior or delete it, and remove the claims of the scenarios the plan removes or replaces, keeping every other scenario claim the file already has. If it still describes behavior the plan keeps, leave it exactly as it is. Change nothing else.`;
 }
 
 export function codePrompt(plan: Plan, task: PlanTask, acceptanceFiles: readonly string[], commands: readonly { name: string; command: string }[], feedback?: string): string {

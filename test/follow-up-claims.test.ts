@@ -30,9 +30,10 @@ import { sh } from "./support/git.js";
 const fixtureClaim = (id: string) => `// scenario: ${id}\n`;
 
 it.each([
-  { label: "keeps an archived claim", added: "", state: "done" },
-  { label: "rejects an invented claim", added: fixtureClaim("invented/new-claim"), state: "awaiting_human" },
-])("scenario: fixes-go-through-the-coder-reviewer-loop/request-about-a-test - $label", async ({ added, state }) => {
+  { label: "keeps an archived claim", added: "", state: "done", removed: false },
+  { label: "restores a claim the run's base had", added: "", state: "done", removed: true },
+  { label: "rejects an invented claim", added: fixtureClaim("invented/new-claim"), state: "awaiting_human", removed: false },
+])("scenario: fixes-go-through-the-coder-reviewer-loop/request-about-a-test - $label", async ({ added, state, removed }) => {
   const w = await world();
   const env = w.env();
   expect(await main(["run", "add a slugify helper"], env)).toBe(0);
@@ -46,6 +47,13 @@ it.each([
   writeFileSync(file, baseline);
   await sh(path, ["add", "test/t1.test.js"]);
   await sh(path, ["commit", "-qm", "Preserve coverage from an older plan"]);
+  if (removed) {
+    // The run started from a commit that had the claim, and the pull request has since dropped it.
+    const run = store.load(id);
+    store.save({ ...run, workspace: { ...run.workspace!, baseCommit: await sh(path, ["rev-parse", "HEAD"]) } });
+    writeFileSync(file, baseline.replace(archivedClaim, ""));
+    await sh(path, ["commit", "-qam", "Drop the claim"]);
+  }
   await sh(path, ["push", "origin", branch]);
   const before = await sh(path, ["rev-parse", "HEAD"]);
   const log = new EventLog(runFiles(store, id).events, id, { factory: "0.0.0" });
