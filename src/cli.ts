@@ -152,7 +152,8 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       if (!/^\d+$/.test(port) || Number(port) > 65535) throw new UsageError("--port must be an integer from 0 to 65535");
       const repo = await repoRoot(resolve(env.cwd, values.repo ?? "."));
       const store = new RunStore(join(await factoryDir(repo), "runs"));
-      await serve(repo, store, Number(port), out, env.signal);
+      const finishDeps: FinishDeps = { repo, home: factoryHome(env.parentEnv ?? process.env), store, prClient: env.prClient ?? new GhPullRequestClient() };
+      await serve(finishDeps, Number(port), out, env.signal);
       return 0;
     }
     const { values, positionals } = parseArgs({
@@ -373,7 +374,8 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
   }
 }
 
-async function serve(repo: string, store: RunStore, port: number, out: (s: string) => void, signal?: AbortSignal): Promise<void> {
+async function serve(finishDeps: FinishDeps, port: number, out: (s: string) => void, signal?: AbortSignal): Promise<void> {
+  const { repo, store } = finishDeps;
   if (signal?.aborted) return;
   const shutdown = new AbortController();
   const stopped = once(shutdown.signal, "abort");
@@ -385,6 +387,7 @@ async function serve(repo: string, store: RunStore, port: number, out: (s: strin
     const server = await startControlPlane({
       store,
       port,
+      finish: (runId, name) => finishRun(finishDeps, runId, { by: name, via: "dashboard" }),
       launch: (runId) => {
         const logFile = join(runFiles(store, runId).dir, "dashboard-resume.log");
         appendFileSync(logFile, `\n${new Date().toISOString()} Resuming run ${JSON.stringify(runId)}\n`, { mode: 0o600 });

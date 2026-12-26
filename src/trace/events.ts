@@ -41,6 +41,7 @@ export function summarizeRun(run: Run) {
     pullRequestUrl: run.pullRequestUrl,
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
+    finishedAt: run.finished?.completedAt,
     waiting: run.state === "awaiting_human",
   };
 }

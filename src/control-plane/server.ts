@@ -15,6 +15,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { userInfo } from "node:os";
 import { ApprovalRefusedError, approveRun, rejectRun } from "../orchestrator/drive.js";
+import { FinishRefusedError } from "../orchestrator/finish.js";
 import type { BackgroundProcess } from "../platform/index.js";
 import { listen } from "../platform/http.js";
 import { acquireRunLock, isRunDriven, RunBusyError } from "../run/lock.js";
@@ -33,12 +34,14 @@ interface Request {
 }
 
 type Launch = (runId: string) => BackgroundProcess | Promise<BackgroundProcess>;
+type Finish = (runId: string, name: string) => Promise<{ run: Run }>;
 
 interface Context {
   store: RunStore;
   token: string;
   port: number;
   launch?: Launch;
+  finish?: Finish;
 }
 
 interface Response {
@@ -49,12 +52,12 @@ interface Response {
 
 const maxBodyBytes = 4096;
 
-export async function startControlPlane({ store, port, launch }: { store: RunStore; port: number; launch?: Launch }) {
+export async function startControlPlane({ store, port, launch, finish }: { store: RunStore; port: number; launch?: Launch; finish?: Finish }) {
   const token = randomBytes(32).toString("hex");
   const children = new Set<BackgroundProcess>();
   const launching = new Set<Promise<BackgroundProcess>>();
   let closing: Promise<void> | undefined;
-  const context: Context = { store, token, port };
+  const context: Context = { store, token, port, finish };
   if (launch) {
     context.launch = async (runId) => {
       if (closing) throw new Error("Dashboard is shutting down");
@@ -149,7 +152,7 @@ export function safeJson(data: unknown): string {
 }
 
 // Decision requests may await their body. Read requests also support existing synchronous callers.
-export function handle({ method, path: target, headers, body }: Request, { store, token, port, launch }: Context): Response | Promise<Response> {
+export function handle({ method, path: target, headers, body }: Request, { store, token, port, launch, finish }: Context): Response | Promise<Response> {
   const respond = (status: number, contentType: string, body: string, extraHeaders?: Record<string, string>): Response => ({
     status,
     headers: {
@@ -171,7 +174,7 @@ export function handle({ method, path: target, headers, body }: Request, { store
   }
 
   const [path = ""] = target.split("?", 1);
-  const decision = /^\/api\/runs\/([^/]+)\/(approve|reject)$/.exec(path);
+  const decision = /^\/api\/runs\/([^/]+)\/(approve|reject|finish)$/.exec(path);
   if (decision ? method !== "POST" : method !== "GET" && method !== "HEAD") {
     return json(405, { error: "Method not allowed" }, { allow: decision ? "POST" : "GET, HEAD" });
   }
@@ -192,7 +195,7 @@ export function handle({ method, path: target, headers, body }: Request, { store
     if (typeof contentType !== "string" || contentType.split(";", 1)[0]?.trim().toLowerCase() !== "application/json") {
       return json(415, { error: "Expected application/json" });
     }
-    return decide(decision[1], decision[2] === "reject");
+    return decide(decision[1], decision[2]);
   }
 
   if (path === "/api/whoami") return json(200, { name: userInfo().username });
@@ -214,7 +217,8 @@ export function handle({ method, path: target, headers, body }: Request, { store
   if (id === undefined) return notFound();
   return json(200, match[2] ? events(id) : store.load(id));
 
-  async function decide(encodedId: string, rejecting: boolean): Promise<Response> {
+  async function decide(encodedId: string, action: string | undefined): Promise<Response> {
+    const rejecting = action === "reject";
     const input = await readBody(body);
     if (input === undefined) {
       return json(400, { error: "Request body exceeds 4096 bytes" }, { connection: "close" });
@@ -238,6 +242,7 @@ export function handle({ method, path: target, headers, body }: Request, { store
 
     const id = knownRun(store, encodedId);
     if (id === undefined) return notFound();
+    if (action === "finish") return finishing(id, name);
     const conflict = (run: Run) => {
       if (run.state !== "awaiting_human") return `run ${id} is ${run.state}; only a run waiting for a person can be decided`;
       if (run.resumeTo === "shipping") return `run ${id} is waiting for ship approval in the terminal`;
@@ -266,5 +271,16 @@ export function handle({ method, path: target, headers, body }: Request, { store
     }
     if (!rejecting) await launch?.(id);
     return json(200, runSummary(store, updated));
+  }
+
+  /** Finishing checks everything itself, under the driver lock. Only the name is taken from the body. */
+  async function finishing(id: string, name: string): Promise<Response> {
+    if (!finish) return json(501, { error: "Dashboard finishing is not available" });
+    try {
+      return json(200, runSummary(store, (await finish(id, name)).run));
+    } catch (error) {
+      if (error instanceof FinishRefusedError || error instanceof RunBusyError) return json(409, { error: error.message });
+      throw error;
+    }
   }
 }

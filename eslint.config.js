@@ -60,7 +60,7 @@ export default tseslint.config(
   },
   {
     // These tests use an HTTP client to exercise the loopback listener.
-    files: ["test/platform.test.ts", "test/control-plane-start.test.ts"],
+    files: ["test/platform.test.ts", "test/control-plane-start.test.ts", "test/control-plane-requests.test.ts"],
     rules: { "no-restricted-imports": restrictImports(...processImports) },
   },
   {
