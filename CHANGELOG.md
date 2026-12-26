@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.10.0](https://github.com/ayeshLK/software-factory/compare/v0.9.1...v0.10.0) (2026-12-26)
+
+
+### Features
+
+* finish runs and reclaim worktree space ([#80](https://github.com/ayeshLK/software-factory/issues/80)) ([32661ea](https://github.com/ayeshLK/software-factory/commit/32661ea8f2cda0c454d2ead593de473a003f9f65))
+
+
+### Bug Fixes
+
+* **gates:** keep the scenario claims a test file already had ([#82](https://github.com/ayeshLK/software-factory/issues/82)) ([de2a0ca](https://github.com/ayeshLK/software-factory/commit/de2a0ca707ef316f1510aec7076e1ca83c55699e))
+
 ## [0.9.1](https://github.com/ayeshLK/software-factory/compare/v0.9.0...v0.9.1) (2026-12-25)
 
 
