@@ -25,13 +25,26 @@ export interface MarkdownWriter {
   end(): void;
 }
 
+// Below this many columns, nothing wraps.
+const MIN_COLUMNS = 20;
+const LIST_MARKER = /^([-*+•]|\d+\.)$/;
+
+type Styled = (text: string) => string;
+
+interface Fragment {
+  text: string;
+  styled?: Styled;
+}
+
 // Stands for the text between a style's codes. Cleaned text never holds it.
 const MARK = String.fromCharCode(0);
 
 export function createMarkdownWriter(
   options: MarkdownOptions & { write(text: string): void },
 ): MarkdownWriter {
-  const { style, indent = "" } = options;
+  const { style, indent = "", columns = 0 } = options;
+  const width = columns >= MIN_COLUMNS ? columns : 0;
+  const margin = length(indent);
   let raw = ""; // input that may end inside an escape sequence
   let surrogate = ""; // first half of a surrogate pair
   let out = "";
@@ -46,11 +59,74 @@ export function createMarkdownWriter(
   let held = false;
   let reset = ""; // closes the style of a heading or code line that is still open
 
-  const emit = (text: string, styled?: (text: string) => string): void => {
+  // Wrapping: the output line so far, and what waits for the end of a word.
+  let column = margin; // code points written on it
+  let words = 0; // words written from the current source line
+  let item = false; // the source line starts with a list marker
+  let hang = 0; // further indent of a list item's continuation lines
+  let spaces: Fragment[] = [];
+  let word: Fragment[] = [];
+
+  const put = (text: string, styled?: Styled): void => {
     if (!text) return;
     if (atLineStart && text !== "\n") out += indent;
     out += styled ? styled(text) : text;
     atLineStart = text.endsWith("\n");
+  };
+
+  const putAll = (fragments: Fragment[]): void => {
+    for (const { text, styled } of fragments) put(text, styled);
+    column += measure(fragments);
+  };
+
+  const putWord = (): void => {
+    if (!word.length) return;
+    const size = measure(word);
+    if (words === 1 && item) hang = column + measure(spaces) - margin;
+    if (column + measure(spaces) + size > width) {
+      if (words) {
+        const under = Math.max(0, Math.min(hang, width - margin - size));
+        put("\n");
+        put(" ".repeat(under));
+        column = margin + under;
+        spaces = [];
+      } else {
+        // Leading spaces give way, so that no empty line is made of them.
+        spaces = [{ text: " ".repeat(Math.max(0, width - column - size)) }];
+      }
+    }
+    putAll(spaces);
+    putAll(word);
+    if (!words) item = LIST_MARKER.test(word.map((part) => part.text).join(""));
+    words++;
+    spaces = [];
+    word = [];
+  };
+
+  // Writes what waits, and starts counting a new line.
+  const finishLine = (): void => {
+    putWord();
+    if (column + measure(spaces) <= width) putAll(spaces);
+    spaces = [];
+    column = margin;
+    words = hang = 0;
+    item = false;
+  };
+
+  const emit = (text: string, styled?: Styled): void => {
+    // Code block and fence lines are never wrapped.
+    const unwrapped = kind === "code" || kind === "fence";
+    if (!width || (unwrapped && text !== "\n")) return put(text, styled);
+    for (const part of text.split(/(\n| +)/)) {
+      if (!part) continue;
+      if (part === "\n") {
+        finishLine();
+        put(part);
+      } else if (part.startsWith(" ")) {
+        putWord();
+        spaces.push({ text: part, styled });
+      } else word.push({ text: part, styled });
+    }
   };
 
   const closeStyle = (): void => {
@@ -141,6 +217,8 @@ export function createMarkdownWriter(
     const text = line.slice(pos);
     pos = line.length;
     if (!text) return;
+    // A wrapped heading is styled word by word, so that no style crosses a break.
+    if (kind === "heading" && width) return emit(text, style.bold);
     const styled = kind === "code" ? style.code : kind === "heading" ? style.bold : undefined;
     if (!styled || reset) return emit(text);
     // The style is opened once for the line, however many parts the line comes in.
@@ -149,8 +227,32 @@ export function createMarkdownWriter(
     emit(text, (part) => open + part);
   };
 
+  // Without colour the source is written as it is, but wrapping still has to
+  // tell code block lines from prose.
+  const advancePlain = (complete: boolean): void => {
+    if (kind === "start") {
+      if (tildes) kind = "literal";
+      else if (fence) kind = "code";
+      // A line of backticks is a fence only if no other backtick follows.
+      else if (!complete && /^ *(`{0,2}$|```)/.test(line)) return;
+      else kind = /^ *```+[^`]*$/.test(line) ? "fence" : "literal";
+    }
+    emit(line.slice(pos));
+    pos = line.length;
+  };
+
+  const endPlainLine = (): void => {
+    const run = /^ *(`{3,})(.*)$/.exec(line);
+    if (kind === "fence") fence = run![1]!.length;
+    else if (kind === "code" && run && run[1]!.length >= fence && /^[ \t]*$/.test(run[2]!)) {
+      fence = 0;
+    }
+    trackTildes();
+    emit("\n");
+  };
+
   const feed = (text: string): void => {
-    if (!style.color) {
+    if (!style.color && !width) {
       for (const part of text.split(/(\n)/)) emit(part);
       return;
     }
@@ -158,14 +260,20 @@ export function createMarkdownWriter(
       if (part !== "\n") {
         if (!part) continue;
         line += part;
-        advance(false);
+        if (style.color) advance(false);
+        else advancePlain(false);
         continue;
       }
-      advance(true);
-      trackTildes();
-      closeStyle();
-      if (kind === "code") held = true;
-      else if (kind !== "fence") emit("\n");
+      if (style.color) {
+        advance(true);
+        trackTildes();
+        closeStyle();
+        if (kind === "code") held = true;
+        else if (kind !== "fence") emit("\n");
+      } else {
+        advancePlain(true);
+        endPlainLine();
+      }
       line = "";
       pos = 0;
       kind = "start";
@@ -195,9 +303,10 @@ export function createMarkdownWriter(
     end() {
       feed(surrogate + stripControls(raw));
       raw = surrogate = "";
-      if (style.color && line) advance(true);
+      if (line) (style.color ? advance : advancePlain)(true);
       closeStyle();
       release();
+      finishLine();
       line = "";
       pos = 0;
       kind = "start";
@@ -213,6 +322,16 @@ export function renderMarkdown(text: string, options: MarkdownOptions): string {
   writer.write(text);
   writer.end();
   return result;
+}
+
+// The number of code points.
+function length(text: string): number {
+  return [...text].length;
+}
+
+// A surrogate pair counts once, even if its halves are in two fragments.
+function measure(fragments: Fragment[]): number {
+  return length(fragments.map((part) => part.text).join(""));
 }
 
 interface Piece {
