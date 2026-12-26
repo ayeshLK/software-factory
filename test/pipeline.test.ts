@@ -415,6 +415,40 @@ describe("final traceability and verdicts", () => {
     expect(out.unclaimed).toEqual(["truncate-by-words/invalid-limit", "truncate-by-words/text-longer-than-the-limit"]);
   });
 
+  it("leaves a claim a changed file already had, and judges the ones the run adds", async () => {
+    const t = await setup();
+    const earlier = `// ${"scen"}ario: old-feature/long-gone\n`;
+    write(t.ws.path, "test/old.test.js", earlier);
+    await sh(t.ws.path, ["add", "-A"]);
+    await sh(t.ws.path, ["commit", "-qm", "earlier work"]);
+    const base = await sh(t.ws.path, ["rev-parse", "HEAD"]);
+    const rules = { planDir: "openspec" };
+    const check = () => checkFinalTraceability(t.plan, t.ws.path, rules, { ok: true, output: "" }, base);
+    write(t.ws.path, "test/slugify.test.js", GOOD_TEST);
+    write(t.ws.path, "test/old.test.js", `${earlier}// changed by the run\n`);
+    expect((await check()).unknown).toEqual([]);
+    write(t.ws.path, "test/old.test.js", `${earlier}// ${"scen"}ario: old-feature/misspelt\n`);
+    expect((await check()).unknownFiles).toEqual({ "old-feature/misspelt": ["test/old.test.js"] });
+    write(t.ws.path, "test/old.test.js", earlier);
+    write(t.ws.path, "test/copy.test.js", earlier);
+    expect((await check()).unknownFiles).toEqual({ "old-feature/long-gone": ["test/copy.test.js"] });
+  });
+
+  it("lets a task change a test file without removing its earlier claims", async () => {
+    const t = await setup();
+    const earlier = `// ${"scen"}ario: old-feature/long-gone\n`;
+    write(t.ws.path, "test/slugify.test.js", earlier);
+    await sh(t.ws.path, ["add", "-A"]);
+    await sh(t.ws.path, ["commit", "-qm", "earlier work"]);
+    t.ws.baseCommit = await sh(t.ws.path, ["rev-parse", "HEAD"]);
+    const a = agents({
+      verify: (_n, ws) => write(ws, "test/slugify.test.js", earlier + GOOD_TEST),
+      code: (_n, ws) => write(ws, "slug.js", GOOD_IMPL), review: () => APPROVE,
+    });
+    expect(await t.go(a)).toMatchObject({ status: "done", attempts: 1 });
+    expect(t.gates("acceptance-tests-valid")).not.toContain(false);
+  });
+
   it("parses the reviewer's verdict and reports why an unusable one is unusable", () => {
     expect(parseVerdict('Sure.\n{"approve": false, "comments": "fix x", "concerns": ["a", 3]}')).toEqual({ approve: false, comments: "fix x", concerns: ["a"] });
     expect(parseVerdict("no json")).toContain("no JSON");
