@@ -29,7 +29,7 @@ import type { EventLog } from "../trace/log.js";
 import { checkPlanImmutable, restoreApprovedPlan } from "../verify/approval.js";
 import { runCommands } from "../verify/commands.js";
 import { evaluateVerification, failureFeedback } from "../verify/evaluate.js";
-import { checkTraceability, listTestFiles, parseClaims, readClaims } from "../verify/traceability.js";
+import { checkTraceability, listTestFiles, planScenarioIds, readClaims, withoutExistingClaims } from "../verify/traceability.js";
 import { exportTree, removeTree } from "../workspace/export.js";
 import { diffForReview, discardUncommitted, git, revertPaths, testerRoot, worktreeRoot } from "../workspace/git.js";
 import type { InterfaceEntry } from "../planning/tasks.js";
@@ -122,24 +122,15 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   const pinnedForPrompt = pinned.map((c) => c.command).join("; ");
   const verifyOptions = { timeoutMs: input.verifyTimeoutMs, signal };
   const claimOptions = item.claimsRequired ? {} : { required: [] };
-  const claimBaseline = initialRun.followUp?.active && !merge ? await git(ws.path, ["rev-parse", "HEAD"]) : undefined;
-  const baselineClaims = new Map<string, Set<string>>();
+  // A claim its file already carried is earlier work's, not this item's to answer for. A follow-up compares with the
+  // branch as the round found it, a task with the commit the run started from, and a merge with nothing.
+  const claimBaseline = merge ? undefined
+    : initialRun.followUp?.active ? await git(ws.path, ["rev-parse", "HEAD"])
+    : ws.baseCommit;
 
   async function traceTests(claims: ReadonlyMap<string, string[]>) {
     if (!claimBaseline) return checkTraceability(plan, claims, claimOptions);
-    // Compare claims per file so copying an unrelated claim into a new test still fails.
-    for (const path of new Set([...claims.values()].flat())) {
-      if (baselineClaims.has(path)) continue;
-      const content = await existsInCommit(ws.path, path, claimBaseline)
-        ? await git(ws.path, ["show", `${claimBaseline}:${path}`])
-        : "";
-      baselineClaims.set(path, new Set(parseClaims(content)));
-    }
-    const judgeUnknown = new Map<string, string[]>();
-    for (const [scenario, paths] of claims) {
-      const added = paths.filter((path) => !baselineClaims.get(path)?.has(scenario));
-      if (added.length) judgeUnknown.set(scenario, added);
-    }
+    const judgeUnknown = await withoutExistingClaims(ws.path, claims, new Set(planScenarioIds(plan)), [claimBaseline]);
     return checkTraceability(plan, claims, { ...claimOptions, judgeUnknown });
   }
 
