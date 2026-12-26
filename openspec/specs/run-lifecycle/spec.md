@@ -89,7 +89,7 @@ The elapsed-time budget SHALL count the time a run is working and SHALL NOT coun
 - **THEN** the allowance is four hours of working time
 
 ### Requirement: A budget-stopped run can be reopened
-The factory SHALL provide a command that moves a failed run to awaiting human so a person can approve it and continue, only when the run was stopped by the call budget or the elapsed-time budget, as shown by the run's stop reason together with a matching stop event in its trace. It SHALL NOT reopen a run that failed for any other reason, and SHALL say why.
+The factory SHALL provide a command that moves a failed run to awaiting human so a person can approve it and continue, only when the run was stopped by the call budget or the elapsed-time budget, as shown by the run's stop reason together with a matching stop event in its trace. It SHALL NOT reopen a run that failed for any other reason or that has a finish record, and SHALL say why.
 
 #### Scenario: Time-budget stop reopened
 - **WHEN** a person reopens a run that was stopped by the elapsed-time budget
@@ -110,6 +110,11 @@ The factory SHALL provide a command that moves a failed run to awaiting human so
 #### Scenario: Run that is not failed
 - **WHEN** a person reopens a run that is not failed
 - **THEN** the command is refused and the run is unchanged
+
+#### Scenario: Finished run refused
+- **GIVEN** a run that a budget stopped and a person then finished
+- **WHEN** a person reopens it
+- **THEN** the command is refused with a message that the run is finished, and the run is unchanged
 
 ### Requirement: Reopening renews the budgets
 Reopening a run SHALL start a fresh allowance: calls and working time SHALL be counted from the moment of reopening against the configured budgets, and the time between the stop and the reopening SHALL NOT count as working time. The totals recorded for the run SHALL be unchanged.
