@@ -74,12 +74,9 @@ it("probe", () => {
 
 /** Run Vitest with the repository's config in a separate process, with an empty system temp directory. */
 function runNested(p: Probe, extra: Record<string, string> = {}) {
-  const env: Record<string, string | undefined> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!key.startsWith("VITEST") && key !== "PROBE_FAIL" && !(ENV_KEYS as readonly string[]).includes(key)) env[key] = value;
-  }
-  // A throwaway home: Vitest writes under it before the global setup runs.
-  Object.assign(env, { HOME: join(p.base, "home"), TMPDIR: p.tmp, TMP: p.tmp, TEMP: p.tmp }, extra);
+  // Only what the probe needs, so that the developer's Node settings do not reach it. The home is a throwaway one,
+  // as Vitest writes under it before the global setup runs. Node passes its coverage folder on unless it is set.
+  const env = { PATH: process.env.PATH, HOME: join(p.base, "home"), TMPDIR: p.tmp, TMP: p.tmp, TEMP: p.tmp, NODE_V8_COVERAGE: "", ...extra };
   return runCommand(
     process.execPath,
     [join(REPO, "node_modules", "vitest", "vitest.mjs"), "run", "--config", join(REPO, "vitest.config.ts"), "--root", p.project, "--globals"],
