@@ -591,7 +591,7 @@ export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock"
   if (restarting && run.workspace && (await stashInterrupted(await reuseWorkspace(run.workspace), `before approval of ${runId}`))) {
     deps.out?.("uncommitted changes in the worktree were stashed (git stash list); commit fixes on the run's branch to keep them");
   }
-  store.save({ ...run, tasks: run.tasks.map((t) => (t.status === "done" ? t : { ...t, status: "pending" as const, attempts: 0, testsReturned: undefined })) });
+  store.save({ ...run, tasks: run.tasks.map((t) => (t.status === "done" ? t : { ...t, status: "pending" as const, attempts: 0 })) });
   recordHumanDecision(store, runId, decider, true, deps.clock?.() ?? new Date());
   return store.resolveHuman(runId);
 }

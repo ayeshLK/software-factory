@@ -77,5 +77,6 @@ export function codePrompt(plan: Plan, task: PlanTask, acceptanceFiles: readonly
 }
 
 export function reviewPrompt(plan: Plan, task: PlanTask, diff: string): string {
-  return `PHASE: REVIEW\n${planContext(plan, task)}${designSection(plan)}\n\nDIFF:\n${diff}`;
+  const covered = coveredScenarios(plan, task);
+  return `PHASE: REVIEW\n${planContext(plan, task)}${section("SCENARIOS THIS TASK COVERS", covered.map((id) => `- ${id}`).join("\n"))}${designSection(plan)}\n\nDIFF:\n${diff}`;
 }

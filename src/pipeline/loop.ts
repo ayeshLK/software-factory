@@ -246,18 +246,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   let testRequest: TestRequest[] | undefined;
   /** Review comments that came with a request in a round with no coder: handled once the requested tests are in. */
   let deferredComments: string | undefined;
-  /** Kept with the run, so that a resumed run cannot start a second round. */
-  const testsReturned = () => {
-    const run = store.load(runId);
-    return (run.followUp?.active ?? run.tasks.find((t) => t.id === id))?.testsReturned === true;
-  };
-  const markTestsReturned = () => {
-    const run = store.load(runId);
-    const followUp = run.followUp;
-    store.save(followUp?.active
-      ? { ...run, followUp: { ...followUp, active: { ...followUp.active, testsReturned: true } } }
-      : { ...run, tasks: run.tasks.map((t) => (t.id === id ? { ...t, testsReturned: true as const } : t)) });
-  };
+  /** One round per build of the task. An interrupted task starts again from its last commit, and so does its round. */
+  let testsReturned = false;
   /** Concerns the factory adds to the reviewer's: requests it would not pass on. */
   const ownConcerns: string[] = [];
 
@@ -274,7 +264,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       const real = (path: string) => { try { return realpathSync(path); } catch { return path; } };
       // In a linked worktree `.git` is only a pointer: the evidence and staged objects are in the common directory.
       const common = resolve(ws.repo, (await git(ws.repo, ["rev-parse", "--git-common-dir"])).trim());
-      const deny = [...new Set([await worktreeRoot(ws.repo), join(ws.repo, ".git"), common, ...sessionPaths()].map(real))];
+      const deny = [...new Set([ws.path, await worktreeRoot(ws.repo), join(ws.repo, ".git"), common, ...sessionPaths()].map(real))];
       const start = await snapshot(dir);
       const files = [...before].filter(([, entry]) => entry !== null).map(([p]) => p);
       const res = await step("tester", "verify", tester, "tester.verify", item.prompts.addTests!(testRequest!, files, testFeedback), registry.privilegeFor("tester", "verify"), attempt, { cwd: dir, denyRead: deny });
@@ -311,8 +301,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       }
       copyTests(ws.path, frozen);
       for (const p of paths) acceptance.set(p, readOrNull(ws.path, p));
-      // Only a finished round counts: an interrupted one is lost with the uncommitted work and may be asked for again.
-      markTestsReturned();
+      testsReturned = true;
       testFeedback = undefined;
       return true;
     } finally {
@@ -531,6 +520,11 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         if (!(await addRequestedTests(attempt))) continue;
         testRequest = undefined;
         testsOnly = codeFeedback === undefined;
+        if (!testsOnly && !item.skipCoder) {
+          const failing = failureFeedback(await runCommands(ws.path, pinned, verifyOptions));
+          signal?.throwIfAborted();
+          if (failing) codeFeedback = `${codeFeedback}\n\n${failing}`;
+        }
         if (deferredComments !== undefined) {
           needsTests = true;
           testFeedback = deferredComments;
@@ -733,10 +727,11 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         const grounded = routed ? asked.filter((r) => refs.has(r.for.replace(/^\[tester\]\s*/i, ""))) : [];
         // The request's own words may quote the diff, so they stay in the evidence and out of the trace.
         const dropped = routed ? asked.length - grounded.length : 0;
+        if (dropped > 0) gate("test-request-dropped", true, attempt, "", { dropped });
         if (dropped > 0) ownConcerns.push(`${dropped} test request(s) from the reviewer named nothing in the spec and were not written; see the review evidence of attempt ${attempt}.`);
         const comments = routed ? verdict.comments : full;
         if (grounded.length > 0) {
-          if (testsReturned()) stopForTests("the reviewer asked for tests again after the tester revised them", grounded);
+          if (testsReturned) stopForTests("the reviewer asked for tests again after the tester revised them", grounded);
           if (!(await tester.adapter.canDenyRead?.())) stopForTests("the tester cannot be kept from the implementation, so a person must add the requested tests", grounded);
           testRequest = grounded;
           testFeedback = undefined; // the returning tester gets the requests, never the review's comments

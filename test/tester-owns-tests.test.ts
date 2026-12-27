@@ -220,7 +220,7 @@ describe("review findings on the return path", () => {
     expect(t.a.prompts.code![1]).not.toContain("REVIEWER FEEDBACK");
   });
 
-  it("does not count a round that never finished, and keeps a harness diagnostic out of the trace", async () => {
+  it("keeps a harness diagnostic out of the trace", async () => {
     const t = await setup({ maxRetriesPerTask: 1 });
     const a = agents({ verify: tester([]), code: (_n, ws) => write(ws, "slug.js", GOOD_IMPL), review: () => reject([request()]) });
     a.reviewer.adapter.canDenyRead = async () => true;
@@ -231,13 +231,27 @@ describe("review findings on the return path", () => {
       return req.prompt.includes("YOUR ACCEPTED TESTS") && ++asked > 0 ? { ...result, ok: false, error: "SECRET-LINE" } : result;
     };
     expect((await t.go(a)).status).toBe("escalated");
-    expect(t.run().tasks[0]!.testsReturned).toBeUndefined();
     expect(JSON.stringify(t.events())).not.toContain("SECRET-LINE");
   });
 
-  it("remembers with the run that the tests were sent back", async () => {
-    const t = await run({ verify: tester([]), review: (n) => (n === 1 ? reject([request()]) : APPROVE) });
-    expect(t.run().tasks[0]).toMatchObject({ testsReturned: true });
+  it("tells the reviewer which scenarios the task covers, and denies the tester the run's own worktree", async () => {
+    const steps: StepRequest[] = [];
+    const t = await run({ verify: tester(steps), review: (n) => (n === 1 ? reject([request()]) : APPROVE) });
+    expect(t.a.prompts.review![0]).toContain(`SCENARIOS THIS TASK COVERS:\n- ${SCENARIO}`);
+    expect(steps[1]!.denyRead).toContain(realpathSync(t.ws.path));
+  });
+
+  it("shows the coder at once that the revised tests fail", async () => {
+    const wrong = `${GOOD_TEST}test("new", () => assert.strictEqual(require("../slug.js").slugify("A"), "z"));\n`;
+    const t = await run({ verify: tester([], (dir) => write(dir, "test/slug.test.js", wrong)), review: (n) => (n === 1 ? reject([request()], COMMENT) : APPROVE) });
+    expect(t.a.prompts.code![1]).toContain(COMMENT);
+    expect(t.a.prompts.code![1]).toMatch(/fail/i);
+  });
+
+  it("records a dropped request even when the task never succeeds", async () => {
+    const t = await run({ verify: tester([]), review: () => reject([request("made-up")], COMMENT) });
+    expect(t.outcome.status).toBe("escalated");
+    expect(t.events().find((e) => e.gate === "test-request-dropped")?.data).toMatchObject({ dropped: 1 });
   });
 });
 
