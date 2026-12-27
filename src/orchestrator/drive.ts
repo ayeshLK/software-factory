@@ -542,6 +542,9 @@ async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullab
         }
       }
       return finish(deps, runId, log);
+    case "stopped":
+      out(`${result.reason}; nothing was shipped`);
+      return finish(deps, runId, log);
     case "no_remote":
       out(`${result.message}`);
       return finish(deps, runId, log);

@@ -17,6 +17,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSy
 import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { claudeDenyReadArgs, codexHome, writeCodexProfile } from "../src/harness/boundary.js";
+import { changeDir } from "../src/planning/planner.js";
 import { ClaudeAdapter } from "../src/harness/claude.js";
 import { CodexAdapter } from "../src/harness/codex.js";
 import { claudeStub, codexStub } from "./support/stubs.js";
@@ -38,7 +39,7 @@ interface Call { role: string; cwd: string; denyRead?: string[]; prompt: string 
 
 /** Fake harnesses: the tester and the coder run side by side, each writing only where its working directory is. */
 function fakes(script: {
-  tester?: (n: number, cwd: string) => void;
+  tester?: (n: number, cwd: string, calls: Call[]) => Promise<void> | void;
   coder?: (n: number, cwd: string, calls: Call[]) => Promise<void> | void;
   canDenyRead?: boolean;
 }) {
@@ -53,7 +54,7 @@ function fakes(script: {
       calls.push({ role: req.role, cwd: req.cwd, denyRead: req.denyRead, prompt: req.prompt });
       if (req.role === "reviewer" && !req.prompt.startsWith("PHASE: SUPERSEDE")) return reply(req, APPROVE);
       if (req.role === "coder") await script.coder?.(++count.coder, req.cwd, calls);
-      else if (req.role === "tester" || req.prompt.startsWith("PHASE: VERIFY")) script.tester?.(++count.tester, req.cwd);
+      else if (req.role === "tester" || req.prompt.startsWith("PHASE: VERIFY")) await script.tester?.(++count.tester, req.cwd, calls);
       return reply(req);
     },
   });
@@ -62,7 +63,7 @@ function fakes(script: {
 
 let current: Awaited<ReturnType<typeof setup>> | undefined;
 
-async function build(script: Parameters<typeof fakes>[0], options: { interface?: typeof INTERFACE | []; maxRetries?: number; signal?: AbortSignal; prepare?: (ws: string) => Promise<void>; commands?: { name: string; command: string }[] } = {}) {
+async function build(script: Parameters<typeof fakes>[0], options: { interface?: typeof INTERFACE | []; maxRetries?: number; signal?: AbortSignal; maxElapsedMs?: number; prepare?: (ws: string) => Promise<void>; commands?: { name: string; command: string }[] } = {}) {
   const t = await setup({}, undefined, options.commands);
   await options.prepare?.(t.ws.path);
   current = t;
@@ -70,7 +71,7 @@ async function build(script: Parameters<typeof fakes>[0], options: { interface?:
   const task = { ...t.plan.tasks[0]!, interface: options.interface ?? INTERFACE };
   const outcome = await runTask({
     store: t.store, runId: t.runId, workspace: t.ws, plan: t.plan, task, coder: f.coder, reviewer: f.reviewer,
-    budgets: BudgetsSchema.parse({ maxRetriesPerTask: options.maxRetries ?? 2 }), log: t.log, evidenceDir: runFiles(t.store, t.runId).evidence, signal: options.signal,
+    budgets: BudgetsSchema.parse({ maxRetriesPerTask: options.maxRetries ?? 2, ...(options.maxElapsedMs ? { maxElapsedMs: options.maxElapsedMs } : {}) }), log: t.log, evidenceDir: runFiles(t.store, t.runId).evidence, signal: options.signal,
   }).then((o) => ({ outcome: o as { status: string }, error: undefined as unknown }), (error: unknown) => ({ outcome: undefined, error }));
   return { ...t, ...f, ...outcome, gate: (name: string) => t.log.read().filter((e) => e.gate === name) };
 }
@@ -195,6 +196,44 @@ describe("building a task in parallel", () => {
     expect(r.outcome?.status).toBe("done");
     expect(r.calls.filter((c) => c.role === "coder")).toHaveLength(1);
     expect(r.calls.filter((c) => c.role === "tester" || c.prompt.startsWith("PHASE: VERIFY"))).toHaveLength(2);
+  });
+
+  it("reports a budget stop, not the abort it causes, when the coder's time runs out during the tester's red check", async () => {
+    const r = await build({
+      tester: (_n, cwd) => write(cwd, "test/slug.test.js", GOOD_TEST),
+      coder: async (_n, cwd) => {
+        write(cwd, "slug.js", GOOD_IMPL);
+        await new Promise((res) => setTimeout(res, 1000)); // the tester is in its red check by now
+        const run = current!.store.load(current!.runId);
+        current!.store.save({ ...run, createdAt: new Date(new Date(run.createdAt).getTime() - 3_600_000).toISOString() });
+      },
+    }, { maxElapsedMs: 60_000, commands: [{ name: "test", command: "sleep 3; node --test" }] });
+
+    expect(r.error).toBeUndefined();
+    expect(r.outcome).toMatchObject({ status: "stopped", reason: expect.stringContaining("time budget exhausted") });
+  });
+
+  it("fails for a changed plan even when the tester's budget stop came first", async () => {
+    const age = () => {
+      const run = current!.store.load(current!.runId);
+      current!.store.save({ ...run, createdAt: new Date(new Date(run.createdAt).getTime() - 3_600_000).toISOString() });
+    };
+    const r = await build({
+      tester: async (_n, cwd, calls) => {
+        write(cwd, "test/slug.test.js", GOOD_TEST);
+        // the time runs out only once the coder's step is under way
+        for (let i = 0; i < 100 && !calls.some((c) => c.role === "coder"); i++) await new Promise((res) => setTimeout(res, 20));
+        age();
+      },
+      coder: async (_n, cwd) => {
+        await new Promise((res) => setTimeout(res, 500)); // the tester has stopped the run by now
+        const tasks = join(changeDir(cwd, current!.change), "tasks.md");
+        writeFileSync(tasks, `${readFileSync(tasks, "utf8")}- [ ] 9.9 Something nobody approved\n`);
+      },
+    }, { maxElapsedMs: 60_000 });
+
+    expect(r.error).toBeUndefined();
+    expect(r.store.load(r.runId)).toMatchObject({ state: "failed", reason: expect.stringContaining("modified the approved plan") });
   });
 
   // scenario: parallel-work-is-merged-and-checked-before-it-is-accepted/task-stops-while-both-roles-are-working

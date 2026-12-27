@@ -15,7 +15,7 @@
 import type { RoleAgent } from "../pipeline/task.js";
 import { assemble } from "../prompts/assemble.js";
 import { builtInPromptSet, type PromptSet } from "../prompts/load.js";
-import { evaluateBudgets, recordCall } from "../run/budgets.js";
+import { stepTimeBreach, evaluateBudgets, recordCall, stepAllowance, stopOnBreach, type BudgetBreach } from "../run/budgets.js";
 import type { RunStore } from "../run/store.js";
 import { changedBetween, snapshot } from "../roles/privilege.js";
 import type { Budgets } from "../schemas/config.js";
@@ -131,27 +131,44 @@ export async function draftPullRequestText(input: DraftInput): Promise<DraftOutc
   const fallback = (why: string): DraftOutcome => finish({
     text: { title: fallbackTitle(plan), description: "" }, drafted: false, drafts, note: `The pull request text was not drafted: ${why}.`,
   });
+  // Unlike a spent call budget, running out of time stops the run.
+  const stopForTime = (breach: BudgetBreach): DraftOutcome => {
+    store.save(stopOnBreach(store.load(runId), breach, clock()));
+    log.append({ type: "stopped", ok: false, data: { reason: breach.message } });
+    return fallback(breach.message);
+  };
 
   try {
     const files = (await git(ws.path, ["diff", "--name-only", `${ws.baseCommit}..HEAD`])).split("\n").filter(Boolean);
     for (let attempt = 1; attempt <= 2; attempt++) {
       const run = recordCall(store.load(runId));
-      if (evaluateBudgets(run, budgets, clock())) return fallback("the call budget is spent");
-      store.save(run);
-      drafts++;
+      // Spent time is checked on its own: a spent call budget must not hide it, as only spent time stops the run.
+      // Both checks read the same instant, so time cannot run out between them and pass for a spent call budget.
+      const now = clock();
+      const outOfTime = stepTimeBreach(run, budgets, budgets.maxStepMs, false, now);
+      if (outOfTime) return stopForTime(outOfTime);
+      if (evaluateBudgets(run, budgets, now)) return fallback("the call budget is spent");
       const built = assemble(prompts, "publisher", { harness: publisher.adapter.name, model: publisher.model, runInput: publisherPrompt(plan, files, feedback), values: { base_branch: ws.baseBranch } });
       const before = await snapshot(ws.path);
-      const res = await publisher.adapter.run({ role: "publisher", prompt: built.prompt, system: built.system, cwd: ws.path, model: publisher.model, privilege: "read-only", timeoutMs: budgets.maxStepMs });
+      // Read after the snapshot, so time spent on it counts.
+      const allowance = stepAllowance(run, budgets, clock());
+      if ("breach" in allowance) return stopForTime(allowance.breach);
+      const { timeoutMs } = allowance;
+      store.save(run);
+      drafts++;
+      const res = await publisher.adapter.run({ role: "publisher", prompt: built.prompt, system: built.system, cwd: ws.path, model: publisher.model, privilege: "read-only", timeoutMs });
       log.append({
         type: "step", attempt, role: "publisher", harness: publisher.adapter.name, model: publisher.model, ok: res.ok,
         sessionRef: res.sessionRef, costUsd: res.costUsd, tokens: res.tokens, durationMs: res.durationMs,
         versions: { harnessCli: res.harnessVersion, promptHashes: built.promptHashes },
         data: { phase: "publish" },
       });
-      if (!res.ok) return fallback(`the step failed: ${res.error ?? "no reason given"}`);
       const changed = changedBetween(before, await snapshot(ws.path));
+      if (changed.length > 0) await revertPaths(ws, changed);
+      const overTime = stepTimeBreach(store.load(runId), budgets, timeoutMs, res.timedOut, clock());
+      if (overTime) return stopForTime(overTime);
+      if (!res.ok) return fallback(`the step failed: ${res.error ?? "no reason given"}`);
       if (changed.length > 0) {
-        await revertPaths(ws, changed);
         reason = "the publisher changed files";
         feedback = `You changed files (${changed.join(", ")}); they were restored. You are read-only: reply with the JSON only.`;
         continue;
@@ -169,6 +186,10 @@ export async function draftPullRequestText(input: DraftInput): Promise<DraftOutc
     }
     return fallback(reason);
   } catch (e) {
+    // The time may have run out while the step failed to run; that still stops the run.
+    const current = store.load(runId);
+    const overTime = current.state === "shipping" ? stepTimeBreach(current, budgets, budgets.maxStepMs, false, clock()) : null;
+    if (overTime) return stopForTime(overTime);
     return fallback(`the step could not run: ${(e as Error).message}`);
   }
 }

@@ -70,6 +70,18 @@ describe("the coder is told its time limit", () => {
     expect(built.layers[0]!.text).toContain("This step may take at most 90 seconds");
   });
 
+  // regression: a limit that is not a whole number of seconds is rounded down to whole seconds, and at least one second
+  it("rounds a limit that is not a whole number of seconds down, and shows at least one second", () => {
+    const ninety = assemble(builtInPromptSet(), "coder", withLimit({ runInput: "" }, 90500));
+    expect(ninety.layers[0]!.text).toContain("This step may take at most 90 seconds");
+    expect(ninety.layers[0]!.text).not.toMatch(/at most 90\.5|at most 90500|at most 90 seconds\.\d/);
+    expect(showPrompt(builtInPromptSet(), "coder", withLimit({}, 90500))).toContain("This step may take at most 90 seconds");
+
+    const one = assemble(builtInPromptSet(), "coder", withLimit({ runInput: "" }, 1));
+    expect(one.layers[0]!.text).toMatch(/This step may take at most 1 second(?!s)/);
+    expect(one.layers[0]!.text).not.toContain("at most 0 seconds");
+  });
+
   // scenario: the-coder-is-told-its-time-limit/follow-up-coder-step
   it("states the limit in the core layer of a follow-up coder step", () => {
     for (const extra of [{ followUp: { testsFirst: false } }, { followUp: { testsFirst: true } }] as const) {

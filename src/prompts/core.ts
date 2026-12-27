@@ -43,7 +43,7 @@ const SCOPE_CODER = `Do the task and nothing else. Add no file, module or mechan
 const SCOPE_REVIEWER = `Judge the diff against the work the input describes (a task, restated requests or a merge) and its scenarios. Reject ONLY when that work or a covered scenario is not met, when the changed code has a defect or a security problem, or when the diff adds a file or mechanism the plan does not name or a file unrelated to the work. Put every other point, such as hardening for cases the scenarios do not cover, style or alternatives, in "concerns" and approve. In "comments", name the task line, scenario or file that each rejection rests on.`;
 
 function timeLimit(ms: number): string {
-  const [count, unit] = ms % 60_000 === 0 ? [ms / 60_000, "minute"] : [ms / 1000, "second"];
+  const [count, unit] = ms % 60_000 === 0 ? [ms / 60_000, "minute"] : [Math.max(1, Math.floor(ms / 1000)), "second"];
   return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
