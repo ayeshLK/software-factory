@@ -16,7 +16,7 @@ The configuration SHALL accept the budget `budgets.maxStepMs`, the longest time 
 - **THEN** the factory rejects the configuration and the error names `budgets.maxStepMs`
 
 ### Requirement: Agent steps follow the step time limit
-After the plan is approved, the factory SHALL give every coder, tester, reviewer, comment triage and publisher step the configured step limit as its timeout. Planning steps SHALL NOT use the configured limit. Prompt files SHALL NOT change it.
+After the plan is approved, the factory SHALL give every coder, tester, reviewer, comment triage and publisher step the configured step limit as its timeout, or the time the run has left in its elapsed-time budget, if that is less. Planning steps SHALL NOT use the configured limit. Prompt files SHALL NOT change it.
 
 #### Scenario: Build steps
 - **WHEN** a task is built with `budgets.maxStepMs` set to 1200000
