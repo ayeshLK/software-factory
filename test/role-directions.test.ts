@@ -87,6 +87,14 @@ describe("directions for one role", () => {
     expect(plan!.tasks[0]!.coderNotes).toEqual([]);
   });
 
+  it("reads a definition whose address is on the next line, and a sibling indented one space further", () => {
+    const linked = parse("- [ ] 1 Add slug", "  - [docs] for context", "", "[docs]:", "  https://example.test");
+    expect(linked.problems).toEqual([]);
+    const { plan, problems } = parse("- [ ] 1 Add slug", "  - [coder] one", "   - [tester] two");
+    expect(problems).toEqual([]);
+    expect(plan!.tasks[0]).toMatchObject({ coderNotes: ["one"], testerNotes: ["two"] });
+  });
+
   // scenario: tasks-can-carry-directions-for-one-role/verification-only-task
   it.each(["coder", "tester"])("rejects a [%s] line on a verification-only task", (role) => {
     const { plan, problems } = parse("- [ ] 1 Run the checks (verify-only)", `  - [${role}] do it`);

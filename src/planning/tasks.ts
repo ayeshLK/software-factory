@@ -124,7 +124,7 @@ export function parseTasks(text: string): ParsedTask[] {
  */
 function readNotes(lines: string[], tasks: ParsedTask[]): void {
   // `- [docs] see this` is a link, not a tag, when the file defines `[docs]: <url>`.
-  const links = new Set(lines.flatMap((line) => /^\s*\[([^\]]+)\]:\s*\S/.exec(line)?.[1]?.toLowerCase() ?? []));
+  const links = new Set(lines.flatMap((line) => /^\s*\[([^\]]+)\]:/.exec(line)?.[1]?.toLowerCase() ?? []));
   lines.forEach((raw, i) => {
     const m = TAGGED_LINE.exec(raw);
     if (!m) return;
@@ -153,8 +153,9 @@ function readNotes(lines: string[], tasks: ParsedTask[]): void {
 
 function continues(line: string, indent: number, adjacent: boolean): boolean {
   const lead = line.length - line.trimStart().length;
-  if (lead > indent) return true;
-  if (/^\s*([-*+]|\d+\.)\s|^#/.test(line)) return false;
+  // A list item is nested only when it starts where the direction's text does; one space further in is still a sibling.
+  if (/^\s*([-*+]|\d+\.)\s/.test(line)) return lead >= indent + 2;
+  if (/^#/.test(line)) return false;
   return lead > 0 || adjacent;
 }
 
