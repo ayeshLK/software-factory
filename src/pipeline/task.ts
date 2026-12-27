@@ -25,7 +25,7 @@ import { runCommands } from "../verify/commands.js";
 import { failureFeedback } from "../verify/evaluate.js";
 import { commitTask, revertPaths } from "../workspace/git.js";
 import { runWorkItem, type TaskOutcome, type WorkItemInput } from "./loop.js";
-import { codePrompt, reviewPrompt, supersedePrompt, verifyPrompt } from "./prompts.js";
+import { codePrompt, reviewPrompt, supersedePrompt, verifyPrompt, testRequestPrompt } from "./prompts.js";
 
 export type { RoleAgent, TaskOutcome } from "./loop.js";
 
@@ -57,7 +57,9 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
       claimsRequired: true,
       covered: coveredScenarios(plan, task),
       interface: task.interface,
+      testRefs: [...coveredScenarios(plan, task), ...task.testerNotes],
       prompts: {
+        addTests: (requests, files, feedback) => testRequestPrompt(verifyPrompt(plan, task, feedback), requests, files),
         verify: (feedback) => verifyPrompt(plan, task, feedback),
         code: (files, feedback) => codePrompt(plan, task, files, pinned, feedback),
         review: (diff) => reviewPrompt(plan, task, diff),

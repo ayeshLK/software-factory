@@ -12,11 +12,19 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+/** A test the reviewer wants from the tester: the part of the spec it rests on, and the behavior to assert. */
+export interface TestRequest {
+  for: string;
+  assert: string;
+}
+
 export interface ReviewVerdict {
   approve: boolean;
   comments: string;
   /** Things worth a human's attention even when approving. They raise the computed risk. */
   concerns: string[];
+  /** Missing or weak tests. Only the tester writes tests, so these do not go to the coder. */
+  tests: TestRequest[];
 }
 
 /** Read the reviewer's structured verdict out of its reply. Returns an error string when it is unusable. */
@@ -30,8 +38,12 @@ export function parseVerdict(reply: string): ReviewVerdict | string {
   } catch {
     return "the reply's JSON could not be parsed";
   }
-  const o = obj as { approve?: unknown; comments?: unknown; concerns?: unknown };
+  const o = obj as { approve?: unknown; comments?: unknown; concerns?: unknown; tests?: unknown };
   if (typeof o.approve !== "boolean") return 'the JSON must have a boolean "approve"';
   const concerns = Array.isArray(o.concerns) ? o.concerns.filter((c): c is string => typeof c === "string") : [];
-  return { approve: o.approve, comments: typeof o.comments === "string" ? o.comments : "", concerns };
+  const tests = (Array.isArray(o.tests) ? o.tests : []).flatMap((entry: unknown): TestRequest[] => {
+    const e = entry as { for?: unknown; assert?: unknown } | null;
+    return typeof e?.for === "string" && typeof e.assert === "string" && e.assert.trim() ? [{ for: e.for.trim(), assert: e.assert.trim() }] : [];
+  });
+  return { approve: o.approve, comments: typeof o.comments === "string" ? o.comments : "", concerns, tests };
 }

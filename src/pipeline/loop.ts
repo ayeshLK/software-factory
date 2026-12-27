@@ -37,7 +37,7 @@ import { assemble } from "../prompts/assemble.js";
 import type { PromptKey } from "../prompts/core.js";
 import { builtInPromptSet, type PromptSet } from "../prompts/load.js";
 import { classifyRed, copyTests, freezeTests, installFile, interfaceProblems, testsChangedSince, unsafeTests, type AcceptedTests } from "./parallel.js";
-import { parseVerdict } from "./verdict.js";
+import { parseVerdict, type TestRequest } from "./verdict.js";
 
 export interface RoleAgent {
   adapter: HarnessAdapter;
@@ -77,6 +77,8 @@ export interface WorkItem {
   interface?: readonly InterfaceEntry[];
   editTests?: boolean;
   skipCoder?: boolean;
+  /** What a test the reviewer asks for may rest on: scenario ids, tester directions or restated requests. */
+  testRefs?: readonly string[];
   merge?: {
     resolve(step: (role: "coder" | "tester", prompt: string) => Promise<StepResult>, feedback?: string): Promise<{ reason: string; blocked?: boolean } | undefined>;
     snapshot(): Promise<Awaited<ReturnType<typeof snapshot>>>;
@@ -88,6 +90,8 @@ export interface WorkItem {
     code(acceptanceFiles: readonly string[], feedback?: string): string;
     review(diff: string): string;
     supersede(paths: readonly string[]): string;
+    /** The tester's input for tests a review asked for. Without it, requests are left in the review comments. */
+    addTests?(requests: readonly TestRequest[], testFiles: readonly string[], feedback?: string): string;
   };
   /** Finalize reviewed work and return its commit. */
   onSuccess(info: { attempts: number; concerns: string[] }): Promise<string>;
@@ -236,6 +240,72 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   /** Set once a task has gone through the parallel path: from then on its declared interface is checked after every coder step. */
   let parallelBuilt = false;
   let finished = false;
+
+  // ── Tests a review asked for: only the tester writes them, and still without sight of the implementation ──
+  let testRequest: TestRequest[] | undefined;
+  let testRequestSent = false;
+  /** Concerns the factory adds to the reviewer's: requests it would not pass on. */
+  const ownConcerns: string[] = [];
+
+  /**
+   * Have the tester add the requested tests in a copy of the task's starting commit that holds the accepted tests, with
+   * the run's worktree denied to it. True once they pass the checks and are the protected tests.
+   */
+  async function addRequestedTests(attempt: number): Promise<boolean> {
+    const dir = join(await testerRoot(ws.repo), `${runId}-${id.replace(/[^A-Za-z0-9._-]/g, "_")}-${randomBytes(3).toString("hex")}`);
+    try {
+      await exportTree(ws.path, dir);
+      const before = freezeTests(ws.path, acceptance.keys());
+      copyTests(dir, before);
+      const real = (path: string) => { try { return realpathSync(path); } catch { return path; } };
+      const deny = [await worktreeRoot(ws.repo), join(ws.repo, ".git")].map(real);
+      const start = await snapshot(dir);
+      const files = [...before].filter(([, entry]) => entry !== null).map(([p]) => p);
+      const res = await step("tester", "verify", tester, "tester.verify", item.prompts.addTests!(testRequest!, files, testFeedback), registry.privilegeFor("tester", "verify"), attempt, { cwd: dir, denyRead: deny });
+      const changed = changedBetween(start, await snapshot(dir));
+      signal?.throwIfAborted();
+      const fail = (name: string, reason: string, full?: string): false => { testFeedback = reason; gate(name, false, attempt, reason, undefined, full); return false; };
+      const violations = findViolations(testerRole, changed, rules);
+      if (violations.length > 0) return fail("privilege-tester-verify", `You may only write test files. These changes were rejected: ${violations.map((v) => v.path).join(", ")}`);
+      if (!res.ok) return fail("tester-verify-step", `The previous attempt failed: ${res.error}`, res.error ?? "step failed");
+      gate("privilege-tester-verify", true, attempt);
+      const paths = [...new Set([...before.keys(), ...changed.filter((p) => isTestFile(p, rules))])];
+      const linked = unsafeTests(dir, paths);
+      if (linked.length > 0) return fail("acceptance-tests-valid", `test files must be regular files, not links: ${linked.join(", ")}`);
+      const claims = readClaims(dir, paths.filter((p) => existsSync(join(dir, p))));
+      const earlier = readClaims(ws.path, files.filter((p) => existsSync(join(ws.path, p))));
+      const lost = [...earlier.keys()].filter((claim) => !claims.has(claim));
+      const problems = [...(await traceTests(claims)).problems, ...(lost.length > 0 ? [`claims your earlier tests had are gone: ${lost.join(", ")}`] : [])];
+      if (!gate("acceptance-tests-valid", problems.length === 0, attempt, problems.join("\n"))) { testFeedback = problems.join("\n"); return false; }
+      const frozen = freezeTests(dir, paths);
+      if (item.testsFirst) {
+        const red = await runCommands(dir, pinned!, verifyOptions);
+        if ((await testsChangedSince(dir, frozen, rules)).length > 0) return fail("red", "The pinned commands changed your test files. Tests must not be changed by running them.");
+        if (red.every((r) => r.ok)) return fail("red", "Your tests pass without any implementation. Write tests that fail until the behavior exists.");
+        const kind = item.interface?.length ? classifyRed(red, item.interface, dir) : undefined;
+        if (kind?.kind === "environment") {
+          const reason = `the red check could not tell a missing implementation from a broken environment: ${kind.reason}`;
+          gate("red", false, attempt, reason, undefined, kind.detail);
+          store.save(transition(store.load(runId), "awaiting_human", clock(), { reason, resumeTo: "building" }));
+          throw new StopRun(reason);
+        }
+        gate("red", true, attempt, "", { tests: paths.length });
+      }
+      copyTests(ws.path, frozen);
+      for (const p of paths) acceptance.set(p, readOrNull(ws.path, p));
+      testFeedback = undefined;
+      return true;
+    } finally {
+      removeTree(dir);
+    }
+  }
+
+  /** Stop for a person over a test request: it cannot be sent, or it is the second one. */
+  function stopForTests(why: string, requests: readonly TestRequest[]): never {
+    const reason = `${why}: ${requests.map((r) => r.assert).join("; ")}`.slice(0, 600);
+    store.save(transition(store.load(runId), "awaiting_human", clock(), { reason, resumeTo: "building" }));
+    throw new StopRun(reason);
+  }
 
   /** Both harnesses must be able to keep a step out of the other's files; otherwise the task is built in sequence. */
   async function boundarySupported(): Promise<boolean> {
@@ -435,6 +505,14 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         attempt = store.load(runId).tasks.find((x) => x.id === id)?.attempts ?? attempt;
       }
 
+      // Whether the coder has nothing to do in this attempt, because the review asked only for tests.
+      let testsOnly = false;
+      if (testRequest) {
+        if (!(await addRequestedTests(attempt))) continue;
+        testRequest = undefined;
+        testsOnly = codeFeedback === undefined;
+      }
+
       // ── VERIFY: the tester writes acceptance tests that must fail before any implementation exists ──
       if (needsTests && !preCoded) {
         const before = await snapshot(ws.path);
@@ -476,7 +554,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         testFeedback = undefined;
       }
 
-      if (!item.skipCoder) {
+      if (!item.skipCoder && !testsOnly) {
         // ── CODE ──
         const prebuilt = preCoded;
         preCoded = undefined;
@@ -517,6 +595,17 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           ].filter(Boolean).join("\n");
           gate("privilege-coder", false, attempt, codeFeedback, { tampered: tampered.length, existingTests: editedExisting.length });
           continue;
+        }
+        // Only the tester creates tests: what the coder added is removed, and the rest of its work is judged as usual.
+        if (!merge) {
+          const added: string[] = [];
+          for (const p of changedByCoder) {
+            if (isTestFile(p, rules) && !acceptance.has(p) && !beforeCode.has(p) && !(await existsInCommit(ws.path, p)) && readOrNull(ws.path, p) !== null) added.push(p);
+          }
+          if (added.length > 0) {
+            await revertPaths(ws, added);
+            gate("coder-tests-removed", true, attempt, "", { removed: added.length, paths: added.join(", ").slice(0, 300) });
+          }
         }
         signal?.throwIfAborted();
         if (!coded.ok && !signal?.aborted) { codeFeedback = `The previous attempt failed: ${coded.error}`; gate("coder-step", false, attempt, "the coder step failed", undefined, coded.error ?? "step failed"); continue; }
@@ -612,9 +701,28 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         gate("review-verdict", false, attempt, "the review was unusable", undefined, why); // what the reviewer or the CLI said goes to evidence only
         continue;
       }
-      gate("review", verdict.approve, attempt, "the reviewer asked for changes", { concerns: verdict.concerns.length }, verdict.approve ? undefined : verdict.comments);
+      const asked = verdict.approve ? [] : verdict.tests;
+      const asText = (requests: readonly TestRequest[]) => requests.map((r) => `for ${r.for}: ${r.assert}`).join("\n");
+      const full = [verdict.comments, asked.length ? `TESTS ASKED FOR:\n${asText(asked)}` : ""].filter(Boolean).join("\n\n");
+      gate("review", verdict.approve, attempt, "the reviewer asked for changes", { concerns: verdict.concerns.length }, verdict.approve ? undefined : full);
       if (!verdict.approve) {
-        codeFeedback = `REVIEWER FEEDBACK:\n${verdict.comments || "(no comments)"}`;
+        // A merge has no tester round, and a follow-up of test requests alone already sends its reviews to the tester.
+        const routed = !merge && !item.skipCoder && item.prompts.addTests !== undefined;
+        const refs = new Set(item.testRefs ?? []);
+        const grounded = routed ? asked.filter((r) => refs.has(r.for.replace(/^\[tester\]\s*/i, ""))) : [];
+        if (routed) ownConcerns.push(...asked.filter((r) => !grounded.includes(r)).map((r) => `A test the reviewer asked for rests on nothing in the spec and was not written: ${r.assert}`));
+        const comments = routed ? verdict.comments : full;
+        if (grounded.length > 0) {
+          if (testRequestSent) stopForTests("the reviewer asked for tests again after the tester revised them", grounded);
+          if (!(await tester.adapter.canDenyRead?.())) stopForTests("the tester cannot be kept from the implementation, so a person must add the requested tests", grounded);
+          testRequest = grounded;
+          testRequestSent = true;
+        } else if (routed && asked.length > 0 && !comments) {
+          codeFeedback = undefined;
+          gate("review-verdict", false, attempt, "the review asked only for tests that rest on nothing in the spec");
+          continue;
+        }
+        codeFeedback = grounded.length > 0 && !comments ? undefined : `REVIEWER FEEDBACK:\n${comments || "(no comments)"}`;
         if (item.skipCoder && !merge) {
           needsTests = true;
           testFeedback = codeFeedback;
@@ -623,7 +731,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       }
 
       signal?.throwIfAborted();
-      const commit = await item.onSuccess({ attempts: attempt, concerns: verdict.concerns });
+      const commit = await item.onSuccess({ attempts: attempt, concerns: [...verdict.concerns, ...ownConcerns] });
       finished = true;
       return { status: "done", commit, attempts: attempt };
     }
