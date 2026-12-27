@@ -27,6 +27,8 @@ The coder's core layer says "You may add your own unit tests". Accepted tests ar
 - The tester could weaken a test while revising → claims are checked and the reviewer sees the merged diff.
 - Lint or type errors and failing locked tests still go to the coder only → left to the later change.
 
+- A coder can still create a test in a directory Git ignores, which the removal does not see → as before this change; left as a known limit.
+
 ## Verification
 
 - ci: `npm run ci`

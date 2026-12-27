@@ -59,7 +59,7 @@ When a rejection lists tests, the factory SHALL give them to the tester in a dir
 - **THEN** the run stops for a person with the requests, and the tester is not run
 
 ### Requirement: Tests are sent back once per task
-Each request round SHALL count against the task's retry limit. The run SHALL remember it across an interruption, until a person approves a retry. A second rejection with a test request on the same task SHALL stop the run for a person.
+Each request round SHALL count against the task's retry limit. The run SHALL remember a finished round across an interruption, until a person approves a retry; an unfinished one may be asked for again. A second rejection with a test request on the same task SHALL stop the run for a person.
 
 #### Scenario: Second request
 - **WHEN** the reviewer asks for tests again after the tester has revised them

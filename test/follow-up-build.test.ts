@@ -181,7 +181,7 @@ describe("an accepted behavior change is built test first", () => {
     const request = "Also check that f1 returns a number.";
     const first = `require("node:test")("number", () => require("node:assert").strictEqual(typeof require("../lib.js").f1(), "number"));\n`;
     const d = await reviewed(ONE, [fix("IC_one", "test", request)], {
-      verify: (n, cwd) => writeFileSync(join(cwd, "test/number.test.js"), n === 1 ? first : `${first}// stronger\n`),
+      verify: (n, cwd) => writeFileSync(join(cwd, "test/number.test.js"), `${first}// version ${Math.min(n, 2)}\n`),
       review: (n) => (n === 1 ? [{ for: request, assert: "f1 returns a whole number" }, { for: "made up", assert: "not to be passed on" }] : undefined),
       comments: "REVIEW-COMMENT",
     });
@@ -189,7 +189,9 @@ describe("an accepted behavior change is built test first", () => {
     const after = await d.round();
 
     expect(after.state).toBe("done");
-    expect(d.phases()).toEqual(["triage", "verify", "review", "verify", "review"]);
+    // The request first, in the private copy; then the comment, to the ordinary tester step.
+    expect(d.phases()).toEqual(["triage", "verify", "review", "verify", "verify", "review"]);
+    expect(d.prompts("verify")[2]).toContain("REVIEW-COMMENT");
     const second = d.steps.filter((s) => s.phase === "verify")[1]!.req;
     expect(second.cwd).not.toBe(d.worktree);
     expect(second.denyRead?.length).toBeGreaterThan(0);

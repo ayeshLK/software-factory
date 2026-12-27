@@ -220,6 +220,21 @@ describe("review findings on the return path", () => {
     expect(t.a.prompts.code![1]).not.toContain("REVIEWER FEEDBACK");
   });
 
+  it("does not count a round that never finished, and keeps a harness diagnostic out of the trace", async () => {
+    const t = await setup({ maxRetriesPerTask: 1 });
+    const a = agents({ verify: tester([]), code: (_n, ws) => write(ws, "slug.js", GOOD_IMPL), review: () => reject([request()]) });
+    a.reviewer.adapter.canDenyRead = async () => true;
+    const step = a.reviewer.adapter.run.bind(a.reviewer.adapter);
+    let asked = 0;
+    a.reviewer.adapter.run = async (req) => {
+      const result = await step(req);
+      return req.prompt.includes("YOUR ACCEPTED TESTS") && ++asked > 0 ? { ...result, ok: false, error: "SECRET-LINE" } : result;
+    };
+    expect((await t.go(a)).status).toBe("escalated");
+    expect(t.run().tasks[0]!.testsReturned).toBeUndefined();
+    expect(JSON.stringify(t.events())).not.toContain("SECRET-LINE");
+  });
+
   it("remembers with the run that the tests were sent back", async () => {
     const t = await run({ verify: tester([]), review: (n) => (n === 1 ? reject([request()]) : APPROVE) });
     expect(t.run().tasks[0]).toMatchObject({ testsReturned: true });

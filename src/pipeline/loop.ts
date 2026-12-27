@@ -244,6 +244,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
 
   // ── Tests a review asked for: only the tester writes them, and still without sight of the implementation ──
   let testRequest: TestRequest[] | undefined;
+  /** Review comments that came with a request in a round with no coder: handled once the requested tests are in. */
+  let deferredComments: string | undefined;
   /** Kept with the run, so that a resumed run cannot start a second round. */
   const testsReturned = () => {
     const run = store.load(runId);
@@ -278,10 +280,10 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       const res = await step("tester", "verify", tester, "tester.verify", item.prompts.addTests!(testRequest!, files, testFeedback), registry.privilegeFor("tester", "verify"), attempt, { cwd: dir, denyRead: deny });
       const changed = changedBetween(start, await snapshot(dir));
       signal?.throwIfAborted();
-      const fail = (name: string, reason: string, full?: string): false => { testFeedback = reason; gate(name, false, attempt, reason, undefined, full); return false; };
+      const fail = (name: string, reason: string, full?: string, summary = reason): false => { testFeedback = reason; gate(name, false, attempt, summary, undefined, full); return false; };
       const violations = findViolations(testerRole, changed, rules);
       if (violations.length > 0) return fail("privilege-tester-verify", `You may only write test files. These changes were rejected: ${violations.map((v) => v.path).join(", ")}`);
-      if (!res.ok) return fail("tester-verify-step", `The previous attempt failed: ${res.error}`, res.error ?? "step failed");
+      if (!res.ok) return fail("tester-verify-step", `The previous attempt failed: ${res.error}`, res.error ?? "step failed", "the tester step failed");
       gate("privilege-tester-verify", true, attempt);
       if (!changed.some((p) => isTestFile(p, rules))) return fail("acceptance-tests-valid", "You changed no test file, so the requested tests are still missing.");
       const paths = [...new Set([...before.keys(), ...changed.filter((p) => isTestFile(p, rules))])];
@@ -309,6 +311,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       }
       copyTests(ws.path, frozen);
       for (const p of paths) acceptance.set(p, readOrNull(ws.path, p));
+      // Only a finished round counts: an interrupted one is lost with the uncommitted work and may be asked for again.
+      markTestsReturned();
       testFeedback = undefined;
       return true;
     } finally {
@@ -527,6 +531,11 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         if (!(await addRequestedTests(attempt))) continue;
         testRequest = undefined;
         testsOnly = codeFeedback === undefined;
+        if (deferredComments !== undefined) {
+          needsTests = true;
+          testFeedback = deferredComments;
+          deferredComments = undefined;
+        }
       }
 
       // ── VERIFY: the tester writes acceptance tests that must fail before any implementation exists ──
@@ -730,7 +739,6 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           if (testsReturned()) stopForTests("the reviewer asked for tests again after the tester revised them", grounded);
           if (!(await tester.adapter.canDenyRead?.())) stopForTests("the tester cannot be kept from the implementation, so a person must add the requested tests", grounded);
           testRequest = grounded;
-          markTestsReturned();
           testFeedback = undefined; // the returning tester gets the requests, never the review's comments
         } else if (routed && !comments.trim()) {
           codeFeedback = undefined;
@@ -739,6 +747,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         }
         codeFeedback = grounded.length > 0 && !comments ? undefined : `REVIEWER FEEDBACK:\n${comments || "(no comments)"}`;
         // With no coder step, what is left to fix is the tester's; a request alone is handled by the tester's copy.
+        if (item.skipCoder && testRequest && comments.trim()) deferredComments = codeFeedback;
         if (item.skipCoder && !merge && !testRequest) {
           needsTests = true;
           testFeedback = codeFeedback;
