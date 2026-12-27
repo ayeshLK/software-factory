@@ -76,3 +76,6 @@ export interface HarnessAdapter {
    */
   runInteractive?(request: StepRequest): Promise<StepResult>;
 }
+
+/** How long an agent step that reached its time limit has to stop after SIGTERM, before SIGKILL. */
+export const STEP_STOP_GRACE_MS = 5_000;

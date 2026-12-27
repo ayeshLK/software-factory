@@ -20,7 +20,7 @@ import type { SessionRef } from "../schemas/events.js";
 import { canDenyRead, codexHome, writeCodexProfile } from "./boundary.js";
 import { buildEnv } from "./env.js";
 import { findCodexRollout, findNewestCodexRollout } from "./session.js";
-import type { HarnessAdapter, Privilege, StepRequest, StepResult } from "./types.js";
+import { STEP_STOP_GRACE_MS, type HarnessAdapter, type Privilege, type StepRequest, type StepResult } from "./types.js";
 
 /** Role privilege expressed as a Codex sandbox mode. Path-level limits are enforced after the step by the factory. */
 export const CODEX_SANDBOX: Record<Privilege, "read-only" | "workspace-write"> = {
@@ -148,7 +148,7 @@ export class CodexAdapter implements HarnessAdapter {
 
     try {
       const r = await runCommand(this.bin, args, {
-        cwd: req.cwd, env: this.env(), input, timeoutMs: req.timeoutMs ?? 600_000, signal: req.signal, onStdoutLine: onLine,
+        cwd: req.cwd, env: this.env(), input, timeoutMs: req.timeoutMs ?? 600_000, stopGraceMs: STEP_STOP_GRACE_MS, signal: req.signal, onStdoutLine: onLine,
       });
       const output = existsSync(lastFile) ? readFileSync(lastFile, "utf8") : lastMessage;
       const ok = r.code === 0 && !r.timedOut && !r.aborted && !failure;
