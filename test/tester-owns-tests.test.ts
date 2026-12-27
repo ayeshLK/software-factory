@@ -12,9 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import type { StepRequest } from "../src/harness/types.js";
 import { coreLayer } from "../src/prompts/core.js";
 import { agents, APPROVE, GOOD_IMPL, GOOD_TEST, SCEN, setup, write, type Scripts } from "./support/pipeline.js";
@@ -136,6 +137,56 @@ describe("tests a review asks for", () => {
     expect(t.outcome.status).toBe("stopped");
     expect(t.a.counts).toEqual({ verify: 2, code: 1, review: 2 });
     expect(t.run()).toMatchObject({ state: "awaiting_human", reason: expect.stringContaining("asked for tests again") });
+  });
+});
+
+describe("review findings on the return path", () => {
+  it("removes the coder's new test even when the same step is rejected for touching a protected one", async () => {
+    const t = await run({
+      verify: tester([]),
+      code: (n, ws) => {
+        write(ws, "slug.js", GOOD_IMPL);
+        if (n === 1) {
+          write(ws, "test/slug.test.js", "// weakened\n");
+          write(ws, "test/mine.test.js", GOOD_TEST);
+        }
+      },
+      review: () => APPROVE,
+    });
+    expect(t.outcome.status).toBe("done");
+    expect(existsSync(t.file("test/mine.test.js"))).toBe(false);
+  });
+
+  it("removes a test link the coder creates, without following it", async () => {
+    const t = await run({
+      verify: tester([]),
+      code: (_n, ws) => { write(ws, "slug.js", GOOD_IMPL); symlinkSync("nowhere", join(ws, "test/link.test.js")); },
+      review: () => APPROVE,
+    });
+    expect(t.outcome.status).toBe("done");
+    expect(lstatSync(t.file("test/link.test.js"), { throwIfNoEntry: false })).toBeUndefined();
+  });
+
+  it("denies the returning tester the harnesses' saved sessions", async () => {
+    const home = mkdtempSync(join(tmpdir(), "codex-home-"));
+    mkdirSync(join(home, "sessions"));
+    const before = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = home;
+    onTestFinished(() => { if (before === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = before; });
+    const steps: StepRequest[] = [];
+    await run({ verify: tester(steps), review: (n) => (n === 1 ? reject([request()]) : APPROVE) });
+    expect(steps[1]!.denyRead).toContain(realpathSync(join(home, "sessions")));
+  });
+
+  it("does not accept a return that changed no test", async () => {
+    const t = await run({ verify: tester([], () => undefined), review: (n) => (n === 1 ? reject([request()]) : APPROVE) });
+    expect(t.outcome.status).toBe("escalated");
+    expect(t.a.counts.review).toBe(1);
+  });
+
+  it("remembers with the run that the tests were sent back", async () => {
+    const t = await run({ verify: tester([]), review: (n) => (n === 1 ? reject([request()]) : APPROVE) });
+    expect(t.run().tasks[0]).toMatchObject({ testsReturned: true });
   });
 });
 

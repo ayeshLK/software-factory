@@ -32,7 +32,7 @@ The factory SHALL accept a test request only when it names a scenario the task c
 - **THEN** the review is treated as unusable
 
 ### Requirement: Requested tests are written without sight of the implementation
-When a rejection lists tests, the factory SHALL give them to the tester in a directory cut from the task's starting commit plus the accepted tests, with reading the worktree denied. The tester's input SHALL hold the plan, its directions and the requests, never the diff or the reviewer's comments. The result SHALL pass the same test checks, then replace the accepted tests.
+When a rejection lists tests, the factory SHALL give them to the tester in a directory cut from the task's starting commit plus the accepted tests, with reading the worktree and the harnesses' saved sessions denied. The tester's input SHALL hold the plan, its directions and the requests, never the diff or the reviewer's comments. The result SHALL pass the same test checks, then replace the accepted tests.
 
 #### Scenario: Tester adds the requested test
 - **WHEN** the reviewer rejects with a test request
@@ -46,6 +46,10 @@ When a rejection lists tests, the factory SHALL give them to the tester in a dir
 - **WHEN** the rejection also has comments, or the revised tests fail
 - **THEN** the coder gets the comments and the failing output as feedback
 
+#### Scenario: Nothing changed
+- **WHEN** the tester returns without changing a test file
+- **THEN** the return is rejected and the earlier tests stay
+
 #### Scenario: Claims kept
 - **WHEN** the revised tests no longer claim a scenario the earlier ones claimed
 - **THEN** they are rejected and the earlier tests stay
@@ -55,7 +59,7 @@ When a rejection lists tests, the factory SHALL give them to the tester in a dir
 - **THEN** the run stops for a person with the requests, and the tester is not run
 
 ### Requirement: Tests are sent back once per task
-Each request round SHALL count against the task's retry limit. A second rejection with a test request on the same task SHALL stop the run for a person.
+Each request round SHALL count against the task's retry limit. The run SHALL remember it across an interruption, until a person approves a retry. A second rejection with a test request on the same task SHALL stop the run for a person.
 
 #### Scenario: Second request
 - **WHEN** the reviewer asks for tests again after the tester has revised them

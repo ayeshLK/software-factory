@@ -37,6 +37,8 @@ export const TaskRecordSchema = z.object({
   dependsOn: z.array(z.string()).default([]),
   status: TaskStatus,
   attempts: z.number().int().nonnegative(),
+  /** A review has already sent this task's tests back to the tester. A person's approval clears it. */
+  testsReturned: z.literal(true).optional(),
 });
 export type TaskRecord = z.infer<typeof TaskRecordSchema>;
 
@@ -73,6 +75,7 @@ const FollowUpSchema = z.object({
     commentIds: z.array(z.string()).optional(),
     roundLimit: z.literal(true).optional(),
     reviewConcerns: z.array(z.string()).optional(),
+    testsReturned: z.literal(true).optional(),
     merge: z.object({
       head: z.string(),
       base: z.string(),

@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import type { HarnessAdapter, Privilege, StepResult } from "../harness/types.js";
 import { canRetry, stepTimeBreach, escalateRetries, evaluateBudgets, recordCall, stepAllowance, stopOnBreach, type BudgetBreach } from "../run/budgets.js";
@@ -37,6 +37,7 @@ import { assemble } from "../prompts/assemble.js";
 import type { PromptKey } from "../prompts/core.js";
 import { builtInPromptSet, type PromptSet } from "../prompts/load.js";
 import { classifyRed, copyTests, freezeTests, installFile, interfaceProblems, testsChangedSince, unsafeTests, type AcceptedTests } from "./parallel.js";
+import { sessionPaths } from "../harness/boundary.js";
 import { parseVerdict, type TestRequest } from "./verdict.js";
 
 export interface RoleAgent {
@@ -243,7 +244,18 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
 
   // ── Tests a review asked for: only the tester writes them, and still without sight of the implementation ──
   let testRequest: TestRequest[] | undefined;
-  let testRequestSent = false;
+  /** Kept with the run, so that a resumed run cannot start a second round. */
+  const testsReturned = () => {
+    const run = store.load(runId);
+    return (run.followUp?.active ?? run.tasks.find((t) => t.id === id))?.testsReturned === true;
+  };
+  const markTestsReturned = () => {
+    const run = store.load(runId);
+    const followUp = run.followUp;
+    store.save(followUp?.active
+      ? { ...run, followUp: { ...followUp, active: { ...followUp.active, testsReturned: true } } }
+      : { ...run, tasks: run.tasks.map((t) => (t.id === id ? { ...t, testsReturned: true as const } : t)) });
+  };
   /** Concerns the factory adds to the reviewer's: requests it would not pass on. */
   const ownConcerns: string[] = [];
 
@@ -258,7 +270,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       const before = freezeTests(ws.path, acceptance.keys());
       copyTests(dir, before);
       const real = (path: string) => { try { return realpathSync(path); } catch { return path; } };
-      const deny = [await worktreeRoot(ws.repo), join(ws.repo, ".git")].map(real);
+      const deny = [await worktreeRoot(ws.repo), join(ws.repo, ".git"), ...sessionPaths()].map(real);
       const start = await snapshot(dir);
       const files = [...before].filter(([, entry]) => entry !== null).map(([p]) => p);
       const res = await step("tester", "verify", tester, "tester.verify", item.prompts.addTests!(testRequest!, files, testFeedback), registry.privilegeFor("tester", "verify"), attempt, { cwd: dir, denyRead: deny });
@@ -269,11 +281,13 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       if (violations.length > 0) return fail("privilege-tester-verify", `You may only write test files. These changes were rejected: ${violations.map((v) => v.path).join(", ")}`);
       if (!res.ok) return fail("tester-verify-step", `The previous attempt failed: ${res.error}`, res.error ?? "step failed");
       gate("privilege-tester-verify", true, attempt);
+      if (!changed.some((p) => isTestFile(p, rules))) return fail("acceptance-tests-valid", "You changed no test file, so the requested tests are still missing.");
       const paths = [...new Set([...before.keys(), ...changed.filter((p) => isTestFile(p, rules))])];
       const linked = unsafeTests(dir, paths);
       if (linked.length > 0) return fail("acceptance-tests-valid", `test files must be regular files, not links: ${linked.join(", ")}`);
       const claims = readClaims(dir, paths.filter((p) => existsSync(join(dir, p))));
-      const earlier = readClaims(ws.path, files.filter((p) => existsSync(join(ws.path, p))));
+      // Every file the revision touches counts, including a test from before this task that the tester strengthened.
+      const earlier = readClaims(ws.path, paths.filter((p) => existsSync(join(ws.path, p))));
       const lost = [...earlier.keys()].filter((claim) => !claims.has(claim));
       const problems = [...(await traceTests(claims)).problems, ...(lost.length > 0 ? [`claims your earlier tests had are gone: ${lost.join(", ")}`] : [])];
       if (!gate("acceptance-tests-valid", problems.length === 0, attempt, problems.join("\n"))) { testFeedback = problems.join("\n"); return false; }
@@ -571,7 +585,14 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           throw new StopRun(reason);
         }
         const changedByCoder = prebuilt?.changed ?? changedBetween(beforeCode, await snapshot(ws.path));
-        const violations = findViolations(coderRole, changedByCoder, rules);
+        // Only the tester creates tests: what the coder added is removed, before anything can retry the step, and the
+        // rest of its work is judged as usual. A merge brings the base's own test files, which stay.
+        const added = merge ? [] : changedByCoder.filter((p) => isTestFile(p, rules) && !acceptance.has(p) && !beforeCode.has(p) && lstatSync(join(ws.path, p), { throwIfNoEntry: false }) !== undefined);
+        if (added.length > 0) {
+          await revertPaths(ws, added);
+          gate("coder-tests-removed", true, attempt, "", { removed: added.length, paths: added.join(", ").slice(0, 300) });
+        }
+        const violations = findViolations(coderRole, changedByCoder.filter((p) => !added.includes(p)), rules);
         const tampered = [...acceptance].filter(([p, content]) => readOrNull(ws.path, p) !== content).map(([p]) => p);
         // Existing tests that are not acceptance tests are not the coder's to edit or delete either: if the plan supersedes one, the
         // coder names it and the tester decides. New test files are removed further down.
@@ -595,17 +616,6 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           ].filter(Boolean).join("\n");
           gate("privilege-coder", false, attempt, codeFeedback, { tampered: tampered.length, existingTests: editedExisting.length });
           continue;
-        }
-        // Only the tester creates tests: what the coder added is removed, and the rest of its work is judged as usual.
-        if (!merge) {
-          const added: string[] = [];
-          for (const p of changedByCoder) {
-            if (isTestFile(p, rules) && !acceptance.has(p) && !beforeCode.has(p) && readOrNull(ws.path, p) !== null) added.push(p);
-          }
-          if (added.length > 0) {
-            await revertPaths(ws, added);
-            gate("coder-tests-removed", true, attempt, "", { removed: added.length, paths: added.join(", ").slice(0, 300) });
-          }
         }
         signal?.throwIfAborted();
         if (!coded.ok && !signal?.aborted) { codeFeedback = `The previous attempt failed: ${coded.error}`; gate("coder-step", false, attempt, "the coder step failed", undefined, coded.error ?? "step failed"); continue; }
@@ -707,23 +717,24 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       gate("review", verdict.approve, attempt, "the reviewer asked for changes", { concerns: verdict.concerns.length }, verdict.approve ? undefined : full);
       if (!verdict.approve) {
         // A merge has no tester round, and a follow-up of test requests alone already sends its reviews to the tester.
-        const routed = !merge && !item.skipCoder && item.prompts.addTests !== undefined;
+        const routed = !merge && item.prompts.addTests !== undefined;
         const refs = new Set(item.testRefs ?? []);
         const grounded = routed ? asked.filter((r) => refs.has(r.for.replace(/^\[tester\]\s*/i, ""))) : [];
         if (routed) ownConcerns.push(...asked.filter((r) => !grounded.includes(r)).map((r) => `A test the reviewer asked for rests on nothing in the spec and was not written: ${r.assert}`));
         const comments = routed ? verdict.comments : full;
         if (grounded.length > 0) {
-          if (testRequestSent) stopForTests("the reviewer asked for tests again after the tester revised them", grounded);
+          if (testsReturned()) stopForTests("the reviewer asked for tests again after the tester revised them", grounded);
           if (!(await tester.adapter.canDenyRead?.())) stopForTests("the tester cannot be kept from the implementation, so a person must add the requested tests", grounded);
           testRequest = grounded;
-          testRequestSent = true;
+          markTestsReturned();
         } else if (routed && asked.length > 0 && !comments) {
           codeFeedback = undefined;
           gate("review-verdict", false, attempt, "the review asked only for tests that rest on nothing in the spec");
           continue;
         }
         codeFeedback = grounded.length > 0 && !comments ? undefined : `REVIEWER FEEDBACK:\n${comments || "(no comments)"}`;
-        if (item.skipCoder && !merge) {
+        // With no coder step, what is left to fix is the tester's; a request alone is handled by the tester's copy.
+        if (item.skipCoder && !merge && !(testRequest && codeFeedback === undefined)) {
           needsTests = true;
           testFeedback = codeFeedback;
         }
