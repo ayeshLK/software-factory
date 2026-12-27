@@ -12,13 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 // Tests start real git and node processes; the 5 second default is too tight when the whole suite runs in parallel.
-// Worktrees go to the per-user data directory; tests get a throwaway one so they never touch the real one.
+// The global setup gives each run one temp folder, with a throwaway user data directory (where worktrees go) so tests
+// never touch the real one. Removing the folder can take longer than the default teardown timeout.
 export default defineConfig({
-  test: { testTimeout: 60_000, hookTimeout: 60_000, env: { XDG_DATA_HOME: mkdtempSync(join(tmpdir(), "factory-data-")) } },
+  test: {
+    testTimeout: 60_000,
+    hookTimeout: 60_000,
+    teardownTimeout: 60_000,
+    globalSetup: [fileURLToPath(new URL("./test/support/global-setup.ts", import.meta.url))],
+  },
 });

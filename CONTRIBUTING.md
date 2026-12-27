@@ -29,6 +29,8 @@ npm run ci   # build, typecheck, lint, test, license headers, dependency license
 
 Every source file carries the Apache-2.0 license header; `npm run license:fix` adds it.
 
+A test run puts its temporary files in one `software-factory-tests-*` folder in the system temp directory and removes it when the run ends. Set `SOFTWARE_FACTORY_KEEP_TEST_TMP=1` to keep a test run's temporary folder; the run prints its path.
+
 ## Pull requests
 
 Pull request titles must be conventional commit titles (`feat: ...`, `fix(cli): ...`, `docs: ...`). Merges are squash-only, and the title decides the next version, so choose the type with care: `feat` and `fix` release, `docs`, `ci`, `chore` and `test` do not. See [RELEASING.md](RELEASING.md) for how releases are made.
