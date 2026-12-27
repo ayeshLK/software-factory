@@ -25,7 +25,7 @@ export function expandRole(name: string): PromptKey[] {
 }
 
 /** Everything an agent in this role would be given, with layer boundaries. Run input appears as a placeholder. */
-export function showPrompt(set: PromptSet, name: string, options: Pick<AssembleInput, "harness" | "model" | "mode" | "ui"> = {}): string {
+export function showPrompt(set: PromptSet, name: string, options: Pick<AssembleInput, "harness" | "model" | "mode" | "ui" | "stepLimitMs"> = {}): string {
   return expandRole(name)
     .map((key) => {
       const a = assemble(set, key, {
@@ -33,6 +33,7 @@ export function showPrompt(set: PromptSet, name: string, options: Pick<AssembleI
         model: options.model,
         mode: options.mode ?? (options.ui ? "interactive" : "headless"),
         ui: options.ui,
+        stepLimitMs: options.stepLimitMs,
         runInput: "<run input: the plan, the task, and any feedback or diff for this step>",
       });
       const notes = a.customizations.length ? `\nCustomizations in effect:\n${a.customizations.map((c) => `  - ${c}`).join("\n")}\n` : "";

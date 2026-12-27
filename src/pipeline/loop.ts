@@ -173,7 +173,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       throw new StopRun(breach.message);
     }
     const built = assemble(prompts, key, {
-      harness: agent.adapter.name, model: agent.model, runInput,
+      harness: agent.adapter.name, model: agent.model, runInput, stepLimitMs: budgets.maxStepMs,
       followUp: run.followUp?.active ? { testsFirst: item.testsFirst } : undefined,
       values: { base_branch: ws.baseBranch, verification_commands: pinnedForPrompt },
     });
