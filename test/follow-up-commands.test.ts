@@ -68,6 +68,10 @@ async function withRound(comments: PullRequestComment[], decisions: object[]) {
   const w = await world({ config: CONFIG });
   const flag = breakableTest();
   onTestFinished(flag.cleanup);
+  put(w.repo, "test/zz-flag.test.js", flag.source); // passes until the round's review breaks it
+  await sh(w.repo, ["add", "test/zz-flag.test.js"]);
+  await sh(w.repo, ["commit", "-qm", "A check the test can break"]);
+  await sh(w.repo, ["push", "-q", "origin", "main"]);
   const d = await shipped(w);
   const { branch, path: worktree } = d.run.workspace!;
   const replies: string[] = [];
@@ -92,7 +96,6 @@ async function withRound(comments: PullRequestComment[], decisions: object[]) {
       run: async (req: StepRequest) => {
         agentSteps++;
         writeFileSync(join(req.cwd, "lib.js"), `${readFileSync(join(req.cwd, "lib.js"), "utf8")}// tidied\n`);
-        put(req.cwd, "test/zz-flag.test.js", flag.source);
         return done("codex", "implemented");
       },
     },

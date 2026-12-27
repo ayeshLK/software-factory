@@ -262,14 +262,19 @@ describe("shared build loop: an aborted step", () => {
 
   it("scenario: stopping-and-restarting-the-watcher-loses-nothing/stopped-during-a-round - stops a running pinned command", async () => {
     const t = await setup();
-    const start = await shipped(t);
+    await shipped(t);
+    // Committed beforehand, as the coder may not create test files: it hangs once the coder leaves the flag behind.
+    write(t.ws.path, "test/hang.test.js", `require("node:test")("hang", () => require("node:fs").existsSync("hang.flag") ? new Promise((done) => setTimeout(done, 45000)) : undefined);\n`);
+    await sh(t.ws.path, ["add", "test/hang.test.js"]);
+    await sh(t.ws.path, ["commit", "-qm", "a check that can hang"]);
+    const start = await head(t);
     const w = work(t, RENAME);
     const before = t.run().state;
     const stop = new AbortController();
     const a = agents({
       code: (_n, ws) => {
         // makes `node --test` hang far longer than the abort takes
-        write(ws, "test/hang.test.js", `require("node:test")("hang", () => new Promise((done) => setTimeout(done, 45000)));\n`);
+        write(ws, "hang.flag", "");
         setTimeout(() => stop.abort(), 1500);
       },
       review: () => APPROVE,

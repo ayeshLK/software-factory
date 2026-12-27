@@ -32,7 +32,7 @@ export function buildFollowUp(input: WorkItemInput, plan: Plan, requests: readon
     editTests,
     skipCoder: requests.every(({ kind }) => kind === "test"),
     claimsRequired: false,
-    testRefs: requests.flatMap((r) => [r.request, r.commentId]),
+    testRefs: requests.map((r) => r.request),
     prompts: {
       addTests: (asked, files, feedback) => testRequestPrompt(`PHASE: VERIFY\n${context}\n\nRESTATED REQUESTS:\n${restatements}${feedbackSection(feedback)}`, asked, files),
       verify: (feedback) => `PHASE: VERIFY\n${context}\n\nFor behavior requests, write a failing acceptance test. For test requests, make the requested test edits. Leave other requests to the coder.\nRESTATED REQUESTS:\n${restatements}${feedbackSection(feedback)}`,

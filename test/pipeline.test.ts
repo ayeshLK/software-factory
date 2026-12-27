@@ -450,7 +450,8 @@ describe("final traceability and verdicts", () => {
   });
 
   it("parses the reviewer's verdict and reports why an unusable one is unusable", () => {
-    expect(parseVerdict('Sure.\n{"approve": false, "comments": "fix x", "concerns": ["a", 3]}')).toEqual({ approve: false, comments: "fix x", concerns: ["a"] });
+    expect(parseVerdict('Sure.\n{"approve": false, "comments": "fix x", "concerns": ["a", 3]}')).toEqual({ approve: false, comments: "fix x", concerns: ["a"], tests: [] });
+    expect(parseVerdict('{"approve": false, "tests": [{"for": " a/b ", "assert": "it is 2"}, {"for": "a/b"}, 3]}')).toMatchObject({ tests: [{ for: "a/b", assert: "it is 2" }] });
     expect(parseVerdict("no json")).toContain("no JSON");
     expect(parseVerdict('{"approve": "yes"}')).toContain("boolean");
     expect(parseVerdict("{oops}")).toContain("parsed");

@@ -600,7 +600,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         if (!merge) {
           const added: string[] = [];
           for (const p of changedByCoder) {
-            if (isTestFile(p, rules) && !acceptance.has(p) && !beforeCode.has(p) && !(await existsInCommit(ws.path, p)) && readOrNull(ws.path, p) !== null) added.push(p);
+            if (isTestFile(p, rules) && !acceptance.has(p) && !beforeCode.has(p) && readOrNull(ws.path, p) !== null) added.push(p);
           }
           if (added.length > 0) {
             await revertPaths(ws, added);

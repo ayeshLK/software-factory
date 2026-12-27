@@ -97,7 +97,7 @@ describe("layered assembly", () => {
     const s = builtInPromptSet();
     const review = assemble(s, "reviewer.review", { runInput: "" }).layers[0]!.text;
     expect(review).toContain('"approve": true|false');
-    expect(assemble(s, "coder", { runInput: "" }).layers[0]!.text).toContain("scenario: <id>");
+    expect(assemble(s, "tester.verify", { runInput: "" }).layers[0]!.text).toContain("scenario: <id>");
     expect(assemble(s, "planner.builtin", { runInput: "", mode: "headless" }).layers[0]!.text).toContain('{"change": "<name>"}');
     expect(assemble(s, "planner.builtin", { runInput: "", mode: "interactive" }).layers[0]!.text).toContain("one focused question at a time");
   });
