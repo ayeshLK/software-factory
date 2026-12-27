@@ -144,6 +144,12 @@ Indented lines under a task give a direction to one role:
 
 The coder is given the task line and the `[coder]` lines, the tester the task line and the `[tester]` lines, and the reviewer all of them. Write one direction per line. Required behavior belongs in scenarios or the task line, where both roles see it. The plan summary you approve shows the tagged lines. A tagged line with any other tag, one that is not indented under a task, or one whose text wraps onto the next line is rejected. The reviewer is also given the plan's `design.md` and is held to it.
 
+### Who writes tests
+
+Only the tester creates, changes or deletes tests. A test file the coder creates is removed, and a change to an existing test is undone and fails the attempt.
+
+When the reviewer finds a test missing or too weak, it asks the tester, not the coder. Each request names the scenario, `[tester]` line or follow-up request it tests; a request that names none is not passed on. The tester works in a private copy that cannot read the implementation, and sees the requests but not the diff or the review comments. This happens once per task: a second request stops the run for you, as does a harness that cannot restrict reads.
+
 ### Declaring an interface
 
 A task line can end with `(interface: src/slug.ts exports slugify, truncate; src/text.ts exports words)`: the files the task creates or changes and the names they export, with names only and no signatures. The planner writes it for tasks that add something other code or tests import. Both the tester and the coder see it and are told to use exactly those paths and names, and the plan gate shows it under the task. A marker on a `(verify-only)` task or one with an entry that has no path or no name is rejected. To drop a marker, edit `tasks.md` at the plan gate before approving.

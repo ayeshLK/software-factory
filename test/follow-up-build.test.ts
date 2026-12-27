@@ -44,8 +44,10 @@ interface Step { phase: Phase; req: StepRequest }
 interface Agents {
   verify?: (n: number, cwd: string) => void;
   code?: (n: number, cwd: string) => void;
-  /** Return the reason for rejecting, or nothing to approve. */
-  review?: (n: number) => string | void;
+  /** Return the reason for rejecting, or the tests asked for, or nothing to approve. */
+  review?: (n: number) => string | { for: string; assert: string }[] | void;
+  /** Comments that come with a list of tests. */
+  comments?: string;
 }
 
 const read = (cwd: string, rel: string) => readFileSync(join(cwd, rel), "utf8");
@@ -86,6 +88,7 @@ async function reviewed(comments: PullRequestComment[], decisions: object[], age
   const adapters = {
     claude: {
       ...base.adapters!.claude,
+      canDenyRead: async () => true,
       run: async (req: StepRequest) => {
         const phase: Phase = req.system.includes(coreLayer("reviewer.triage" as PromptKey)) ? "triage" : req.privilege === "read-only" ? "review" : "verify";
         steps.push({ phase, req });
@@ -96,7 +99,8 @@ async function reviewed(comments: PullRequestComment[], decisions: object[], age
         }
         pushedAtReview.push(await pushed());
         const rejection = agents.review?.(count("review"));
-        return done("claude", JSON.stringify({ approve: !rejection, comments: rejection ?? "", concerns: [] }));
+        const tests = Array.isArray(rejection) ? rejection : [];
+        return done("claude", JSON.stringify({ approve: !rejection, comments: typeof rejection === "string" ? rejection : rejection ? agents.comments ?? "" : "", tests, concerns: [] }));
       },
     },
     codex: {
@@ -155,6 +159,45 @@ describe("an accepted behavior change is built test first", () => {
     expect(await d.newCommits()).toBe(1); // one commit for the round
     expect(await d.committed()).toEqual(["lib.js", "test/shout.test.js"]);
     expect(await sh(d.worktree, ["status", "--porcelain"])).toBe("");
+  });
+
+  it("scenario: a-test-request-must-rest-on-the-spec/request-with-no-basis-in-the-spec - a follow-up's tester gets a test asked for against a restated request", async () => {
+    const stronger = `${SHOUT_TEST}test("shout more", () => { assert.strictEqual(require("../lib.js").shout("ab"), "AB"); });\n`;
+    const d = await reviewed(ONE, [fix("IC_one", "behavior", SHOUT_REQUEST)], {
+      verify: (n, cwd) => writeFileSync(join(cwd, "test/shout.test.js"), n === 1 ? SHOUT_TEST : stronger),
+      code: (_n, cwd) => addShout(cwd),
+      review: (n) => (n === 1 ? [{ for: SHOUT_REQUEST, assert: "two letters are upper-cased" }] : undefined),
+    });
+
+    const after = await d.round();
+
+    expect(after.state).toBe("done");
+    expect(d.phases()).toEqual(["triage", "verify", "code", "review", "verify", "review"]);
+    expect(d.prompts("verify")[1]).toContain("two letters are upper-cased");
+    expect(read(d.worktree, "test/shout.test.js")).toBe(stronger);
+  });
+
+  it("scenario: a-test-request-must-rest-on-the-spec/request-with-no-basis-in-the-spec - a round of test requests alone takes the same guarded route", async () => {
+    const request = "Also check that f1 returns a number.";
+    const first = `require("node:test")("number", () => require("node:assert").strictEqual(typeof require("../lib.js").f1(), "number"));\n`;
+    const d = await reviewed(ONE, [fix("IC_one", "test", request)], {
+      verify: (n, cwd) => writeFileSync(join(cwd, "test/number.test.js"), `${first}// version ${Math.min(n, 2)}\n`),
+      review: (n) => (n === 1 ? [{ for: request, assert: "f1 returns a whole number" }, { for: "made up", assert: "not to be passed on" }] : undefined),
+      comments: "REVIEW-COMMENT",
+    });
+
+    const after = await d.round();
+
+    expect(after.state).toBe("done");
+    // The request first, in the private copy; then the comment, to the ordinary tester step.
+    expect(d.phases()).toEqual(["triage", "verify", "review", "verify", "verify", "review"]);
+    expect(d.prompts("verify")[2]).toContain("REVIEW-COMMENT");
+    const second = d.steps.filter((s) => s.phase === "verify")[1]!.req;
+    expect(second.cwd).not.toBe(d.worktree);
+    expect(second.denyRead?.length).toBeGreaterThan(0);
+    expect(second.prompt).toContain("f1 returns a whole number");
+    expect(second.prompt).not.toContain("not to be passed on");
+    expect(second.prompt).not.toContain("REVIEW-COMMENT");
   });
 
   it("scenario: fixes-go-through-the-coder-reviewer-loop/behavior-change - a test that passes before the coder is not accepted", async () => {

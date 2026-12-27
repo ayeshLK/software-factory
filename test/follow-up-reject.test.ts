@@ -39,7 +39,8 @@ async function waitingRound(makeFix: boolean) {
   // Make a human commit outside the run worktree and push it to the pull request branch.
   await sh(w.repo, ["switch", "-qc", "human-update", branch]);
   put(w.repo, "human.txt", "a person's change\n");
-  await sh(w.repo, ["add", "human.txt"]);
+  put(w.repo, "test/zz-flag.test.js", flag.source); // passes until the round's review breaks it
+  await sh(w.repo, ["add", "human.txt", "test/zz-flag.test.js"]);
   await sh(w.repo, ["commit", "-qm", "Human update"]);
   const pushed = await sh(w.repo, ["rev-parse", "HEAD"]);
   await sh(w.repo, ["push", "-q", "origin", `HEAD:refs/heads/${branch}`]);
@@ -80,7 +81,6 @@ async function waitingRound(makeFix: boolean) {
         run: async (request) => {
           const result = await codex.run(request);
           put(request.cwd, "round.js", "// round changes\n");
-          put(request.cwd, "test/zz-flag.test.js", flag.source);
           return result;
         },
       },

@@ -14,7 +14,7 @@
 
 
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { runCommand } from "../platform/index.js";
@@ -39,6 +39,17 @@ export async function readBoundaryGaps(harness: Harness): Promise<string[]> {
     if (r.code !== 0) missing.push(`${bin} is not installed`);
   }
   return missing;
+}
+
+/**
+ * Where the harnesses keep saved sessions. A review's prompt, with the diff, is in them, so a step that must not see the
+ * implementation is denied these too. Only paths that exist are returned: a sandbox cannot deny what is not there.
+ */
+export function sessionPaths(env: NodeJS.ProcessEnv = process.env): string[] {
+  const home = env.HOME || homedir();
+  const claude = env.CLAUDE_CONFIG_DIR || join(home, ".claude");
+  const codex = codexHome(env, home);
+  return [join(claude, "projects"), join(claude, "history.jsonl"), join(codex, "sessions"), join(codex, "history.jsonl")].filter((path) => existsSync(path));
 }
 
 /** Claude Code: a deny rule stops its file tools, and the sandbox stops the commands it starts. Both are needed. */

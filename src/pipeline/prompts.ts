@@ -57,6 +57,12 @@ export function verifyPrompt(plan: Plan, task: PlanTask, feedback?: string): str
   return `PHASE: VERIFY\n${planContext(plan, task, "tester")}\n\nWrite the acceptance tests for this task's scenarios.${section("SCENARIOS THIS TASK MUST PROVE", coverage)}${section("YOUR PREVIOUS TESTS WERE REJECTED", feedback)}`;
 }
 
+/** The tester's input when the reviewer asked for tests. It holds the plan and the requests, never the diff. */
+export function testRequestPrompt(base: string, requests: readonly { for: string; assert: string }[], testFiles: readonly string[]): string {
+  const asked = requests.map((r) => `- for ${r.for}: ${r.assert}`).join("\n");
+  return `${base}\n\nYOUR ACCEPTED TESTS ARE IN THIS COPY: ${testFiles.join(", ") || "none"}\nA review found tests missing or weak. Add or strengthen the tests below, and keep every scenario claim and assertion the tests already have:\n${asked}`;
+}
+
 export function supersedePrompt(plan: Plan, task: PlanTask, paths: readonly string[]): string {
   return `PHASE: SUPERSEDE\n${planContext(plan, task, "tester")}\n\nThe implementation for this task now exists. The coder says these existing tests check behavior this plan removes or changes: ${paths.join(", ")}.\nFor each one decide: if the plan removes or changes the behavior it checks, update the test to the new behavior or delete it, and remove the claims of the scenarios the plan removes or replaces, keeping every other scenario claim the file already has. If it still describes behavior the plan keeps, leave it exactly as it is. Change nothing else.`;
 }
@@ -71,5 +77,6 @@ export function codePrompt(plan: Plan, task: PlanTask, acceptanceFiles: readonly
 }
 
 export function reviewPrompt(plan: Plan, task: PlanTask, diff: string): string {
-  return `PHASE: REVIEW\n${planContext(plan, task)}${designSection(plan)}\n\nDIFF:\n${diff}`;
+  const covered = coveredScenarios(plan, task);
+  return `PHASE: REVIEW\n${planContext(plan, task)}${section("SCENARIOS THIS TASK COVERS", covered.map((id) => `- ${id}`).join("\n"))}${designSection(plan)}\n\nDIFF:\n${diff}`;
 }

@@ -233,17 +233,16 @@ describe("run: request to pull request", () => {
   // scenario: a-block-on-unclaimed-scenarios-explains-the-fix/unclaimed-scenario-at-the-ship-gate, a-block-on-unclaimed-scenarios-explains-the-fix/blocked-for-another-reason
   it("explains how to claim unclaimed scenarios when the final checks block for them, and only then", async () => {
     const w = await world();
-    // The three tasks run this test five times and the final checks run it a sixth, so only they see it fail and the
+    // The three tasks run this test six times and the final checks run it a seventh, so only they see it fail and the
     // run waits at shipping.
-    const flag = countedTest(5);
+    const flag = countedTest(6);
     onTestFinished(flag.cleanup);
-    const coder = w.env().adapters!.codex;
-    const original = coder.run.bind(coder);
-    coder.run = async (req) => {
-      const r = await original(req);
-      if (req.prompt.includes("task 1.1") || req.prompt.includes("TASK 1.1")) writeFileSync(join(req.cwd, "test/zz-count.test.js"), flag.source);
-      return r;
-    };
+    // In the repository from the start: the coder may not create test files.
+    mkdirSync(join(w.repo, "test"), { recursive: true });
+    mkdirSync(join(w.repo, "test"), { recursive: true });
+    writeFileSync(join(w.repo, "test/zz-count.test.js"), flag.source);
+    await sh(w.repo, ["add", "test/zz-count.test.js"]);
+    await sh(w.repo, ["commit", "-qm", "a check that counts its runs"]);
     await main(["run", "add a slugify helper"], w.env()).catch(() => 1);
     const store = await storeOf(w);
     const id = await lastRun(w);
