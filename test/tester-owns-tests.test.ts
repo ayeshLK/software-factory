@@ -19,6 +19,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import type { StepRequest } from "../src/harness/types.js";
 import { coreLayer } from "../src/prompts/core.js";
 import { agents, APPROVE, GOOD_IMPL, GOOD_TEST, SCEN, setup, write, type Scripts } from "./support/pipeline.js";
+import { sh } from "./support/git.js";
 
 const SCENARIO = SCEN.split(", ")[0]!;
 const ASKED = "an empty string gives an empty slug";
@@ -112,7 +113,7 @@ describe("tests a review asks for", () => {
   it("does not pass on a request that rests on nothing in the spec, and records it as a concern", async () => {
     const t = await run({ verify: tester([]), review: (n) => (n === 1 ? reject([request("made-up", "uses a map")], COMMENT) : APPROVE) });
     expect(t.a.counts).toEqual({ verify: 1, code: 2, review: 2 });
-    expect(t.events().find((e) => e.type === "task.done")?.data?.concerns).toContain("uses a map");
+    expect(t.events().find((e) => e.type === "task.done")?.data?.concerns).toContain("1 test request(s)");
   });
 
   // scenario: a-test-request-must-rest-on-the-spec/nothing-left-to-act-on
@@ -182,6 +183,41 @@ describe("review findings on the return path", () => {
     const t = await run({ verify: tester([], () => undefined), review: (n) => (n === 1 ? reject([request()]) : APPROVE) });
     expect(t.outcome.status).toBe("escalated");
     expect(t.a.counts.review).toBe(1);
+  });
+
+  it("fails the attempt and restores an existing test the coder renames in the index", async () => {
+    const t = await setup({ maxRetriesPerTask: 4 });
+    write(t.ws.path, "test/old.test.js", `require("node:test")("old", () => {});\n`);
+    await sh(t.ws.path, ["add", "test/old.test.js"]);
+    await sh(t.ws.path, ["commit", "-qm", "an earlier test"]);
+    const a = agents({
+      verify: tester([]),
+      code: (_n, ws) => write(ws, "slug.js", GOOD_IMPL),
+      review: () => APPROVE,
+    });
+    // The stubs cannot wait, so the coder's `git mv` is done around its step.
+    const run = a.coder.adapter.run.bind(a.coder.adapter);
+    let renamed = false;
+    a.coder.adapter.run = async (req) => {
+      const result = await run(req);
+      if (!renamed) await sh(req.cwd, ["mv", "test/old.test.js", "test/new.test.js"]);
+      renamed = true;
+      return result;
+    };
+    expect(await t.go(a)).toMatchObject({ status: "done", attempts: 2 });
+    expect(existsSync(join(t.ws.path, "test/old.test.js"))).toBe(true);
+    expect(existsSync(join(t.ws.path, "test/new.test.js"))).toBe(false);
+  });
+
+  it("keeps the words of a request it drops out of the trace", async () => {
+    const t = await run({ verify: tester([]), review: (n) => (n === 1 ? reject([request("made-up", "SECRET-LINE")], COMMENT) : APPROVE) });
+    expect(JSON.stringify(t.events())).not.toContain("SECRET-LINE");
+  });
+
+  it("treats a rejection that says nothing as unusable", async () => {
+    const t = await run({ verify: tester([]), review: (n) => (n === 1 ? reject([], "  ") : APPROVE) });
+    expect(t.gates("review-verdict")).toContain(false);
+    expect(t.a.prompts.code![1]).not.toContain("REVIEWER FEEDBACK");
   });
 
   it("remembers with the run that the tests were sent back", async () => {

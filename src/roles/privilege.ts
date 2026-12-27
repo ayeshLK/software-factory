@@ -73,15 +73,22 @@ export async function snapshot(cwd: string): Promise<Snapshot> {
   if (r.code !== 0) throw new Error(`git status failed in ${cwd}: ${r.stderr.trim()}`);
   const parts = r.stdout.split("\0").filter(Boolean);
   const snap: Snapshot = new Map();
-  for (let i = 0; i < parts.length; i++) {
-    const entry = parts[i]!;
-    const status = entry.slice(0, 2);
-    const path = entry.slice(3);
-    if (status[0] === "R" || status[0] === "C") i++; // the next entry is the original path
+  const record = (path: string) => {
     const file = join(cwd, path);
     const stat = lstatSync(file, { throwIfNoEntry: false });
     const content = stat?.isSymbolicLink() ? readlinkSync(file) : stat?.isFile() ? readFileSync(file) : "";
     snap.set(path, stat ? `${stat.mode}:${createHash("sha256").update(content).digest("hex")}` : "<deleted>");
+  };
+  for (let i = 0; i < parts.length; i++) {
+    const entry = parts[i]!;
+    const status = entry.slice(0, 2);
+    const path = entry.slice(3);
+    record(path);
+    // The next entry of a rename or copy is the original path. A renamed file is gone from there, which is a change too.
+    if (status[0] === "R" || status[0] === "C") {
+      const original = parts[++i];
+      if (status[0] === "R" && original && !snap.has(original)) record(original);
+    }
   }
   return snap;
 }

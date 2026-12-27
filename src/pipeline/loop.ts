@@ -14,7 +14,7 @@
 
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, lstatSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { HarnessAdapter, Privilege, StepResult } from "../harness/types.js";
 import { canRetry, stepTimeBreach, escalateRetries, evaluateBudgets, recordCall, stepAllowance, stopOnBreach, type BudgetBreach } from "../run/budgets.js";
 import { transition } from "../run/state.js";
@@ -270,7 +270,9 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       const before = freezeTests(ws.path, acceptance.keys());
       copyTests(dir, before);
       const real = (path: string) => { try { return realpathSync(path); } catch { return path; } };
-      const deny = [await worktreeRoot(ws.repo), join(ws.repo, ".git"), ...sessionPaths()].map(real);
+      // In a linked worktree `.git` is only a pointer: the evidence and staged objects are in the common directory.
+      const common = resolve(ws.repo, (await git(ws.repo, ["rev-parse", "--git-common-dir"])).trim());
+      const deny = [...new Set([await worktreeRoot(ws.repo), join(ws.repo, ".git"), common, ...sessionPaths()].map(real))];
       const start = await snapshot(dir);
       const files = [...before].filter(([, entry]) => entry !== null).map(([p]) => p);
       const res = await step("tester", "verify", tester, "tester.verify", item.prompts.addTests!(testRequest!, files, testFeedback), registry.privilegeFor("tester", "verify"), attempt, { cwd: dir, denyRead: deny });
@@ -720,21 +722,24 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         const routed = !merge && item.prompts.addTests !== undefined;
         const refs = new Set(item.testRefs ?? []);
         const grounded = routed ? asked.filter((r) => refs.has(r.for.replace(/^\[tester\]\s*/i, ""))) : [];
-        if (routed) ownConcerns.push(...asked.filter((r) => !grounded.includes(r)).map((r) => `A test the reviewer asked for rests on nothing in the spec and was not written: ${r.assert}`));
+        // The request's own words may quote the diff, so they stay in the evidence and out of the trace.
+        const dropped = routed ? asked.length - grounded.length : 0;
+        if (dropped > 0) ownConcerns.push(`${dropped} test request(s) from the reviewer named nothing in the spec and were not written; see the review evidence of attempt ${attempt}.`);
         const comments = routed ? verdict.comments : full;
         if (grounded.length > 0) {
           if (testsReturned()) stopForTests("the reviewer asked for tests again after the tester revised them", grounded);
           if (!(await tester.adapter.canDenyRead?.())) stopForTests("the tester cannot be kept from the implementation, so a person must add the requested tests", grounded);
           testRequest = grounded;
           markTestsReturned();
-        } else if (routed && asked.length > 0 && !comments) {
+          testFeedback = undefined; // the returning tester gets the requests, never the review's comments
+        } else if (routed && !comments.trim()) {
           codeFeedback = undefined;
-          gate("review-verdict", false, attempt, "the review asked only for tests that rest on nothing in the spec");
+          gate("review-verdict", false, attempt, "the rejection gave no comment and no test that rests on the spec");
           continue;
         }
         codeFeedback = grounded.length > 0 && !comments ? undefined : `REVIEWER FEEDBACK:\n${comments || "(no comments)"}`;
         // With no coder step, what is left to fix is the tester's; a request alone is handled by the tester's copy.
-        if (item.skipCoder && !merge && !(testRequest && codeFeedback === undefined)) {
+        if (item.skipCoder && !merge && !testRequest) {
           needsTests = true;
           testFeedback = codeFeedback;
         }

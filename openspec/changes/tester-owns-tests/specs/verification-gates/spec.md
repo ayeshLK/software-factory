@@ -32,7 +32,7 @@ The factory SHALL accept a test request only when it names a scenario the task c
 - **THEN** the review is treated as unusable
 
 ### Requirement: Requested tests are written without sight of the implementation
-When a rejection lists tests, the factory SHALL give them to the tester in a directory cut from the task's starting commit plus the accepted tests, with reading the worktree and the harnesses' saved sessions denied. The tester's input SHALL hold the plan, its directions and the requests, never the diff or the reviewer's comments. The result SHALL pass the same test checks, then replace the accepted tests.
+When a rejection lists tests, the factory SHALL give them to the tester in a directory cut from the task's starting commit plus the accepted tests, with reading the worktree, the repository's git directory and the harnesses' saved sessions denied. The tester's input SHALL hold the plan, its directions and the requests, never the diff or the reviewer's comments. The result SHALL pass the same test checks, then replace the accepted tests.
 
 #### Scenario: Tester adds the requested test
 - **WHEN** the reviewer rejects with a test request

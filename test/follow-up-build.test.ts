@@ -46,6 +46,8 @@ interface Agents {
   code?: (n: number, cwd: string) => void;
   /** Return the reason for rejecting, or the tests asked for, or nothing to approve. */
   review?: (n: number) => string | { for: string; assert: string }[] | void;
+  /** Comments that come with a list of tests. */
+  comments?: string;
 }
 
 const read = (cwd: string, rel: string) => readFileSync(join(cwd, rel), "utf8");
@@ -98,7 +100,7 @@ async function reviewed(comments: PullRequestComment[], decisions: object[], age
         pushedAtReview.push(await pushed());
         const rejection = agents.review?.(count("review"));
         const tests = Array.isArray(rejection) ? rejection : [];
-        return done("claude", JSON.stringify({ approve: !rejection, comments: typeof rejection === "string" ? rejection : "", tests, concerns: [] }));
+        return done("claude", JSON.stringify({ approve: !rejection, comments: typeof rejection === "string" ? rejection : rejection ? agents.comments ?? "" : "", tests, concerns: [] }));
       },
     },
     codex: {
@@ -181,6 +183,7 @@ describe("an accepted behavior change is built test first", () => {
     const d = await reviewed(ONE, [fix("IC_one", "test", request)], {
       verify: (n, cwd) => writeFileSync(join(cwd, "test/number.test.js"), n === 1 ? first : `${first}// stronger\n`),
       review: (n) => (n === 1 ? [{ for: request, assert: "f1 returns a whole number" }, { for: "made up", assert: "not to be passed on" }] : undefined),
+      comments: "REVIEW-COMMENT",
     });
 
     const after = await d.round();
@@ -192,6 +195,7 @@ describe("an accepted behavior change is built test first", () => {
     expect(second.denyRead?.length).toBeGreaterThan(0);
     expect(second.prompt).toContain("f1 returns a whole number");
     expect(second.prompt).not.toContain("not to be passed on");
+    expect(second.prompt).not.toContain("REVIEW-COMMENT");
   });
 
   it("scenario: fixes-go-through-the-coder-reviewer-loop/behavior-change - a test that passes before the coder is not accepted", async () => {
