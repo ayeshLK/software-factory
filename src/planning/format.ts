@@ -189,9 +189,11 @@ export function parsePlanDir(changeDir: string): ParsedPlan {
   const tasks = tasksText ? parseTasks(tasksText) : [];
   if (tasks.length === 0) problems.push("tasks.md: no tasks found (expected '- [ ] 1.1 description' lines)");
   for (const task of tasks) {
+    for (const problem of task.noteProblems) problems.push(`tasks.md: task ${task.id}: ${problem}`);
     for (const entry of task.interfaceProblems) {
       problems.push(`tasks.md: task ${task.id} has an unreadable interface entry "${entry}"; write (interface: <path> exports <name>, <name>; <path> exports <name>)`);
     }
+    if (task.verifyOnly && task.coderNotes.length + task.testerNotes.length > 0) problems.push(`tasks.md: verification-only task ${task.id} must remove its [coder] and [tester] lines: no agent works on it`);
     if (task.hasInterfaceMarker && task.verifyOnly) problems.push(`tasks.md: verification-only task ${task.id} must remove its (interface: ...) marker`);
   }
 
@@ -200,7 +202,8 @@ export function parsePlanDir(changeDir: string): ParsedPlan {
     version: 1, name, purpose, requirements, removed, risk, verificationCommands, assumptions,
     ...(setupCommands.length === 1 ? { setupCommand: setupCommands[0] } : {}),
     ...(brief === undefined ? {} : { brief }),
-    tasks: tasks.map(({ id, description, dependsOn, covers, hasCoversMarker, interface: taskInterface, verifyOnly }) => ({ id, description, dependsOn, covers, hasCoversMarker, interface: taskInterface, verifyOnly })),
+    ...(design === undefined ? {} : { design }),
+    tasks: tasks.map(({ id, description, dependsOn, covers, hasCoversMarker, interface: taskInterface, coderNotes, testerNotes, verifyOnly }) => ({ id, description, dependsOn, covers, hasCoversMarker, interface: taskInterface, coderNotes, testerNotes, verifyOnly })),
   });
   if (!parsed.success) {
     return { problems: parsed.error.issues.map((i) => `${i.path.join(".") || "plan"}: ${i.message}`) };

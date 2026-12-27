@@ -180,6 +180,7 @@ describe("a source file that conflicts with the base is resolved by the coder", 
     expect(d.count("code")).toBe(1);
     expect(d.count("review")).toBe(1);
     expect(d.headAtReview).toEqual([d.headBefore]); // reviewed before it was committed
+    expect(d.steps.find((s) => s.phase === "review")!.req.prompt).toContain("DESIGN (the plan's design.md):");
     await d.expectMerged(after);
     expect(read(d.worktree, "lib.js")).toBe(`${ours}${BASE_LIB}`);
     expect(read(d.worktree, "test/base.test.js")).toBe(BASE_LIB_TEST);

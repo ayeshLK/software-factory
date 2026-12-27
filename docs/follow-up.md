@@ -41,8 +41,8 @@ Set `followUp` in `~/.software-factory/config.json` or the repository's `.softwa
 | `pollMinutes` | `5` | Minutes between checks. |
 | `settleMinutes` | `10` | Minutes to wait after the newest eligible unhandled comment. |
 | `maxRounds` | `3` | Rounds allowed on one pull request before another human approval. |
-| `comments` | `everyone` | Set to `trusted` to accept only people with write access and GitHub App bots. |
+| `comments` | `trusted` | Accepts only people with write access and GitHub App bots. Set to `everyone` to accept anyone who can comment. |
 
 ## Risk from pull request comments
 
-With `everyone`, anyone who can comment can cause agent calls. The factory strips hidden content, limits the text sent to the filter, and restricts later agents to restated requests. The filter is still a model, so an untrusted comment can influence code that runs during verification before final review. The factory provides no sandbox of its own for agents or verification commands. The `trusted` setting reduces exposure by limiting eligible commenters. Those accounts can still post harmful content. [Security policy](../SECURITY.md)
+By default only people with write access and GitHub App bots are considered; comments from others are ignored without a reply. With `everyone`, anyone who can comment can cause agent calls. The factory strips hidden content, limits the text sent to the filter, and restricts later agents to restated requests. The filter is still a model, so an untrusted comment can influence code that runs during verification before final review. The factory provides no sandbox of its own for agents or verification commands. The default, `trusted`, reduces exposure by limiting eligible commenters. Those accounts can still post harmful content. [Security policy](../SECURITY.md)

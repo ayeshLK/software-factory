@@ -19,7 +19,7 @@ import type { Plan } from "../schemas/plan.js";
 import { checkPlanImmutable } from "../verify/approval.js";
 import { discardUncommitted, git } from "../workspace/git.js";
 import { runWorkItem, type WorkItemInput } from "./loop.js";
-import { planContext } from "./prompts.js";
+import { designSection, planContext } from "./prompts.js";
 
 const REVIEW_DIFF_LIMIT = 60_000;
 // A separator by itself is also a valid Markdown or reStructuredText underline.
@@ -135,7 +135,7 @@ export async function mergeFollowUpBase(input: WorkItemInput, loadPlan: () => Pl
       verify: () => "",
       code: () => "",
       supersede: () => "",
-      review: (diff) => `PHASE: REVIEW\n${context}\n\nReview the pending merge of base commit ${base}. Compare the conflict resolutions with both parents.\n${diff}`,
+      review: (diff) => `PHASE: REVIEW\n${context}${designSection(plan)}\n\nReview the pending merge of base commit ${base}. Compare the conflict resolutions with both parents.\n${diff}`,
     },
     merge: {
       snapshot: mergeSnapshot,

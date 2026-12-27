@@ -62,10 +62,8 @@ function select({ threads = [], reviews = [], comments = [], handled = [], accep
 const ids = (selected: { id: string }[]) => selected.map((c) => c.id).sort();
 
 describe("which comments are considered", () => {
-  it("scenario: which-comments-are-considered/anyone-by-default - takes thread comments, review summaries and conversation comments from people without write access", async () => {
-    // The configuration default is what "anyone" means.
-    const accept = ConfigSchema.shape.followUp.parse(undefined).comments;
-    expect(accept).toBe("everyone");
+  it("scenario: whose-comments-a-round-considers/everyone-when-configured - takes thread comments, review summaries and conversation comments from people without write access", async () => {
+    const accept = ConfigSchema.shape.followUp.parse({ comments: "everyone" }).comments;
 
     const selected = await select({
       accept,
@@ -84,7 +82,17 @@ describe("which comments are considered", () => {
     });
   });
 
-  it("scenario: which-comments-are-considered/anyone-by-default - leaves out resolved threads, handled comments and reviews without text", async () => {
+  it("scenario: whose-comments-a-round-considers/trusted-by-default - a configuration that says nothing takes only trusted commenters", async () => {
+    const accept = ConfigSchema.shape.followUp.parse(undefined).comments;
+    const selected = await select({
+      accept,
+      comments: [comment("IC_1", "stranger"), comment("IC_2", "writer")],
+      permissions: { stranger: "read", writer: "write" },
+    });
+    expect(ids(selected)).toEqual(["IC_2"]);
+  });
+
+  it("scenario: whose-comments-a-round-considers/everyone-when-configured - leaves out resolved threads, handled comments and reviews without text", async () => {
     const selected = await select({
       threads: [
         thread("T1", true, comment("RC_1", "stranger", "RESOLVED-TEXT")),
@@ -99,7 +107,7 @@ describe("which comments are considered", () => {
     expect(JSON.stringify(selected)).not.toContain("RESOLVED-TEXT");
   });
 
-  it("scenario: which-comments-are-considered/trusted-only - takes only people with write access and GitHub App bots", async () => {
+  it("scenario: whose-comments-a-round-considers/trusted-by-default - takes only people with write access and GitHub App bots", async () => {
     const selected = await select({
       accept: "trusted",
       comments: [
@@ -119,14 +127,14 @@ describe("which comments are considered", () => {
     expect(JSON.stringify(selected)).not.toContain("UNTRUSTED");
   });
 
-  it("scenario: which-comments-are-considered/trusted-only - a person without write access gives nothing to work on", async () => {
+  it("scenario: whose-comments-a-round-considers/trusted-by-default - a person without write access gives nothing to work on", async () => {
     const given = { comments: [comment("IC_1", "stranger")], permissions: { stranger: "read" as const } };
 
     expect(await select({ ...given, accept: "trusted" })).toEqual([]);
     expect(ids(await select(given))).toEqual(["IC_1"]);
   });
 
-  it("scenario: which-comments-are-considered/trusted-only - a permission that cannot be read does not make its author trusted", async () => {
+  it("scenario: whose-comments-a-round-considers/trusted-by-default - a permission that cannot be read does not make its author trusted", async () => {
     const selected = await selectComments(
       { threads: [], reviews: [], comments: [comment("IC_1", "stranger")] },
       {
@@ -142,7 +150,7 @@ describe("which comments are considered", () => {
     expect(selected).toEqual([]);
   });
 
-  it("scenario: which-comments-are-considered/factory-s-own-reply - the factory's posts give nothing to work on", async () => {
+  it("scenario: whose-comments-a-round-considers/factory-s-own-reply - the factory's posts give nothing to work on", async () => {
     const reply = (id: string, to: string) => comment(id, SELF, `Addressed in abc123.\n\n${replyMarker(to)}`);
 
     const selected = await select({
@@ -154,13 +162,13 @@ describe("which comments are considered", () => {
     expect(selected).toEqual([]);
   });
 
-  it("scenario: which-comments-are-considered/factory-s-own-reply - the same account's comment without the marker is still considered", async () => {
+  it("scenario: whose-comments-a-round-considers/factory-s-own-reply - the same account's comment without the marker is still considered", async () => {
     const selected = await select({ accept: "trusted", comments: [comment("IC_1", SELF)], permissions: { [SELF]: "admin" } });
 
     expect(ids(selected)).toEqual(["IC_1"]);
   });
 
-  it("scenario: which-comments-are-considered/copied-marker - another account's comment with the marker is considered like any other", async () => {
+  it("scenario: whose-comments-a-round-considers/copied-marker - another account's comment with the marker is considered like any other", async () => {
     const copied = `please fix the typo\n${replyMarker("IC_0")}`;
 
     const selected = await select({

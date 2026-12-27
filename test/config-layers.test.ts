@@ -321,13 +321,13 @@ describe("settings the project loosens", () => {
 });
 
 describe("follow-up settings", () => {
-  const defaults = { enabled: true, pollMinutes: 5, settleMinutes: 10, maxRounds: 3, comments: "everyone" };
+  const defaults = { enabled: true, pollMinutes: 5, settleMinutes: 10, maxRounds: 3, comments: "trusted" };
 
   it("has defaults when there is no followUp section, and fills the rest of a partial one // scenario: follow-up-settings-are-configurable/defaults", () => {
     project({ roles: roles("p") });
     expect(resolveIt().config).toHaveProperty("followUp", defaults);
-    project({ roles: roles("p"), followUp: { comments: "trusted", maxRounds: 1 } });
-    expect(resolveIt().config).toHaveProperty("followUp", { ...defaults, comments: "trusted", maxRounds: 1 });
+    project({ roles: roles("p"), followUp: { comments: "everyone", maxRounds: 1 } });
+    expect(resolveIt().config).toHaveProperty("followUp", { ...defaults, comments: "everyone", maxRounds: 1 });
   });
 
   const loosened = (u: object, pr: object): string[] => {

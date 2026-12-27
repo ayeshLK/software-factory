@@ -39,7 +39,7 @@ const FollowUpConfigSchema = z.object({
   pollMinutes: z.number().positive().default(5),
   settleMinutes: z.number().nonnegative().default(10),
   maxRounds: z.number().int().nonnegative().default(3),
-  comments: z.enum(["everyone", "trusted"]).default("everyone"),
+  comments: z.enum(["everyone", "trusted"]).default("trusted"),
 });
 
 /** The longest one agent step may take, unless configured: 10 minutes. */

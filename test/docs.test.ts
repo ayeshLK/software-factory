@@ -134,14 +134,14 @@ describe("follow-up documentation", () => {
     expect(doc).toContain("software-factory reject");
   });
 
-  it("covers the settings // scenario: follow-up-settings-are-configurable/defaults, which-comments-are-considered/anyone-by-default", () => {
+  it("covers the settings // scenario: follow-up-settings-are-configurable/defaults, whose-comments-a-round-considers/everyone-when-configured", () => {
     const doc = guide();
     for (const key of ["followUp", "enabled", "pollMinutes", "settleMinutes", "maxRounds", "comments", "everyone", "trusted"]) {
       expect(doc, key).toMatch(new RegExp(`\\b${key}\\b`));
     }
   });
 
-  it("states the remaining risk of untrusted comments, the trusted setting and the missing sandbox // scenario: which-comments-are-considered/trusted-only", () => {
+  it("states the remaining risk of untrusted comments, the trusted setting and the missing sandbox // scenario: whose-comments-a-round-considers/trusted-by-default", () => {
     const doc = guide();
     expect(doc).toMatch(/untrusted|stranger|anyone/i);
     expect(doc).toMatch(/\brisk/i);
@@ -157,7 +157,7 @@ describe("follow-up documentation", () => {
     expect(readme).toMatch(/\bcomments?\b/i);
   });
 
-  it("is reflected in SECURITY.md: comments on the pull request reach agents, without a sandbox // scenario: comments-are-filtered-before-the-coder-starts/harmful-request, which-comments-are-considered/trusted-only", () => {
+  it("is reflected in SECURITY.md: comments on the pull request reach agents, without a sandbox // scenario: comments-are-filtered-before-the-coder-starts/harmful-request, whose-comments-a-round-considers/trusted-by-default", () => {
     const security = read("SECURITY.md");
     expect(security).toMatch(/\bcomments?\b/i);
     expect(security).toMatch(/pull request/i);

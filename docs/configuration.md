@@ -132,6 +132,18 @@ Every task in a plan goes through the same pipeline: the tester writes tests tha
 
 For the rare task that truly changes nothing, end its line in `tasks.md` with `(verify-only)`, for example `- [ ] 3.1 Confirm the generated docs match the checked-in copy (verify-only)`. The factory then runs no reviewer or coder step for it: the pinned commands decide, a failure waits for a person straight away (no agent could repair it), and the commands may not leave any file changed. The plan summary you approve marks these tasks. The marker does not excuse a task from tests: every scenario in the plan must still be claimed by a test before anything ships. A plan that is already approved cannot be edited, so a run stuck on such a task needs a new plan.
 
+### Directions for one role
+
+Indented lines under a task give a direction to one role:
+
+```
+- [ ] 1.1 Add the time limit to each agent step (covers: step-limit)
+  - [coder] Read the limit once, where the step starts.
+  - [tester] Assert that a step still running at the limit receives SIGKILL.
+```
+
+The coder is given the task line and the `[coder]` lines, the tester the task line and the `[tester]` lines, and the reviewer all of them. Write one direction per line. Required behavior belongs in scenarios or the task line, where both roles see it. The plan summary you approve shows the tagged lines. A tagged line with any other tag, one that is not indented under a task, or one whose text wraps onto the next line is rejected. The reviewer is also given the plan's `design.md` and is held to it.
+
 ### Declaring an interface
 
 A task line can end with `(interface: src/slug.ts exports slugify, truncate; src/text.ts exports words)`: the files the task creates or changes and the names they export, with names only and no signatures. The planner writes it for tasks that add something other code or tests import. Both the tester and the coder see it and are told to use exactly those paths and names, and the plan gate shows it under the task. A marker on a `(verify-only)` task or one with an entry that has no path or no name is rejected. To drop a marker, edit `tasks.md` at the plan gate before approving.
@@ -190,7 +202,7 @@ Set `followUp` in the user or project configuration. Omitted fields inherit the 
 | `pollMinutes` | `5` | Minutes between checks. Use a positive number. |
 | `settleMinutes` | `10` | Minutes to wait after the newest unhandled comment before acting on comments. Use a nonnegative number. |
 | `maxRounds` | `3` | Number of rounds allowed on a pull request before a person must approve more. Use a nonnegative whole number. |
-| `comments` | `everyone` | Accepts comments from everyone. Set to `trusted` to accept only people with write access and GitHub App bots. |
+| `comments` | `trusted` | Accepts only people with write access and GitHub App bots. Set to `everyone` to accept anyone who can comment. |
 
 
 ### After the pull request merges: `archive-plan`
