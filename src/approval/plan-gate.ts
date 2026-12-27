@@ -74,6 +74,8 @@ export function summarizePlan(runPlan: ReturnType<typeof parsePlanDir>["plan"] &
     "Tasks:",
     ...runPlan.tasks.flatMap((t) => [
       `  ${t.id}  ${t.description}${t.dependsOn.length ? `  (after ${t.dependsOn.join(", ")})` : "  (independent)"}${t.verifyOnly ? "  [verify-only: no tests, judged by the pinned commands]" : ""}`,
+      ...t.coderNotes.map((note) => `    [coder] ${note}`),
+      ...t.testerNotes.map((note) => `    [tester] ${note}`),
       ...coveredScenarios(runPlan, t).map((id) => `    Covers ${id}`),
       ...t.interface.map((entry) => `    Interface ${entry.path} exports ${entry.exports.join(", ")}`),
     ]),

@@ -149,6 +149,7 @@ describe("an accepted behavior change is built test first", () => {
     expect(d.prompts("code")[0]).toContain("test/shout.test.js");
     expect(d.prompts("review")[0]).toContain(SHOUT_REQUEST);
     expect(d.prompts("review")[0]).toContain("toUpperCase");
+    expect(d.prompts("review")[0]).not.toContain("DESIGN ("); // a person may ask for a change to a design decision
     expect(after.state).toBe("done");
     expect(after.followUp?.active).toBeUndefined();
     expect(await d.newCommits()).toBe(1); // one commit for the round

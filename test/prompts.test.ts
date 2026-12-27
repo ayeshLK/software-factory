@@ -377,7 +377,8 @@ describe("scope guidance", () => {
     expect(core).toContain("a defect or a security problem");
     expect(core).toContain("does not name");
     expect(core).toContain('"concerns"');
-    expect(core).toMatch(/name the task line, scenario or file/);
+    expect(core).toMatch(/name the task line, scenario, design line or file/);
+    expect(core).toContain("departs from a design decision");
     expect(core).toContain('"approve": true|false');
   });
 

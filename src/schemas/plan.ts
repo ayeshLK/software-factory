@@ -48,6 +48,9 @@ export const PlanTaskSchema = z.object({
   hasCoversMarker: z.literal(true).optional(),
   /** The files this task creates or changes and the names they export. Empty when the task declares none. */
   interface: z.array(z.object({ path: z.string().min(1), exports: z.array(z.string().min(1)).min(1) })).default([]),
+  /** Directions for one role alone. Shared directions stay in the description. */
+  coderNotes: z.array(z.string().min(1)).default([]),
+  testerNotes: z.array(z.string().min(1)).default([]),
   /** Changes nothing; judged by the pinned commands alone, with no agent steps. */
   verifyOnly: z.boolean().default(false),
 });
@@ -70,6 +73,8 @@ export const PlanSchema = z
     name: z.string().min(1),
     purpose: z.string().min(1),
     brief: z.string().optional(),
+    /** The plan's design.md, which the reviewer is held to. */
+    design: z.string().optional(),
     requirements: z.array(RequirementSchema).min(1),
     removed: z.array(RemovedRequirementSchema).default([]),
     tasks: z.array(PlanTaskSchema).min(1),

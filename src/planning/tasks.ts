@@ -32,6 +32,12 @@ export interface ParsedTask {
   hasInterfaceMarker?: true;
   /** Entries of the interface marker that could not be read, as written. */
   interfaceProblems: string[];
+  /** Directions for the coder alone, from `- [coder] ...` lines under the task. */
+  coderNotes: string[];
+  /** Directions for the tester alone, from `- [tester] ...` lines under the task. */
+  testerNotes: string[];
+  /** Tagged lines that could not be read, each with its line number. */
+  noteProblems: string[];
   /** Marked `(verify-only)`: changes nothing, and is judged by the pinned commands alone. */
   verifyOnly: boolean;
   /** 1-based line in tasks.md. */
@@ -43,6 +49,8 @@ const DEPENDS = /\s*\(depends:\s*([^)]*)\)\s*$/i;
 const COVERS = /\s*\(covers:\s*([^)]*)\)\s*$/i;
 const INTERFACE = /\s*\(interface:\s*([^)]*)\)\s*$/i;
 const VERIFY_ONLY = /\s*\(verify-only\)\s*$/i;
+/** A tag is two or more letters, so `[ ]` and `[x]` checkboxes are not tags, and `[text](url)` links are not either. */
+const TAGGED_LINE = /^(\s*)[-*]\s+\[([A-Za-z]{2,})\](?:\s+(.*))?$/;
 
 /**
  * Parse tasks.md checkbox lines (`- [ ] 1.1 description`). A task depends on the one before it unless the line
@@ -50,6 +58,7 @@ const VERIFY_ONLY = /\s*\(verify-only\)\s*$/i;
  * `(verify-only)` declares a task that only needs the pinned commands to pass. A trailing `(covers: ...)` lists
  * requirement or scenario ids. A trailing `(interface: src/a.ts exports f, g; src/b.ts exports h)` lists the files a task
  * creates or changes and the names they export. Trailing markers can appear in any order.
+ * Indented `- [coder] ...` and `- [tester] ...` lines under a task hold directions for that role alone.
  */
 export function parseTasks(text: string): ParsedTask[] {
   const tasks: ParsedTask[] = [];
@@ -99,10 +108,48 @@ export function parseTasks(text: string): ParsedTask[] {
       ...(hasInterfaceMarker ? { hasInterfaceMarker: true } : {}),
       interfaceProblems,
       verifyOnly,
+      coderNotes: [],
+      testerNotes: [],
+      noteProblems: [],
       line: i + 1,
     });
   });
+  readNotes(text.split("\n"), tasks);
   return tasks;
+}
+
+/**
+ * Add each task's tagged lines to it. A direction is one line: anything that would be read by a person as part of
+ * it, but not by the factory, is reported instead of dropped.
+ */
+function readNotes(lines: string[], tasks: ParsedTask[]): void {
+  lines.forEach((raw, i) => {
+    const m = TAGGED_LINE.exec(raw);
+    if (!m) return;
+    const task = tasks.filter((t) => t.line <= i).at(-1);
+    // A tagged line before the first task belongs to none; it is reported on the first task.
+    const owner = task ?? tasks[0];
+    if (!owner) return;
+    const indent = m[1]!.length;
+    const tag = m[2]!.toLowerCase();
+    const note = (m[3] ?? "").trim();
+    const report = (why: string) => owner.noteProblems.push(`line ${i + 1} ${why}`);
+    if (!task || indent === 0) return report("has a tagged line that is not indented under a task");
+    if (tag !== "coder" && tag !== "tester") return report(`has the unknown tag [${m[2]}]; use [coder] or [tester]`);
+    if (!note) return report(`has an empty [${tag}] line`);
+    const next = lines.findIndex((line, at) => at > i && line.trim() !== "");
+    if (next !== -1 && continues(lines[next]!, indent, next === i + 1)) {
+      return report(`has a [${tag}] line that continues onto line ${next + 1}; write each direction on one line`);
+    }
+    (tag === "coder" ? owner.coderNotes : owner.testerNotes).push(note);
+  });
+}
+
+function continues(line: string, indent: number, adjacent: boolean): boolean {
+  const lead = line.length - line.trimStart().length;
+  if (lead > indent) return true;
+  if (/^\s*([-*+]|\d+\.)\s|^#/.test(line)) return false;
+  return lead > 0 || adjacent;
 }
 
 /** `src/a.ts exports f, g; src/b.ts exports h`. An entry needs a path and at least one name. */

@@ -164,7 +164,7 @@ const thread = (id: string, isResolved: boolean, ...comments: unknown[]) => ({
 });
 
 describe("reading follow-up facts", () => {
-  // scenario: which-comments-are-considered/anyone-by-default
+  // scenario: whose-comments-a-round-considers/everyone-when-configured
   it("returns review threads, review summaries and conversation comments from any author", async () => {
     const gh = stubGh({
       threads: [[thread("PRRT_1", false, node("RC_1", human("stranger"), "please rename"), node("RC_2", human("owner")))]],
@@ -182,7 +182,7 @@ describe("reading follow-up facts", () => {
     expect(f.comments).toMatchObject([{ id: "IC_1", author: { login: "passerby", bot: false }, body: "what about docs?", createdAt: at, url: `${URL}#IC_1` }]);
   });
 
-  // scenario: which-comments-are-considered/anyone-by-default
+  // scenario: whose-comments-a-round-considers/everyone-when-configured
   it("reads every page of threads, reviews and comments, each item once", async () => {
     const who = human("someone");
     const gh = stubGh({
@@ -196,7 +196,7 @@ describe("reading follow-up facts", () => {
     expect(f.comments.map((c) => c.id)).toEqual(["IC_1", "IC_2"]);
   });
 
-  // scenario: which-comments-are-considered/trusted-only
+  // scenario: whose-comments-a-round-considers/trusted-by-default
   it("marks GitHub App bots, and does not take a person with a bot-like name for one", async () => {
     const gh = stubGh({
       comments: [[node("IC_1", { __typename: "Bot", login: "review-app" }), node("IC_2", human("robot-bot")), node("IC_3", null)]],
@@ -207,7 +207,7 @@ describe("reading follow-up facts", () => {
     expect(f.comments[1]!.author.login).toBe("robot-bot");
   });
 
-  // scenario: which-comments-are-considered/anyone-by-default
+  // scenario: whose-comments-a-round-considers/everyone-when-configured
   it("says which threads are resolved, so they can be left out", async () => {
     const gh = stubGh({ threads: [[thread("PRRT_1", true, node("RC_1", human("a"))), thread("PRRT_2", false, node("RC_2", human("a")))]] });
     const f = await facts(gh.cwd);
@@ -246,14 +246,14 @@ describe("reading follow-up facts", () => {
 });
 
 describe("reading a login's permission", () => {
-  // scenario: which-comments-are-considered/trusted-only
+  // scenario: whose-comments-a-round-considers/trusted-by-default
   it.each(["admin", "write", "read", "none"])("reads %s", async (level) => {
     const gh = stubGh({ permissions: { octocat: level } });
     expect(await new GhPullRequestClient().permission(URL, "octocat", gh.cwd)).toBe(level);
     expect(gh.calls().some((c) => c.args.join(" ").includes("repos/octo/repo/collaborators/octocat/permission"))).toBe(true);
   });
 
-  // scenario: which-comments-are-considered/trusted-only
+  // scenario: whose-comments-a-round-considers/trusted-by-default
   it("rejects with gh's reason when it cannot be read, rather than guessing", async () => {
     const gh = stubGh({ fail: "HTTP 403: rate limit exceeded" });
     await expect(new GhPullRequestClient().permission(URL, "octocat", gh.cwd)).rejects.toThrow(/rate limit exceeded/);

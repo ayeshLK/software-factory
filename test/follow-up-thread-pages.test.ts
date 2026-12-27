@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { GhPullRequestClient } from "../src/workspace/ship.js";
 
-// scenario: which-comments-are-considered/anyone-by-default
+// scenario: whose-comments-a-round-considers/everyone-when-configured
 it("reads later comment pages from the thread they belong to", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "gh-thread-pages-"));
   try {
