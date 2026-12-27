@@ -42,10 +42,15 @@ const FollowUpConfigSchema = z.object({
   comments: z.enum(["everyone", "trusted"]).default("everyone"),
 });
 
+/** The longest one agent step may take, unless configured: 10 minutes. */
+export const DEFAULT_MAX_STEP_MS = 10 * 60 * 1000;
+
 export const BudgetsSchema = z.object({
   maxCalls: z.number().int().positive().default(60),
   maxRetriesPerTask: z.number().int().nonnegative().default(3),
   maxElapsedMs: z.number().int().positive().default(4 * 60 * 60 * 1000),
+  /** At most the longest delay a Node.js timer can hold. */
+  maxStepMs: z.number().int().min(1).max(2_147_483_647).default(DEFAULT_MAX_STEP_MS),
 });
 export type Budgets = z.infer<typeof BudgetsSchema>;
 
