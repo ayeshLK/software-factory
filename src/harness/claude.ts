@@ -19,7 +19,7 @@ import type { SessionRef } from "../schemas/events.js";
 import { buildEnv } from "./env.js";
 import { canDenyRead, claudeDenyReadArgs } from "./boundary.js";
 import { claudeLogPath } from "./session.js";
-import type { HarnessAdapter, Privilege, StepRequest, StepResult } from "./types.js";
+import { STEP_STOP_GRACE_MS, type HarnessAdapter, type Privilege, type StepRequest, type StepResult } from "./types.js";
 
 /** Role privilege expressed as Claude Code's tool allow-list. Anything not listed is denied in -p mode. */
 export const CLAUDE_TOOLS: Record<Privilege, string> = {
@@ -149,7 +149,7 @@ export class ClaudeAdapter implements HarnessAdapter {
       }
     });
     const r = await runCommand(this.bin, args, {
-      cwd, env: this.env(), input: req.prompt, timeoutMs: req.timeoutMs ?? 600_000, signal: req.signal, onStdoutLine,
+      cwd, env: this.env(), input: req.prompt, timeoutMs: req.timeoutMs ?? 600_000, stopGraceMs: STEP_STOP_GRACE_MS, signal: req.signal, onStdoutLine,
     });
     if (!onText) {
       parsed = parseJson<ClaudeResult>(r.stdout);

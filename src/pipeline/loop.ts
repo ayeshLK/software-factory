@@ -16,7 +16,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HarnessAdapter, Privilege, StepResult } from "../harness/types.js";
-import { canRetry, escalateRetries, evaluateBudgets, recordCall, stopOnBreach } from "../run/budgets.js";
+import { canRetry, stepTimeBreach, escalateRetries, evaluateBudgets, recordCall, stepAllowance, stopOnBreach, type BudgetBreach } from "../run/budgets.js";
 import { transition } from "../run/state.js";
 import type { RunStore } from "../run/store.js";
 import { startAttempt } from "../run/tasks.js";
@@ -62,7 +62,6 @@ export interface WorkItemInput {
   /** Prompt layers. Defaults to the built-in prompts only. */
   prompts?: PromptSet;
   verifyTimeoutMs?: number;
-  stepTimeoutMs?: number;
   clock?: () => Date;
   signal?: AbortSignal;
 }
@@ -162,26 +161,48 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
 
   const lastSession = new Map<string, string>();
 
+  /** Stop the run on a spent budget. Of two steps running side by side, only the first to notice records it. */
+  function stopForBudget(breach: BudgetBreach): never {
+    const run = store.load(runId);
+    if (run.state !== "failed" && run.state !== "awaiting_human") {
+      store.save(stopOnBreach(run, breach, clock()));
+      log.append({ type: "stopped", ok: false, taskId: id, data: { reason: breach.message } });
+    }
+    throw new StopRun(breach.message);
+  }
+
+  /** Restore the approved plan and fail the run: no one can reopen a run whose plan an agent changed. */
+  async function failForChangedPlan(attempt: number): Promise<never> {
+    await restoreApprovedPlan(store.load(runId), ws);
+    signal?.throwIfAborted();
+    const reason = "an agent modified the approved plan; its changes were discarded and the run stopped";
+    gate("spec-immutable", false, attempt, reason);
+    // A step running beside this one may have stopped the run for a budget already. The reason is replaced, so
+    // that the run cannot be reopened.
+    const run = store.load(runId);
+    store.save(run.state === "failed" ? { ...run, reason } : transition(run, "failed", clock(), { reason }));
+    throw new StopRun(reason);
+  }
+
   async function step(role: "coder" | "tester" | "reviewer", phase: string, agent: RoleAgent, key: PromptKey, runInput: string, privilege: Privilege, attempt: number, where: { cwd?: string; denyRead?: string[]; signal?: AbortSignal } = {}): Promise<StepResult> {
     const stepSignal = where.signal ?? signal;
     stepSignal?.throwIfAborted();
     const run = recordCall(store.load(runId));
     store.save(run);
     const breach = evaluateBudgets(run, budgets, clock());
-    if (breach) {
-      store.save(stopOnBreach(run, breach, clock()));
-      log.append({ type: "stopped", ok: false, taskId: id, data: { reason: breach.message } });
-      throw new StopRun(breach.message);
-    }
+    if (breach) stopForBudget(breach);
     const built = assemble(prompts, key, {
-      harness: agent.adapter.name, model: agent.model, runInput,
+      harness: agent.adapter.name, model: agent.model, runInput, stepLimitMs: budgets.maxStepMs,
       followUp: run.followUp?.active ? { testsFirst: item.testsFirst } : undefined,
       values: { base_branch: ws.baseBranch, verification_commands: pinnedForPrompt },
     });
     const sessionKey = `${role}:${phase}`;
     // A step with a read boundary starts a new session: a resumed one would not keep the boundary.
     const resumeSessionId = input.retrySession?.[role] === "resume" && !where.denyRead ? lastSession.get(sessionKey) : undefined;
-    const res = await agent.adapter.run({ role, prompt: built.prompt, system: built.system, cwd: where.cwd ?? ws.path, model: agent.model, privilege, timeoutMs: input.stepTimeoutMs, resumeSessionId, signal: stepSignal, ...(where.denyRead ? { denyRead: where.denyRead } : {}) });
+    const allowance = stepAllowance(run, budgets, clock());
+    if ("breach" in allowance) stopForBudget(allowance.breach);
+    const { timeoutMs } = allowance;
+    const res = await agent.adapter.run({ role, prompt: built.prompt, system: built.system, cwd: where.cwd ?? ws.path, model: agent.model, privilege, timeoutMs, resumeSessionId, signal: stepSignal, ...(where.denyRead ? { denyRead: where.denyRead } : {}) });
     if (res.sessionRef?.sessionId) lastSession.set(sessionKey, res.sessionRef.sessionId);
     log.append({
       type: "step", taskId: id, attempt, role, harness: agent.adapter.name, model: agent.model, ok: res.ok && !stepSignal?.aborted,
@@ -195,6 +216,13 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       gate("spec-immutable", false, attempt, reason);
       store.save(transition(store.load(runId), "awaiting_human", clock(), { reason, resumeTo: run.state }));
       throw new StopRun(reason);
+    }
+    const overTime = stepTimeBreach(store.load(runId), budgets, timeoutMs, res.timedOut, clock());
+    if (overTime) {
+      // Stopping here skips the checks on the step's changes, so the plan is checked first: a changed plan must not
+      // pass for a spent budget, which a person can reopen.
+      if (!where.cwd && !checkPlanImmutable(run, ws.path).ok) await failForChangedPlan(attempt);
+      stopForBudget(overTime);
     }
     return res;
   }
@@ -339,6 +367,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     if (signal?.aborted || t.status === "rejected" || c.status === "rejected") {
       await abandonBuild();
       signal?.throwIfAborted();
+      // A side that stops the run aborts the other, whose abort error must not replace the stop.
+      for (const side of [t, c]) if (side.status === "rejected" && side.reason instanceof StopRun) throw side.reason;
       if (t.status === "rejected") throw t.reason;
       if (c.status === "rejected") throw c.reason;
     }

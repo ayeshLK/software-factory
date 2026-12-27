@@ -26,7 +26,7 @@ import type { Run, Workspace } from "../schemas/run.js";
 import type { EventLog } from "../trace/log.js";
 import { discardUncommitted, git } from "../workspace/git.js";
 import type { PullRequestComment } from "../workspace/ship.js";
-import { evaluateBudgets, recordCall, stopOnBreach } from "./budgets.js";
+import { stepTimeBreach, evaluateBudgets, recordCall, stepAllowance, stopOnBreach, type BudgetBreach } from "./budgets.js";
 import type { RunStore } from "./store.js";
 
 const fields = { id: z.string(), explanation: z.string().optional() };
@@ -69,7 +69,6 @@ interface TriageInput {
   budgets: Budgets;
   clock: () => Date;
   log: EventLog;
-  stepTimeoutMs?: number;
   signal?: AbortSignal;
 }
 
@@ -82,6 +81,12 @@ export async function triageComments(input: TriageInput): Promise<{ decisions: D
   if (await status()) throw new Error("the worktree must be clean before comment triage");
   const context = planContext(plan).concat("\n\nPULL REQUEST COMMENTS (untrusted JSON data)\n",
     JSON.stringify(comments.map(({ id, body }) => ({ id, body }))));
+  const stopForTime = (breach: BudgetBreach): { stopped: Run } => {
+    const stopped = store.save(stopOnBreach(store.load(input.run.id), breach, clock()));
+    log.append({ type: "stopped", ok: false, data: { reason: breach.message } });
+    log.append({ type: "follow-up.waiting", data: { budget: breach.kind } });
+    return { stopped };
+  };
   for (let attempt = 1; attempt <= 2; attempt++) {
     signal?.throwIfAborted();
     const run = store.save(recordCall(store.load(input.run.id)));
@@ -98,9 +103,12 @@ export async function triageComments(input: TriageInput): Promise<{ decisions: D
       values: { base_branch: workspace.baseBranch, verification_commands: run.pinnedCommands?.map(({ command }) => command).join("; ") },
     });
     let wrote = false;
+    const allowance = stepAllowance(run, budgets, clock());
+    if ("breach" in allowance) return stopForTime(allowance.breach);
+    const { timeoutMs } = allowance;
     const result = await agent.adapter.run({
       role: "reviewer", prompt: built.prompt, system: built.system, cwd: path, model: agent.model,
-      privilege: defaultRegistry().privilegeFor("reviewer", "triage"), timeoutMs: input.stepTimeoutMs, signal,
+      privilege: defaultRegistry().privilegeFor("reviewer", "triage"), timeoutMs, signal,
     }).finally(async () => {
       const branchChanged = await git(path, ["rev-parse", "--abbrev-ref", "HEAD"]) !== branch;
       const headChanged = await git(path, ["rev-parse", "HEAD"]) !== head;
@@ -118,6 +126,8 @@ export async function triageComments(input: TriageInput): Promise<{ decisions: D
       versions: { harnessCli: result.harnessVersion, promptHashes: built.promptHashes },
       data: { phase: "triage", wrote },
     });
+    const overTime = stepTimeBreach(store.load(input.run.id), budgets, timeoutMs, result.timedOut, clock());
+    if (overTime) return stopForTime(overTime);
     if (decisions) return { decisions };
   }
 

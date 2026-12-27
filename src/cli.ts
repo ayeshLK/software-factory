@@ -321,7 +321,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
           projectDir: values["project-dir"] ?? join(repo, config?.risk.promptDir ?? join(PROJECT_DIR, "prompts")),
           allowReplace: config?.prompts.allowReplace,
         });
-        out(showPrompt(set, positionals[1], { harness: values.harness as Harness | undefined, ui: planningUi }));
+        out(showPrompt(set, positionals[1], { harness: values.harness as Harness | undefined, ui: planningUi, stepLimitMs: config?.budgets.maxStepMs }));
         return 0;
       }
       case "export": {

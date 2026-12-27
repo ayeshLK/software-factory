@@ -20,6 +20,8 @@ export interface RunOptions {
   env?: Record<string, string | undefined>;
   input?: string;
   timeoutMs?: number;
+  /** On a timeout, send SIGTERM first and SIGKILL when the command closes or after this long. Unset kills at once. */
+  stopGraceMs?: number;
   signal?: AbortSignal;
   /** Called for each complete stdout line as it arrives. */
   onStdoutLine?: (line: string) => void;
@@ -52,10 +54,26 @@ export function runCommand(command: string, args: string[], options: RunOptions 
     let stdout = "";
     let stderr = "";
     let stoppedBy: "timeout" | "abort" | undefined;
+    let graceTimer: NodeJS.Timeout | undefined;
+    const kill = (signal: NodeJS.Signals) => killTree(child.pid, () => child.kill(signal), signal);
+    // Ends a pending grace period with one SIGKILL to the group. It never signals the group a second time,
+    // because the group id can be reused once the group is gone.
+    const endGrace = () => {
+      if (!graceTimer) return;
+      clearTimeout(graceTimer);
+      graceTimer = undefined;
+      kill("SIGKILL");
+    };
     const stop = (reason: "timeout" | "abort") => {
-      if (stoppedBy) return;
+      if (stoppedBy) {
+        if (reason === "abort") endGrace(); // cuts a grace period short
+        return;
+      }
       stoppedBy = reason;
-      killTree(child.pid, () => child.kill("SIGKILL"));
+      if (reason === "timeout" && options.stopGraceMs) {
+        kill("SIGTERM");
+        graceTimer = setTimeout(endGrace, options.stopGraceMs);
+      } else kill("SIGKILL");
     };
     const timer = options.timeoutMs
       ? setTimeout(() => stop("timeout"), options.timeoutMs)
@@ -86,6 +104,8 @@ export function runCommand(command: string, args: string[], options: RunOptions 
     });
     child.on("close", (code, signal) => {
       cleanup();
+      // A child that ignored SIGTERM and holds no output pipe is still in the group.
+      endGrace();
       if (pending && options.onStdoutLine) options.onStdoutLine(pending);
       resolve({ code, signal, stdout, stderr, timedOut: stoppedBy === "timeout", aborted: stoppedBy === "abort" });
     });
@@ -148,10 +168,10 @@ export function startBackground(
   };
 }
 
-function killTree(pid: number | undefined, fallback: () => void): void {
+function killTree(pid: number | undefined, fallback: () => void, signal: NodeJS.Signals = "SIGKILL"): void {
   if (pid !== undefined && process.platform !== "win32") {
     try {
-      process.kill(-pid, "SIGKILL");
+      process.kill(-pid, signal);
       return;
     } catch {
       // the group is already gone

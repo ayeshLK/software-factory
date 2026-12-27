@@ -62,6 +62,8 @@ export function countReviewerConcerns(log: EventLog): number {
 export type ShipGateResult =
   /** Verification or traceability failed again at the end; nothing was asked of a human, nothing was shipped. */
   | { status: "blocked"; problems: string[]; unclaimed: string[] }
+  /** The run's time ran out while the pull request text was drafted; nothing was shipped. */
+  | { status: "stopped"; reason: string }
   | { status: "pr_opened"; url: string; risk: string; /** Set when the pull request text was not drafted. */ note?: string }
   | { status: "no_remote"; message: string; risk: string };
 
@@ -81,7 +83,7 @@ export async function shipGate(input: {
   client: PullRequestClient;
   rules?: PathRules;
   /** Drafts the pull request title and description. Without it the factory uses its fallback title. */
-  publisher?: { agent: RoleAgent; budgets: Budgets; titlePattern?: string; stepTimeoutMs?: number; prompts?: PromptSet };
+  publisher?: { agent: RoleAgent; budgets: Budgets; titlePattern?: string; prompts?: PromptSet };
   /** Where failing evidence is kept, referenced from events. */
   evidenceDir?: string;
   verifyTimeoutMs?: number;
@@ -127,8 +129,10 @@ export async function shipGate(input: {
   log.append({ type: "risk", data: { declared: plan.risk, computed: computed.level, effective: effective.level, reasons: riskReasons.join(" | ") } });
 
   const drafted: DraftOutcome = input.publisher
-    ? await draftPullRequestText({ store, runId, workspace: ws, plan, log, clock: input.clock, publisher: input.publisher.agent, budgets: input.publisher.budgets, titlePattern: input.publisher.titlePattern, stepTimeoutMs: input.publisher.stepTimeoutMs, prompts: input.publisher.prompts })
+    ? await draftPullRequestText({ store, runId, workspace: ws, plan, log, clock: input.clock, publisher: input.publisher.agent, budgets: input.publisher.budgets, titlePattern: input.publisher.titlePattern, prompts: input.publisher.prompts })
     : { text: { title: `chore: ${plan.name}`, description: "" }, drafted: false, drafts: 0 };
+  const after = store.load(runId);
+  if (after.state !== "shipping") return { status: "stopped", reason: after.reason ?? "the run was stopped" };
 
   const lastPushedCommit = await git(ws.path, ["rev-parse", `refs/heads/${ws.branch}`]);
   const result = await ship(
