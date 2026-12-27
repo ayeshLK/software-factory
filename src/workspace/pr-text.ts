@@ -95,7 +95,6 @@ export interface DraftInput {
   log: EventLog;
   titlePattern?: string;
   prompts?: PromptSet;
-  stepTimeoutMs?: number;
   clock?: () => Date;
 }
 
@@ -142,7 +141,7 @@ export async function draftPullRequestText(input: DraftInput): Promise<DraftOutc
       drafts++;
       const built = assemble(prompts, "publisher", { harness: publisher.adapter.name, model: publisher.model, runInput: publisherPrompt(plan, files, feedback), values: { base_branch: ws.baseBranch } });
       const before = await snapshot(ws.path);
-      const res = await publisher.adapter.run({ role: "publisher", prompt: built.prompt, system: built.system, cwd: ws.path, model: publisher.model, privilege: "read-only" });
+      const res = await publisher.adapter.run({ role: "publisher", prompt: built.prompt, system: built.system, cwd: ws.path, model: publisher.model, privilege: "read-only", timeoutMs: budgets.maxStepMs });
       log.append({
         type: "step", attempt, role: "publisher", harness: publisher.adapter.name, model: publisher.model, ok: res.ok,
         sessionRef: res.sessionRef, costUsd: res.costUsd, tokens: res.tokens, durationMs: res.durationMs,

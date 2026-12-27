@@ -75,7 +75,6 @@ export interface DriveDeps {
   loosened?: string[];
   openspecBin?: string;
   verifyTimeoutMs?: number;
-  stepTimeoutMs?: number;
 }
 
 export interface StartOptions {
@@ -336,7 +335,7 @@ async function driveLocked(deps: DriveDeps, runId: string): Promise<Run> {
         out(`task ${task.id}: ${task.description}`);
         const outcome = await runTask({
           store, runId, workspace: ws, plan, task, coder: binding("coder"), tester: binding("tester"), reviewer: binding("reviewer"), budgets: config.budgets, log, retrySession: config.retrySession,
-          prompts, evidenceDir: files.evidence, verifyTimeoutMs: deps.verifyTimeoutMs, stepTimeoutMs: deps.stepTimeoutMs, clock,
+          prompts, evidenceDir: files.evidence, verifyTimeoutMs: deps.verifyTimeoutMs, clock,
         });
         if (outcome.status === "done") out(`  done in ${outcome.attempts} attempt(s)`);
         else {
@@ -384,7 +383,7 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
   const workItem: WorkItemInput = {
     store, runId: run.id, workspace: ws, coder: agent("coder"), tester: agent("tester"), reviewer: agent("reviewer"),
     budgets: config.budgets, log, retrySession: config.retrySession, prompts, evidenceDir: runFiles(store, run.id).evidence,
-    verifyTimeoutMs: deps.verifyTimeoutMs, stepTimeoutMs: deps.stepTimeoutMs, clock, signal: deps.signal,
+    verifyTimeoutMs: deps.verifyTimeoutMs, clock, signal: deps.signal,
   };
   const now = clock();
   const breach = evaluateBudgets(run, config.budgets, now);
@@ -433,7 +432,7 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
       const { harness, model } = config.roles.reviewer;
       const result = await triageComments({
         store, run, workspace: ws, plan: plan(), comments, agent: { adapter: deps.adapters[harness], model },
-        prompts, budgets: config.budgets, clock, log, stepTimeoutMs: deps.stepTimeoutMs, signal: deps.signal,
+        prompts, budgets: config.budgets, clock, log, signal: deps.signal,
       });
       if ("stopped" in result) return result.stopped;
       const { decisions } = result;
@@ -528,7 +527,7 @@ function publisherAgent(deps: DriveDeps): { adapter: HarnessAdapter; model: stri
 async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullable<Run["workspace"]>, log: EventLog, prompts: PromptSet): Promise<Run | undefined> {
   const result = await shipGate({
     store: deps.store, runId, workspace: ws, plan, riskConfig: deps.config.risk, log,
-    client: deps.prClient, publisher: { agent: publisherAgent(deps), budgets: deps.config.budgets, titlePattern: deps.config.pullRequest.titlePattern, prompts, stepTimeoutMs: deps.stepTimeoutMs }, evidenceDir: runFiles(deps.store, runId).evidence, verifyTimeoutMs: deps.verifyTimeoutMs, clock: deps.clock,
+    client: deps.prClient, publisher: { agent: publisherAgent(deps), budgets: deps.config.budgets, titlePattern: deps.config.pullRequest.titlePattern, prompts }, evidenceDir: runFiles(deps.store, runId).evidence, verifyTimeoutMs: deps.verifyTimeoutMs, clock: deps.clock,
   });
   const out = deps.out ?? (() => {});
   switch (result.status) {

@@ -62,7 +62,6 @@ export interface WorkItemInput {
   /** Prompt layers. Defaults to the built-in prompts only. */
   prompts?: PromptSet;
   verifyTimeoutMs?: number;
-  stepTimeoutMs?: number;
   clock?: () => Date;
   signal?: AbortSignal;
 }
@@ -181,7 +180,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     const sessionKey = `${role}:${phase}`;
     // A step with a read boundary starts a new session: a resumed one would not keep the boundary.
     const resumeSessionId = input.retrySession?.[role] === "resume" && !where.denyRead ? lastSession.get(sessionKey) : undefined;
-    const res = await agent.adapter.run({ role, prompt: built.prompt, system: built.system, cwd: where.cwd ?? ws.path, model: agent.model, privilege, timeoutMs: input.stepTimeoutMs, resumeSessionId, signal: stepSignal, ...(where.denyRead ? { denyRead: where.denyRead } : {}) });
+    const res = await agent.adapter.run({ role, prompt: built.prompt, system: built.system, cwd: where.cwd ?? ws.path, model: agent.model, privilege, timeoutMs: budgets.maxStepMs, resumeSessionId, signal: stepSignal, ...(where.denyRead ? { denyRead: where.denyRead } : {}) });
     if (res.sessionRef?.sessionId) lastSession.set(sessionKey, res.sessionRef.sessionId);
     log.append({
       type: "step", taskId: id, attempt, role, harness: agent.adapter.name, model: agent.model, ok: res.ok && !stepSignal?.aborted,

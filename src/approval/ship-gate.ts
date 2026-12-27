@@ -81,7 +81,7 @@ export async function shipGate(input: {
   client: PullRequestClient;
   rules?: PathRules;
   /** Drafts the pull request title and description. Without it the factory uses its fallback title. */
-  publisher?: { agent: RoleAgent; budgets: Budgets; titlePattern?: string; stepTimeoutMs?: number; prompts?: PromptSet };
+  publisher?: { agent: RoleAgent; budgets: Budgets; titlePattern?: string; prompts?: PromptSet };
   /** Where failing evidence is kept, referenced from events. */
   evidenceDir?: string;
   verifyTimeoutMs?: number;
@@ -127,7 +127,7 @@ export async function shipGate(input: {
   log.append({ type: "risk", data: { declared: plan.risk, computed: computed.level, effective: effective.level, reasons: riskReasons.join(" | ") } });
 
   const drafted: DraftOutcome = input.publisher
-    ? await draftPullRequestText({ store, runId, workspace: ws, plan, log, clock: input.clock, publisher: input.publisher.agent, budgets: input.publisher.budgets, titlePattern: input.publisher.titlePattern, stepTimeoutMs: input.publisher.stepTimeoutMs, prompts: input.publisher.prompts })
+    ? await draftPullRequestText({ store, runId, workspace: ws, plan, log, clock: input.clock, publisher: input.publisher.agent, budgets: input.publisher.budgets, titlePattern: input.publisher.titlePattern, prompts: input.publisher.prompts })
     : { text: { title: `chore: ${plan.name}`, description: "" }, drafted: false, drafts: 0 };
 
   const lastPushedCommit = await git(ws.path, ["rev-parse", `refs/heads/${ws.branch}`]);

@@ -69,7 +69,6 @@ interface TriageInput {
   budgets: Budgets;
   clock: () => Date;
   log: EventLog;
-  stepTimeoutMs?: number;
   signal?: AbortSignal;
 }
 
@@ -100,7 +99,7 @@ export async function triageComments(input: TriageInput): Promise<{ decisions: D
     let wrote = false;
     const result = await agent.adapter.run({
       role: "reviewer", prompt: built.prompt, system: built.system, cwd: path, model: agent.model,
-      privilege: defaultRegistry().privilegeFor("reviewer", "triage"), timeoutMs: input.stepTimeoutMs, signal,
+      privilege: defaultRegistry().privilegeFor("reviewer", "triage"), timeoutMs: budgets.maxStepMs, signal,
     }).finally(async () => {
       const branchChanged = await git(path, ["rev-parse", "--abbrev-ref", "HEAD"]) !== branch;
       const headChanged = await git(path, ["rev-parse", "HEAD"]) !== head;
