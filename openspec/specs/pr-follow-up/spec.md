@@ -70,25 +70,6 @@ When the pull request conflicts with its base, a round SHALL merge the base into
 - **WHEN** a file of the approved plan conflicts
 - **THEN** the run awaits a person and no agent edits the plan
 
-### Requirement: Which comments are considered
-A round SHALL consider unhandled review comments, review summaries and conversation comments, except resolved threads and the factory's own posts. With the trusted setting it SHALL consider only people with write access and GitHub App bots.
-
-#### Scenario: Anyone by default
-- **WHEN** a person without write access comments and the setting is everyone
-- **THEN** the comment is considered
-
-#### Scenario: Trusted only
-- **WHEN** the setting is trusted and a person without write access comments
-- **THEN** no round starts for that comment and no agent sees it
-
-#### Scenario: Factory's own reply
-- **WHEN** the only new comment is one the factory posted
-- **THEN** no round starts
-
-#### Scenario: Copied marker
-- **WHEN** another account posts a comment containing the factory's marker
-- **THEN** the comment is not treated as the factory's own
-
 ### Requirement: Comments are cleaned before any agent sees them
 Before a comment is given to an agent, the factory SHALL remove content a reader of the page cannot see, such as HTML comments and invisible characters, and SHALL limit its length.
 
@@ -213,3 +194,22 @@ No follow-up path SHALL merge or close a pull request.
 #### Scenario: Pull request stays open
 - **WHEN** a round ends for any reason
 - **THEN** the pull request is still open, unless a person merged or closed it
+
+### Requirement: Whose comments a round considers
+A round SHALL consider unhandled review comments, review summaries and conversation comments, except resolved threads and the factory's own posts. With the trusted setting it SHALL consider only people with write access and GitHub App bots.
+
+#### Scenario: Everyone when configured
+- **WHEN** a person without write access comments and the setting is everyone
+- **THEN** the comment is considered
+
+#### Scenario: Trusted by default
+- **WHEN** no setting is configured and a person without write access comments
+- **THEN** no round starts for that comment and no agent sees it
+
+#### Scenario: Factory's own reply
+- **WHEN** the only new comment is one the factory posted
+- **THEN** no round starts
+
+#### Scenario: Copied marker
+- **WHEN** another account posts a comment containing the factory's marker
+- **THEN** the comment is not treated as the factory's own

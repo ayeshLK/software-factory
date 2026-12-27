@@ -111,7 +111,7 @@ The configuration SHALL let a user or project enable or disable follow-up and se
 
 #### Scenario: Defaults
 - **WHEN** the configuration has no follow-up section
-- **THEN** follow-up is enabled with a five-minute interval, a ten-minute settle time, three rounds and comments from everyone
+- **THEN** follow-up is enabled with a five-minute interval, a ten-minute settle time, three rounds and comments from trusted commenters only
 
 #### Scenario: Disabled after enrolment
 - **WHEN** follow-up is disabled after a run was enrolled
