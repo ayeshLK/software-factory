@@ -574,7 +574,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         const violations = findViolations(coderRole, changedByCoder, rules);
         const tampered = [...acceptance].filter(([p, content]) => readOrNull(ws.path, p) !== content).map(([p]) => p);
         // Existing tests that are not acceptance tests are not the coder's to edit or delete either: if the plan supersedes one, the
-        // coder names it and the tester decides. New test files are fine.
+        // coder names it and the tester decides. New test files are removed further down.
         const editedExisting: string[] = [];
         for (const p of changedByCoder) {
           if (isTestFile(p, rules) && !acceptance.has(p) && (await existsInCommit(ws.path, p))) editedExisting.push(p);

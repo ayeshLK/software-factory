@@ -132,6 +132,17 @@ describe("building a task in parallel", () => {
     expect(r.gate("parallel-merge").map((e) => e.ok)).toEqual([true]);
   });
 
+  // scenario: only-the-tester-creates-updates-or-deletes-tests/new-test-file-removed
+  it("removes a test file the coder adds beside the tester's", async () => {
+    const r = await build({
+      tester: (_n, cwd) => write(cwd, "test/slug.test.js", GOOD_TEST),
+      coder: (_n, cwd) => { write(cwd, "slug.js", GOOD_IMPL); write(cwd, "test/mine.test.js", GOOD_TEST); },
+    });
+    expect(r.outcome?.status).toBe("done");
+    expect(wrote(r.ws.path, "test/mine.test.js")).toBe(false);
+    expect(wrote(r.ws.path, "test/slug.test.js")).toBe(true);
+  });
+
   // scenario: parallel-work-is-merged-and-checked-before-it-is-accepted/declared-export-missing
   it("sends the coder back when the declared file or name is missing, before anything is merged", async () => {
     const r = await build({
