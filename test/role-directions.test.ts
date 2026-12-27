@@ -135,8 +135,8 @@ describe("each agent's input", () => {
   // scenario: each-agent-is-given-only-its-own-role-s-directions/reviewer-input
   it("gives the reviewer both, labelled", () => {
     const input = reviewPrompt(plan(), task(), "DIFF-TEXT");
-    expect(input).toMatch(new RegExp(`DIRECTIONS FOR THE CODER:\\n- ${CODER.replace(/[().]/g, "\\$&")}`));
-    expect(input).toMatch(/DIRECTIONS FOR THE TESTER \(its tests must meet each\):\n- Assert the process/);
+    expect(input).toContain(`DIRECTIONS FOR THE CODER:\n- ${CODER}`);
+    expect(input).toContain(`DIRECTIONS FOR THE TESTER (its tests must meet each):\n- ${TESTER}`);
   });
 
   // scenario: the-reviewer-is-given-the-plan-s-design/design-in-the-review-input
