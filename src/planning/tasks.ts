@@ -123,16 +123,22 @@ export function parseTasks(text: string): ParsedTask[] {
  * it, but not by the factory, is reported instead of dropped.
  */
 function readNotes(lines: string[], tasks: ParsedTask[]): void {
+  // `- [docs] see this` is a link, not a tag, when the file defines `[docs]: <url>`.
+  const links = new Set(lines.flatMap((line) => /^\s*\[([^\]]+)\]:\s*\S/.exec(line)?.[1]?.toLowerCase() ?? []));
   lines.forEach((raw, i) => {
     const m = TAGGED_LINE.exec(raw);
     if (!m) return;
-    const task = tasks.filter((t) => t.line <= i).at(-1);
-    // A tagged line before the first task belongs to none; it is reported on the first task.
-    const owner = task ?? tasks[0];
+    // A heading or any other line that is not indented ends the task's own lines.
+    let start = i - 1;
+    while (start >= 0 && (lines[start]!.trim() === "" || /^\s/.test(lines[start]!))) start--;
+    const task = tasks.find((t) => t.line === start + 1);
+    // A tagged line under no task is reported on the task before it, or the first.
+    const owner = task ?? tasks.filter((t) => t.line <= i).at(-1) ?? tasks[0];
     if (!owner) return;
     const indent = m[1]!.length;
     const tag = m[2]!.toLowerCase();
     const note = (m[3] ?? "").trim();
+    if (tag !== "coder" && tag !== "tester" && links.has(tag)) return;
     const report = (why: string) => owner.noteProblems.push(`line ${i + 1} ${why}`);
     if (!task || indent === 0) return report("has a tagged line that is not indented under a task");
     if (tag !== "coder" && tag !== "tester") return report(`has the unknown tag [${m[2]}]; use [coder] or [tester]`);

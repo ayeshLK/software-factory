@@ -13,6 +13,10 @@ The input for a plan task SHALL give the coder the task's shared text and `[code
 - **WHEN** the reviewer's input is built for that task
 - **THEN** it lists both sets, labelled by role
 
+#### Scenario: Review comment quotes a direction
+- **WHEN** feedback for a coder retry quotes a `[tester]` direction word for word
+- **THEN** the quoted text is left out of the coder's input
+
 ### Requirement: The reviewer is given the plan's design
 The reviewer's input SHALL include the plan's `design.md` for a task review and a merge review. A follow-up review SHALL NOT include it.
 

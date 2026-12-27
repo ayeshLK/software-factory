@@ -16,7 +16,7 @@ medium. It changes what every agent is told, adds a reason for the reviewer to r
 
 - **Tagged lines under the task, not end-of-line markers.** Directions are sentences and can hold parentheses, which the markers cannot. Each task gains `coderNotes` and `testerNotes`; `description` keeps the shared text, so commit subjects and the pull request list are unchanged. `tasks.md` is already in the plan hash.
 - **Strict about text that would be lost.** An unknown tag, an unindented tagged line and a continuation line are plan problems. A tag is a word of two or more letters in brackets after `- ` and followed by a space, so checkboxes and links are not tags.
-- **The factory selects.** `planContext` takes the audience. Nothing asks an agent to skip lines.
+- **The factory selects.** `planContext` takes the audience. Nothing asks an agent to skip lines. A review comment can quote a `[tester]` direction, so word-for-word quotes are removed from the coder's feedback; a paraphrase is not detected.
 - **The design is read with the plan** into an optional `design` field and added by the task and merge review inputs, not by `planContext`, so no other role's input grows. All of the file is given; choosing sections would need a format the planner does not follow today.
 - **What beats the design.** Only scenarios, because they are the tested contract. Follow-up rounds are left as they are and get no design: a binding design there would let the reviewer block a change a person asked for, and an override through comments is deferred.
 - **"Departs from a design decision" is a rejection reason.** Without it the reviewer could not reject the rounding mistake seen in run 6ae8. It widens rejections, so it applies to decisions, not to the whole document.

@@ -65,7 +65,9 @@ export function codePrompt(plan: Plan, task: PlanTask, acceptanceFiles: readonly
   const tests = acceptanceFiles.length > 0
     ? `PROTECTED ACCEPTANCE TESTS (do not modify): ${acceptanceFiles.join(", ")}`
     : "ACCEPTANCE TESTS: another agent writes them from the plan at the same time, and you cannot see them. Follow the INTERFACE exactly, so they find the paths and names they expect.";
-  return `PHASE: CODE\n${planContext(plan, task, "coder")}\n\n${tests}\nVERIFICATION COMMANDS: ${commands.map((c) => `${c.name}: ${c.command}`).join("; ")}${section("FEEDBACK FROM THE LAST ATTEMPT", feedback)}`;
+  // A review comment may quote the tester's directions, which the coder is not given.
+  const own = task.testerNotes.reduce((text, note) => text?.split(note).join("(a direction for the tester)"), feedback);
+  return `PHASE: CODE\n${planContext(plan, task, "coder")}\n\n${tests}\nVERIFICATION COMMANDS: ${commands.map((c) => `${c.name}: ${c.command}`).join("; ")}${section("FEEDBACK FROM THE LAST ATTEMPT", own)}`;
 }
 
 export function reviewPrompt(plan: Plan, task: PlanTask, diff: string): string {

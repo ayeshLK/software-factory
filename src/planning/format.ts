@@ -193,6 +193,7 @@ export function parsePlanDir(changeDir: string): ParsedPlan {
     for (const entry of task.interfaceProblems) {
       problems.push(`tasks.md: task ${task.id} has an unreadable interface entry "${entry}"; write (interface: <path> exports <name>, <name>; <path> exports <name>)`);
     }
+    if (task.verifyOnly && task.coderNotes.length + task.testerNotes.length > 0) problems.push(`tasks.md: verification-only task ${task.id} must remove its [coder] and [tester] lines: no agent works on it`);
     if (task.hasInterfaceMarker && task.verifyOnly) problems.push(`tasks.md: verification-only task ${task.id} must remove its (interface: ...) marker`);
   }
 

@@ -18,8 +18,12 @@ A task in the plan MAY carry directions for one role on indented lines under its
 - **THEN** the plan is rejected rather than dropping the text
 
 #### Scenario: Ordinary sub-items
-- **WHEN** a task has indented lines that carry no tag, such as a checkbox or a link
+- **WHEN** a task has indented lines that carry no tag, such as a checkbox or a link, including a reference link whose definition is in the file
 - **THEN** the plan is read as before
+
+#### Scenario: Verification-only task
+- **WHEN** a verification-only task has a tagged line
+- **THEN** the plan is rejected, as no agent works on the task
 
 ### Requirement: Role directions are visible at the plan gate
 The plan gate SHALL show each task's directions under the task, labelled with their role, before a person approves the plan.

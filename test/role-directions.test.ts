@@ -62,6 +62,7 @@ describe("directions for one role", () => {
   it.each([
     ["is not indented", ["- [coder] do it"]],
     ["is before the first task", []],
+    ["follows a new heading, before that section's first task", ["", "## More", "", "  - [coder] do it", "- [ ] 2 Next"]],
     ["wraps with an indent", ["  - [coder] do it", "    and also this"]],
     ["wraps without an indent", ["  - [coder] do it", "and also this"]],
     ["continues after a blank line", ["  - [coder] do it", "", "    and also this"]],
@@ -78,6 +79,19 @@ describe("directions for one role", () => {
     const { plan, problems } = parse("- [ ] 1 Add slug", "  - [ ] a step", "  - [x] done step", "  - [docs](http://x) link", "  - [coder] do it", "  - plain note", "", "## More", "- [ ] 2 Next");
     expect(problems).toEqual([]);
     expect(plan!.tasks[0]!.coderNotes).toEqual(["do it"]);
+  });
+
+  it("reads a bracketed word with a link definition as a link", () => {
+    const { plan, problems } = parse("- [ ] 1 Add slug", "  - [docs] for context", "", "[docs]: https://example.test");
+    expect(problems).toEqual([]);
+    expect(plan!.tasks[0]!.coderNotes).toEqual([]);
+  });
+
+  // scenario: tasks-can-carry-directions-for-one-role/verification-only-task
+  it.each(["coder", "tester"])("rejects a [%s] line on a verification-only task", (role) => {
+    const { plan, problems } = parse("- [ ] 1 Run the checks (verify-only)", `  - [${role}] do it`);
+    expect(plan).toBeUndefined();
+    expect(problems.join("\n")).toMatch(/verification-only task 1 must remove its \[coder\] and \[tester\] lines/);
   });
 
   // scenario: role-directions-are-visible-at-the-plan-gate/shown-for-approval
@@ -101,6 +115,13 @@ describe("each agent's input", () => {
       expect(input).toContain(TESTER);
       expect(input).not.toContain(CODER);
     }
+  });
+
+  // scenario: each-agent-is-given-only-its-own-role-s-directions/review-comment-quotes-a-direction
+  it("does not pass a quoted tester direction on to the coder", () => {
+    const retry = codePrompt(plan(), task(), ["test/a.js"], [], `Not met: "${TESTER}" Also rename it.`);
+    expect(retry).not.toContain(TESTER);
+    expect(retry).toContain("Also rename it.");
   });
 
   // scenario: each-agent-is-given-only-its-own-role-s-directions/reviewer-input
