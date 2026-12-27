@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.12.0](https://github.com/ayeshLK/software-factory/compare/v0.11.0...v0.12.0) (2026-12-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* `watch` now considers only comments from people with write access and GitHub App bots. Set `followUp.comments` to `everyone` for the old behavior.
+
+### Features
+
+* give each agent its own task directions and hold the reviewer to the design ([b1507b1](https://github.com/ayeshLK/software-factory/commit/b1507b19342642a2dfb0a4c1958c15421776aff5))
+* keep tests with the tester and send it the reviewer's test findings ([#95](https://github.com/ayeshLK/software-factory/issues/95)) ([9b84636](https://github.com/ayeshLK/software-factory/commit/9b84636efa8894db7669b4905f32f95cf2c5e7d8))
+* make agent step time limits configurable ([#90](https://github.com/ayeshLK/software-factory/issues/90)) ([3b22e89](https://github.com/ayeshLK/software-factory/commit/3b22e891f63fc6d4d3a6ebac7e9ab97d3e2b98c9))
+
 ## [0.11.0](https://github.com/ayeshLK/software-factory/compare/v0.10.0...v0.11.0) (2026-12-26)
 
 
