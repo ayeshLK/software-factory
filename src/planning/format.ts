@@ -192,6 +192,8 @@ export function parsePlanDir(changeDir: string): ParsedPlan {
   const tasks = tasksText ? parseTasks(tasksText) : [];
   if (tasks.length === 0) problems.push("tasks.md: no tasks found (expected '- [ ] 1.1 description' lines)");
   for (const task of tasks) {
+    // The ID is used in file names, where a separator would name a folder that does not exist.
+    if (/[/\\]/.test(task.id)) problems.push(`tasks.md: task ${task.id} has a "/" or "\\" in its id; number it without them, for example 1.1`);
     for (const problem of task.noteProblems) problems.push(`tasks.md: task ${task.id}: ${problem}`);
     for (const entry of task.interfaceProblems) {
       problems.push(`tasks.md: task ${task.id} has an unreadable interface entry "${entry}"; write (interface: <path> exports <name>, <name>; <path> exports <name>)`);
