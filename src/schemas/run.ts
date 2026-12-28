@@ -140,6 +140,20 @@ export const RunSchema = z.object({
   /** Set when the run ends by opening a pull request. The factory never merges it. */
   pullRequestUrl: z.string().optional(),
   followUp: FollowUpSchema.optional(),
+  /** Accepted test lines that were taken out or replaced after a judgement, for the pull request. */
+  testChanges: z.array(z.object({
+    taskId: z.string().min(1),
+    file: z.string().min(1),
+    by: z.enum(["person", "judge"]),
+    /** The follow-up round that made the change; absent for a plan task. */
+    round: z.number().int().nonnegative().optional(),
+    /** The scenarios or directions the judge quoted. */
+    for: z.array(z.string()).optional(),
+    /** The blind check was made by the judge's own model. */
+    sameModel: z.literal(true).optional(),
+    removed: z.array(z.string()),
+    added: z.array(z.string()),
+  })).optional(),
   /** A stop that kept the task's uncommitted work, waiting for a person to say who is at fault. */
   judgement: z.object({
     taskId: z.string().min(1),

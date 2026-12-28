@@ -22,9 +22,10 @@ import type { EventLog } from "../trace/log.js";
 import { checkPlanImmutable } from "../verify/approval.js";
 import { runCommands } from "../verify/commands.js";
 import { checkFinalTraceability } from "../verify/traceability.js";
-import { PullRequestReadError } from "../workspace/ship.js";
+import { changedTests, PullRequestReadError } from "../workspace/ship.js";
+import { replyMarker } from "../run/comments.js";
 import { git } from "../workspace/git.js";
-import { computeRisk } from "./risk.js";
+import { computeRisk, maxRisk } from "./risk.js";
 import { collectDiffFacts } from "./ship-gate.js";
 
 type Round = NonNullable<NonNullable<Run["followUp"]>["active"]>;
@@ -81,6 +82,17 @@ export async function pushFollowUp(
     log.append({ type: "follow-up.push", data: { round: run.followUp!.rounds, commit } });
   };
 
+  /** The pull request's description is already written, so changes to accepted tests are posted on it. */
+  const showChangedTests = async (commit: string) => {
+    const changes = run.testChanges?.filter((c) => c.taskId === "follow-up" && c.round === run.followUp!.rounds) ?? [];
+    if (changes.length === 0) return;
+    const marker = replyMarker(`tests-${commit}`);
+    const facts = await prClient.facts(url, ws.repo);
+    if (facts.state === "unreadable") throw new PullRequestReadError(facts.reason);
+    const posted = facts.state === "open" && facts.comments.some((c) => c.author.login.toLowerCase() === facts.viewerLogin?.toLowerCase() && c.body.includes(marker));
+    if (!posted) await prClient.reply(url, { kind: "conversation" }, `${changedTests(changes).join("\n")}\n${marker}`, ws.repo);
+  };
+
   for (;;) {
     const breach = evaluateBudgets(run, config.budgets, clock());
     if (breach) return wait(breach.message);
@@ -93,6 +105,7 @@ export async function pushFollowUp(
       return wait("the pull request branch was rewritten during the round");
     }
     if (round.pushing && await isAncestor(cwd, round.pushing, remote)) {
+      await showChangedTests(round.pushing);
       finishPush(round.pushing);
       return;
     }
@@ -143,7 +156,9 @@ export async function pushFollowUp(
     }
 
     const risk = await roundRisk(ws, round, head, config.risk);
-    const reasons = risk.reasons.map(({ why }) => why);
+    const changedAssertions = run.testChanges?.some((c) => c.taskId === "follow-up" && c.round === run.followUp!.rounds);
+    if (changedAssertions) risk.level = maxRisk(risk.level, "medium");
+    const reasons = [...risk.reasons.map(({ why }) => why), ...(changedAssertions ? ["accepted test assertions were changed after a judgement"] : [])];
     log.append({ type: "risk", data: { computed: risk.level, effective: risk.level, reasons: reasons.join(" | ") } });
 
     if (await fetchFollowUpHead(ws, signal) !== remote) continue;
@@ -160,6 +175,7 @@ export async function pushFollowUp(
       if (await fetchFollowUpHead(ws, signal) !== remote) continue;
       throw error;
     }
+    await showChangedTests(head);
     finishPush(head);
     return;
   }

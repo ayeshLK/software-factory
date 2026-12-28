@@ -12,18 +12,22 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
 import type { StepRequest } from "../src/harness/types.js";
+import { changedLines, grounded, revisionOf } from "../src/pipeline/judgement.js";
 import { parseJudgement } from "../src/pipeline/verdict.js";
 import { coreLayer } from "../src/prompts/core.js";
 import { RunStore } from "../src/run/store.js";
+import { exportRun } from "../src/trace/export.js";
+import { changedTests } from "../src/workspace/ship.js";
 import { factoryDir } from "../src/workspace/git.js";
 import { world } from "./support/e2e.js";
 import { sh } from "./support/git.js";
-import { agents, APPROVE, BAD_IMPL, GOOD_IMPL, GOOD_TEST, setup, write, type Scripts } from "./support/pipeline.js";
+import { agents, APPROVE, BAD_IMPL, GOOD_IMPL, GOOD_TEST, SCEN, setup, write, type Scripts } from "./support/pipeline.js";
 
 const judged = (fault: string, note = "NOTE-FOR-FIXING", why = "WHY-IT-SAYS-SO") => JSON.stringify({ fault, note, why });
 
@@ -200,5 +204,167 @@ describe("a person says who is at fault", () => {
     r.w.clearOutput();
     await main(["report", "--all"], r.env());
     expect(r.w.stdout()).toContain("answered by a person: 1, overruling the judge: 1");
+  });
+});
+
+const WRONG_LINE = `assert.strictEqual(slugify("Hello, World!"), "hello_world");`;
+const WRONG_TEST = GOOD_TEST.replace(`assert.strictEqual(slugify("Hello, World!"), "hello-world");`, WRONG_LINE);
+const SCENARIO = SCEN.split(", ")[0]!;
+
+/** A tester whose first test asserts something the plan contradicts, and who puts it right when asked. */
+const wrongThenRight: Scripts["verify"] = (n, ws) => write(ws, "test/slug.test.js", n === 1 ? WRONG_TEST : GOOD_TEST);
+
+const blame = (t: { plan: Awaited<ReturnType<typeof setup>>["plan"] }, over: Record<string, string> = {}) => {
+  const scenario = t.plan.requirements.flatMap((r) => r.scenarios).find((s) => s.id === SCENARIO)!;
+  return JSON.stringify({ fault: "test", note: "NOTE-FOR-FIXING", why: "w", tests: [{ file: "test/slug.test.js", kind: "wrong", for: SCENARIO, spec: scenario.then, line: WRONG_LINE, ...over }] });
+};
+
+async function routed(options: { reply?: (t: Awaited<ReturnType<typeof setup>>) => string; better?: "new" | "old" | "equal"; boundary?: boolean } = {}) {
+  const t = await setup({ maxRetriesPerTask: 4 });
+  const steps: StepRequest[] = [];
+  const a = agents({ verify: wrongThenRight, code: (_n, ws) => write(ws, "slug.js", GOOD_IMPL), review: () => APPROVE, judge: () => (options.reply ?? blame)(t) });
+  const step = a.reviewer.adapter.run.bind(a.reviewer.adapter);
+  a.reviewer.adapter.canDenyRead = async () => options.boundary ?? true;
+  a.reviewer.adapter.run = async (req) => {
+    steps.push(req);
+    if (!req.prompt.startsWith("PHASE: COMPARE")) return step(req);
+    const versions = req.prompt.slice(req.prompt.indexOf("VERSION A:"));
+    const newIsA = versions.indexOf(`"hello-world"`) < versions.indexOf(`"hello_world"`);
+    const pick = options.better ?? "new";
+    const better = pick === "equal" ? "equal" : (pick === "new") === newIsA ? "A" : "B";
+    return { ...(await step({ ...req, prompt: "PHASE: REVIEW" })), output: JSON.stringify({ better }) };
+  };
+  const outcome = await t.go(a);
+  const testFile = () => readFileSync(join(t.ws.path, "test/slug.test.js"), "utf8");
+  return { ...t, a, steps, outcome, testFile };
+}
+
+describe("a test fault goes to the tester without asking", () => {
+  // scenario: a-failed-check-is-judged-before-it-is-sent-on/a-test-is-at-fault, the-tester-may-change-what-contradicts-the-spec/wrong-assertion-replaced, a-changed-assertion-passes-a-blind-check/new-version-wins
+  it("has the tester correct it blind, checks the change blind, and notes it", async () => {
+    const t = await routed();
+    expect(t.outcome).toMatchObject({ status: "done" });
+    expect(t.testFile()).toBe(GOOD_TEST);
+    expect(t.a.counts.code).toBe(1);
+    const tester = t.steps.find((q) => q.prompt.includes("says these tests are at fault"))!;
+    expect(tester.prompt).toContain(WRONG_LINE);
+    expect(tester.prompt).not.toContain("NOTE-FOR-FIXING");
+    expect(tester.denyRead).toContain(t.ws.path);
+    const compare = t.steps.find((q) => q.prompt.startsWith("PHASE: COMPARE"))!;
+    expect(compare.cwd).not.toBe(t.ws.path);
+    expect(compare.denyRead).toContain(t.ws.path);
+    expect(compare.prompt).not.toContain("exports.slugify");
+    expect(t.run().testChanges).toEqual([expect.objectContaining({ by: "judge", file: "test/slug.test.js", removed: [expect.stringContaining(WRONG_LINE)], for: [SCENARIO] })]);
+    expect(t.gates("blind-check")).toEqual([true]);
+  });
+
+  // scenario: a-changed-assertion-passes-a-blind-check/old-version-wins-or-unclear
+  it.each(["old", "equal"] as const)("stops for a person when the blind check answers %s", async (better) => {
+    const t = await routed({ better });
+    expect(t.outcome.status).toBe("stopped");
+    expect(t.testFile()).toBe(WRONG_TEST);
+    expect(t.run()).toMatchObject({ state: "awaiting_human", judgement: { taskId: "1.1" } });
+    expect(t.run().testChanges ?? []).toEqual([]);
+  });
+
+  // scenario: a-test-fault-names-what-the-factory-can-check/wrong-assertion-with-no-basis, a-test-fault-quotes-what-it-rests-on/quote-not-found
+  it.each([
+    ["no scenario", { for: "made-up" }],
+    ["words the plan does not hold", { spec: "it gives an underscore" }],
+    ["a line the test does not hold", { line: "assert.ok(neverWritten)" }],
+    ["a file that is not the task's test", { file: "slug.js" }],
+  ])("stops for a person when the judge names %s", async (_name, over) => {
+    const t = await routed({ reply: (s) => blame(s, over) });
+    expect(t.outcome.status).toBe("stopped");
+    expect(t.a.counts.verify).toBe(1);
+  });
+
+  // scenario: a-judged-tester-sees-no-implementation/what-the-tester-is-given
+  it("stops for a person when the tester cannot be kept from the implementation", async () => {
+    const t = await routed({ boundary: false });
+    expect(t.outcome.status).toBe("stopped");
+    expect(t.a.counts.verify).toBe(1);
+  });
+});
+
+describe("what counts as a changed test", () => {
+  it("sees a re-indented, moved or inserted line, not only a removed one", () => {
+    const before = "if (a) {\n}\ncheck(x);\n";
+    expect(changedLines(before, "if (a) {\n  check(x);\n}\n").removed).toEqual(["check(x);"]);
+    expect(changedLines("one\ntwo\n", "return;\none\ntwo\n")).toEqual({ removed: [], added: ["return;"] });
+  });
+
+  it("accepts only a whole line of the test as the quoted assertion", () => {
+    const files = new Map([["t.test.js", '  assert.equal(a, "x");\n']]);
+    const spec = new Map([["s", "it returns y"]]);
+    const fault = (line: string) => [{ file: "t.test.js", kind: "wrong" as const, for: "s", spec: "returns y", line }];
+    expect(grounded(fault('assert.equal(a, "x");'), files, spec)).toBe(true);
+    expect(grounded(fault("assert.equal"), files, spec)).toBe(false);
+  });
+
+  it("blind-checks a change that only adds lines", async () => {
+    const t = await setup({ maxRetriesPerTask: 4 });
+    const disabled = WRONG_TEST.replace('test("slugify", () => {', 'test("slugify", () => {\n  return;');
+    const a = agents({ verify: (n, ws) => write(ws, "test/slug.test.js", n === 1 ? WRONG_TEST : disabled), code: (_n, ws) => write(ws, "slug.js", GOOD_IMPL), review: () => APPROVE, judge: () => blame(t) });
+    a.reviewer.adapter.canDenyRead = async () => true;
+    await t.go(a);
+    // The added line leaves the test passing on nothing, so it never reaches the blind check or it is refused there.
+    expect(readFileSync(join(t.ws.path, "test/slug.test.js"), "utf8")).toBe(WRONG_TEST);
+  });
+});
+
+describe("limits of a correction", () => {
+  it("still lets a person answer when the correction never passes before the retries run out", async () => {
+    const t = await setup({ maxRetriesPerTask: 2 });
+    // The tester never changes anything when asked.
+    const a = agents({ verify: (n, ws) => { if (n === 1) write(ws, "test/slug.test.js", WRONG_TEST); }, code: (_n, ws) => write(ws, "slug.js", GOOD_IMPL), review: () => APPROVE, judge: () => blame(t) });
+    a.reviewer.adapter.canDenyRead = async () => true;
+    expect((await t.go(a)).status).toBe("stopped");
+    expect(t.run()).toMatchObject({ state: "awaiting_human", judgement: { taskId: "1.1", fault: "test" } });
+  });
+
+  it("keeps the list of changed tests small enough for a pull request", () => {
+    const lines = Array.from({ length: 40 }, (_v, i) => `assert(${"x".repeat(200)}${i});`);
+    const changes = Array.from({ length: 30 }, (_v, i) => ({ taskId: "1", file: `test/t${i}.test.js`, by: "judge" as const, removed: lines, added: lines }));
+    const text = changedTests(changes).join("\n");
+    expect(text.length).toBeLessThan(25_000);
+    expect(text).toContain("more changed file(s) are not shown");
+  });
+});
+
+describe("what a later review found", () => {
+  it("drops the whole list of blamed tests when one entry cannot be read", () => {
+    const reply = JSON.stringify({ fault: "test", tests: [{ file: "a.test.js", kind: "broken" }, { kind: "broken" }] });
+    expect(parseJudgement(reply).faults).toEqual([]);
+  });
+
+  it("leaves changed test lines out of an export", async () => {
+    const t = await routed();
+    const out = join(mkdtempSync(join(tmpdir(), "export-")), "bundle");
+    exportRun(t.store, t.runId, out);
+    expect(t.run().testChanges?.length).toBe(1);
+    expect(readFileSync(join(out, "run.json"), "utf8")).not.toContain("testChanges");
+  });
+
+  it("runs the coder in the same attempt when the tests a review asked for fail", async () => {
+    const t = await setup({ maxRetriesPerTask: 3 });
+    const stricter = `${GOOD_TEST}test("new", () => assert.strictEqual(require("../slug.js").slugify("A"), "z"));\n`;
+    const reply = JSON.stringify({ approve: false, comments: "", concerns: [], tests: [{ for: SCENARIO, assert: "x" }] });
+    const a = agents({ verify: (n, ws) => write(ws, "test/slug.test.js", n === 1 ? GOOD_TEST : stricter), code: (_n, ws) => write(ws, "slug.js", GOOD_IMPL), review: (n) => (n === 1 ? reply : APPROVE) });
+    a.reviewer.adapter.canDenyRead = async () => true;
+    await t.go(a);
+    const coded = t.events().filter((e) => e.type === "step" && e.role === "coder").map((e) => e.attempt);
+    expect(coded.slice(0, 2)).toEqual([1, 2]);
+    expect(a.prompts.code![1]).toMatch(/fail/i);
+  });
+});
+
+describe("what counts as a revision", () => {
+  const held = (bytes: number[], mode = 0o644) => ({ bytes: Buffer.from(bytes), mode });
+  it("counts a deleted empty file, bytes that read the same, and the executable bit", () => {
+    expect(revisionOf(held([]), null)?.added).toContain("(the file was deleted)");
+    expect(revisionOf(held([0xff]), held([0xfe]))).toBeDefined();
+    expect(revisionOf(held([97]), held([97], 0o755))).toBeDefined();
+    expect(revisionOf(held([97]), held([97]))).toBeUndefined();
   });
 });

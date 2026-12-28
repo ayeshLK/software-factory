@@ -76,7 +76,10 @@ export function exportRun(store: RunStore, runId: string, outDir: string, option
     writeRedacted(redact, join(src.dir, rel), join(outDir, rel));
     written.push(rel);
   };
-  copy("run.json");
+  // The run also holds changed test lines for the pull request. An export carries metadata, not test source.
+  const { testChanges: _lines, ...state } = JSON.parse(readFileSync(src.run, "utf8")) as Record<string, unknown>;
+  writeFileSync(join(outDir, "run.json"), redact(`${JSON.stringify(state, null, 2)}\n`));
+  written.push("run.json");
   if (existsSync(src.events)) copy("events.jsonl");
   for (const dir of ["evidence", "plan-draft", "plan-approved"]) for (const f of filesUnder(join(src.dir, dir))) copy(join(dir, f));
   if (existsSync(src.planEdits)) copy("plan-edits.diff");

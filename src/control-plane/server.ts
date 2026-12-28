@@ -215,7 +215,10 @@ export function handle({ method, path: target, headers, body }: Request, { store
   if (!match?.[1]) return notFound();
   const id = knownRun(store, match[1]);
   if (id === undefined) return notFound();
-  return json(200, match[2] ? events(id) : store.load(id));
+  if (match[2]) return json(200, events(id));
+  // The run also holds changed test lines for the pull request. The dashboard serves metadata only.
+  const { testChanges: _lines, ...shown } = store.load(id);
+  return json(200, shown);
 
   async function decide(encodedId: string, action: string | undefined): Promise<Response> {
     const rejecting = action === "reject";

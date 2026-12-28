@@ -13,8 +13,8 @@
 // limitations under the License.
 
 
-import { existsSync, mkdirSync, rmSync, symlinkSync, appendFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { runCommand } from "../platform/index.js";
 import { git } from "./git.js";
 
@@ -40,12 +40,52 @@ export async function exportTree(source: string, dest: string): Promise<string> 
   await git(dest, ["init", "-q"]);
   const linked = existsSync(join(source, "node_modules")) && !existsSync(join(dest, "node_modules"));
   if (linked) {
-    symlinkSync(join(source, "node_modules"), join(dest, "node_modules"));
+    linkDependencies(source, dest);
     appendFileSync(join(dest, ".git", "info", "exclude"), "node_modules\n");
   }
   await git(dest, ["add", "-A"]);
   await git(dest, ["-c", "user.name=software-factory", "-c", "user.email=factory@localhost", "commit", "-q", "--allow-empty", "-m", "task start"]);
   return git(dest, ["rev-parse", "HEAD"]);
+}
+
+/**
+ * Give the copy the source's dependencies. A workspace package is installed as a link back into the source, which
+ * would run the source's code from the copy, so such links are pointed at the copy instead.
+ */
+function linkDependencies(source: string, dest: string): void {
+  const modules = join(source, "node_modules");
+  const root = realpathSync(source);
+  const installed = realpathSync(modules);
+  const entries = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).map((name) => join(dir, name)) : []);
+  // Where a link leads inside the source but outside its installed packages, as a path relative to the source.
+  const inSource = (path: string): string | undefined => {
+    if (!lstatSync(path).isSymbolicLink() || !existsSync(path)) return undefined;
+    const to = realpathSync(path);
+    const within = (folder: string) => to === folder || to.startsWith(folder + sep);
+    return within(root) && !within(installed) ? relative(root, to) : undefined;
+  };
+  const nested = entries(modules).filter((path) => /^(@|\.bin$)/.test(basename(path)) && !lstatSync(path).isSymbolicLink());
+  if (![...entries(modules), ...nested.flatMap(entries)].some((path) => inSource(path) !== undefined)) {
+    symlinkSync(modules, join(dest, "node_modules"));
+    return;
+  }
+  const mirror = (from: string, to: string) => {
+    mkdirSync(to, { recursive: true });
+    for (const path of entries(from)) {
+      const target = join(to, basename(path));
+      const own = inSource(path);
+      if (own !== undefined) {
+        symlinkSync(join(dest, own), target);
+        // A package's own dependencies, installed under it where versions conflict, are not in the commit.
+        const nestedModules = join(root, own, "node_modules");
+        const copied = join(dest, own, "node_modules");
+        if (existsSync(nestedModules) && existsSync(join(dest, own)) && !existsSync(copied)) symlinkSync(nestedModules, copied);
+      }
+      else if (nested.includes(path)) mirror(path, target);
+      else symlinkSync(path, target);
+    }
+  };
+  mirror(modules, join(dest, "node_modules"));
 }
 
 export function removeTree(dest: string): void {

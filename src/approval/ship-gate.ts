@@ -30,7 +30,7 @@ import type { PromptSet } from "../prompts/load.js";
 import type { Budgets } from "../schemas/config.js";
 import { branchFingerprint, git } from "../workspace/git.js";
 import type { ApprovalChannel } from "./channel.js";
-import { computeRisk, effectiveRisk, type RiskFacts } from "./risk.js";
+import { computeRisk, effectiveRisk, maxRisk, type RiskFacts } from "./risk.js";
 
 /** Read the facts about the finished change straight from git and the run record. No agent is consulted. */
 export async function collectRiskFacts(ws: Workspace, run: Run, reviewerConcerns: number): Promise<RiskFacts> {
@@ -125,7 +125,9 @@ export async function shipGate(input: {
 
   const computed = computeRisk(await collectRiskFacts(ws, run, countReviewerConcerns(log)), input.riskConfig);
   const effective = effectiveRisk(plan.risk, computed);
-  const riskReasons = effective.reasons.map((r) => r.why);
+  // A changed assertion is never low risk: a person has to read it before merging.
+  if (run.testChanges?.length) effective.level = maxRisk(effective.level, "medium");
+  const riskReasons = [...effective.reasons.map((r) => r.why), ...(run.testChanges?.length ? ["accepted test assertions were changed after a judgement (see Changed tests)"] : [])];
   log.append({ type: "risk", data: { declared: plan.risk, computed: computed.level, effective: effective.level, reasons: riskReasons.join(" | ") } });
 
   const drafted: DraftOutcome = input.publisher
@@ -137,7 +139,7 @@ export async function shipGate(input: {
   const lastPushedCommit = await git(ws.path, ["rev-parse", `refs/heads/${ws.branch}`]);
   const result = await ship(
     ws,
-    { plan, text: { ...drafted.text, note: drafted.note }, tasks: run.tasks.map((t) => ({ id: t.id, description: plan.tasks.find((p) => p.id === t.id)?.description ?? t.id, status: t.status })), verification: results.map((r) => ({ name: r.name, ok: r.ok })), effectiveRisk: effective.level, riskReasons },
+    { plan, text: { ...drafted.text, note: drafted.note }, tasks: run.tasks.map((t) => ({ id: t.id, description: plan.tasks.find((p) => p.id === t.id)?.description ?? t.id, status: t.status })), verification: results.map((r) => ({ name: r.name, ok: r.ok })), effectiveRisk: effective.level, riskReasons, ...(run.testChanges?.length ? { testChanges: run.testChanges } : {}) },
     input.client,
   );
   if (result.status === "pr_opened") {

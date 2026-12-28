@@ -68,9 +68,15 @@ export function judgePrompt(plan: Plan, task: PlanTask | undefined, diff: string
 }
 
 /** The tester's input when a person said its tests are at fault. The output comes from its own copy, never from the run's worktree. */
-export function fixTestsPrompt(base: string, note: string, testFiles: readonly string[], output: string): string {
-  const said = note ? `\nWhat the person said:\n${note}` : "";
-  return `${base}\n\nYOUR ACCEPTED TESTS ARE IN THIS COPY: ${testFiles.join(", ") || "none"}\nA person has looked at a failing run and says these tests are at fault. Correct what is wrong. Change or remove an assertion only when it is wrong by the plan, and keep every scenario claim.${said}${output ? `\n\nWHAT THE CHECKS SAY IN YOUR COPY, where the implementation does not exist yet:\n${output}` : ""}`;
+export function fixTestsPrompt(base: string, note: string, testFiles: readonly string[], by: "person" | "judge" = "person"): string {
+  const said = note ? `\n${by === "person" ? "What the person said" : "What is at fault"}:\n${note}` : "";
+  const who = by === "person" ? "A person has looked at a failing run and says these tests are at fault." : "A judgement of a failing run says these tests are at fault.";
+  return `${base}\n\nYOUR ACCEPTED TESTS ARE IN THIS COPY: ${testFiles.join(", ") || "none"}\n${who} Correct what is wrong. Change or remove an assertion only when it is wrong by the plan, and keep every scenario claim.${said}\n\nRun the checks in your copy to see what they say of your tests. The implementation does not exist there.`;
+}
+
+/** The blind check's input: the words of the plan and two versions of the tests, with nothing saying which came first. */
+export function comparePrompt(spec: string, a: string, b: string): string {
+  return `PHASE: COMPARE\nWHAT THE PLAN SAYS:\n${spec}\n\nVERSION A:\n${a}\n\nVERSION B:\n${b}`;
 }
 
 export function supersedePrompt(plan: Plan, task: PlanTask, paths: readonly string[]): string {

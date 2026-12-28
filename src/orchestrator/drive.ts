@@ -335,7 +335,7 @@ async function driveLocked(deps: DriveDeps, runId: string): Promise<Run> {
         const task = plan.tasks.find((t) => t.id === next.id)!;
         out(`task ${task.id}: ${task.description}`);
         const outcome = await runTask({
-          store, runId, workspace: ws, plan, task, coder: binding("coder"), tester: binding("tester"), reviewer: binding("reviewer"), budgets: config.budgets, log, retrySession: config.retrySession,
+          store, runId, workspace: ws, plan, task, coder: binding("coder"), tester: binding("tester"), reviewer: binding("reviewer"), checker: blindChecker(binding, ownPublisher(config, deps.adapters)), budgets: config.budgets, log, retrySession: config.retrySession,
           prompts, evidenceDir: files.evidence, verifyTimeoutMs: deps.verifyTimeoutMs, clock,
         });
         if (outcome.status === "done") out(`  done in ${outcome.attempts} attempt(s)`);
@@ -377,12 +377,12 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
   const active = followUp.active!;
   if (active.stage === "reply") return replyToFollowUp(deps, run, log, clock);
   const plan = () => makePlanner(run.plannerKind ?? "builtin", prompts, deps.openspecBin).load(ws.path, run.approval!.change);
-  const agent = (role: "coder" | "tester" | "reviewer") => {
+  const agent = (role: "planner" | "coder" | "tester" | "reviewer") => {
     const { harness, model } = role === "tester" ? testerBinding(config.roles) : config.roles[role];
     return { adapter: deps.adapters[harness], model };
   };
   const workItem: WorkItemInput = {
-    store, runId: run.id, workspace: ws, coder: agent("coder"), tester: agent("tester"), reviewer: agent("reviewer"),
+    store, runId: run.id, workspace: ws, coder: agent("coder"), tester: agent("tester"), reviewer: agent("reviewer"), checker: blindChecker(agent, ownPublisher(config, deps.adapters)),
     budgets: config.budgets, log, retrySession: config.retrySession, prompts, evidenceDir: runFiles(store, run.id).evidence,
     verifyTimeoutMs: deps.verifyTimeoutMs, clock, signal: deps.signal,
   };
@@ -565,6 +565,18 @@ async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullab
       return deps.store.load(runId);
     }
   }
+}
+
+/** A model other than the reviewer's, the planner's first; the reviewer's own when every role uses it. */
+function blindChecker<A extends { model: string }>(binding: (role: "planner" | "coder" | "tester" | "reviewer") => A, publisher?: A): A {
+  const reviewer = binding("reviewer");
+  return [...(["planner", "coder", "tester"] as const).map(binding), ...(publisher ? [publisher] : [])].find((b) => b.model !== reviewer.model) ?? reviewer;
+}
+
+/** The publisher's own binding, when one is configured: one more model the blind check may use. */
+function ownPublisher(config: DriveDeps["config"], adapters: DriveDeps["adapters"]) {
+  const bound = config.roles.publisher;
+  return bound ? { adapter: adapters[bound.harness], model: bound.model } : undefined;
 }
 
 /** A person's answer to "who is at fault". */
