@@ -2,7 +2,7 @@
 
 ## 1. Keep and show the last coder step
 
-- [ ] 1.1 Completed and committed by hand, so this task changes nothing: run the pinned commands on the kept coder step already on the branch (`src/run/coder-report.ts`, the stop message, `status` and their tests). Its scenarios are listed under task 2.1 only so that they have an owner. (depends: none) (verify-only)
+- [x] 1.1 Completed and committed by hand, so this task changes nothing: run the pinned commands on the kept coder step already on the branch (`src/run/coder-report.ts`, the stop message, `status` and their tests). Its scenarios are listed under task 2.1 only so that they have an owner. (depends: none) (verify-only)
 
 ## 2. Dashboard
 
