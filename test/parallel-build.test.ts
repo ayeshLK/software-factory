@@ -618,6 +618,7 @@ describe("dependencies linked into the tester's copy", () => {
     mkdirSync(join(t.ws.path, "node_modules", "outside"));
     symlinkSync(join("..", "..", "packages", "a"), join(t.ws.path, "node_modules", "@own", "a"));
     write(t.ws.path, "packages/a/index.js", "module.exports = 'uncommitted';\n");
+    write(t.ws.path, "packages/a/node_modules/dep/index.js", "module.exports = 2;\n");
 
     const dest = join(mkdtempSync(join(tmpdir(), "copy-")), "tree");
     await exportTree(t.ws.path, dest);
@@ -625,6 +626,7 @@ describe("dependencies linked into the tester's copy", () => {
     expect(realpathSync(join(dest, "node_modules", "@own", "a"))).toBe(realpathSync(join(dest, "packages", "a")));
     expect(readFileSync(join(dest, "node_modules", "@own", "a", "index.js"), "utf8")).toBe("module.exports = 1;\n");
     expect(existsSync(join(dest, "node_modules", "outside"))).toBe(true);
+    expect(existsSync(join(dest, "packages", "a", "node_modules", "dep", "index.js"))).toBe(true);
     removeTree(dest);
   });
 });

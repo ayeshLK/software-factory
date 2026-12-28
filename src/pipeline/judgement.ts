@@ -97,3 +97,23 @@ export function changedLines(before: string, after: string): { removed: string[]
   }
   return { removed, added };
 }
+
+/** A test file as it was accepted or revised; null when it does not exist. */
+type Held = { bytes: Buffer; mode: number } | null;
+
+/**
+ * What a revision did to an accepted file, or undefined when it is byte for byte and mode for mode the same. The files
+ * are compared before they are read as text: deleting an empty file, or changing bytes that read the same, counts too.
+ */
+export function revisionOf(before: Held, after: Held): { removed: string[]; added: string[] } | undefined {
+  if (!before) return undefined;
+  const executable = (held: Held) => !!held && (held.mode & 0o111) !== 0;
+  if (after && before.bytes.equals(after.bytes) && executable(before) === executable(after)) return undefined;
+  const diff = changedLines(before.bytes.toString("utf8"), after?.bytes.toString("utf8") ?? "");
+  if (!after) diff.added.push("(the file was deleted)");
+  else if (executable(before) !== executable(after)) {
+    diff.removed.push(`(the file was ${executable(before) ? "" : "not "}executable)`);
+    diff.added.push(`(the file is ${executable(after) ? "" : "not "}executable)`);
+  } else if (diff.removed.length + diff.added.length === 0) diff.added.push("(the file's bytes changed, though its text reads the same)");
+  return diff;
+}

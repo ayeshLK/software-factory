@@ -40,7 +40,7 @@ import { classifyRed, copyTests, freezeTests, installFile, interfaceProblems, te
 import { sessionPaths } from "../harness/boundary.js";
 import { comparePrompt } from "./prompts.js";
 import { parseComparison, parseJudgement, parseVerdict, type Fault, type TestFault, type TestRequest } from "./verdict.js";
-import { changedLines, describeFaults, grounded, treeHash, type SavedTask } from "./judgement.js";
+import { describeFaults, grounded, revisionOf, treeHash, type SavedTask } from "./judgement.js";
 
 export interface RoleAgent {
   adapter: HarnessAdapter;
@@ -350,19 +350,11 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
    * a second agent that cannot see the implementation must first prefer the new version.
    */
   async function acceptFix(attempt: number, before: AcceptedTests, after: AcceptedTests, deny: string[]): Promise<void> {
-    const text = (tests: AcceptedTests, path: string) => tests.get(path)?.bytes.toString("utf8") ?? "";
-    // Whether a file can be run counts with its lines: some projects find their tests by it.
-    const executable = (tests: AcceptedTests, path: string) => !!tests.get(path) && (tests.get(path)!.mode & 0o111) !== 0;
-    const lines = (file: string) => {
-      const diff = changedLines(text(before, file), text(after, file));
-      if (executable(before, file) !== executable(after, file)) {
-        diff.removed.push(`(the file was ${executable(before, file) ? "" : "not "}executable)`);
-        diff.added.push(`(the file is ${executable(after, file) ? "" : "not "}executable)`);
-      }
-      return diff;
-    };
     // Any change to a test that was there counts, additions too: one inserted line can stop an assertion from running.
-    const changes = [...after.keys()].filter((file) => before.get(file)).map((file) => ({ file, ...lines(file) })).filter((c) => c.removed.length + c.added.length > 0);
+    const changes = [...after.keys()].flatMap((file) => {
+      const revision = revisionOf(before.get(file) ?? null, after.get(file) ?? null);
+      return revision ? [{ file, ...revision }] : [];
+    });
     if (changes.length === 0) return;
     const by = fixing!.by;
     // Only what was checked word for word is cited, and only on the file it was checked for.

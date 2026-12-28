@@ -74,7 +74,13 @@ function linkDependencies(source: string, dest: string): void {
     for (const path of entries(from)) {
       const target = join(to, basename(path));
       const own = inSource(path);
-      if (own !== undefined) symlinkSync(join(dest, own), target);
+      if (own !== undefined) {
+        symlinkSync(join(dest, own), target);
+        // A package's own dependencies, installed under it where versions conflict, are not in the commit.
+        const nestedModules = join(root, own, "node_modules");
+        const copied = join(dest, own, "node_modules");
+        if (existsSync(nestedModules) && existsSync(join(dest, own)) && !existsSync(copied)) symlinkSync(nestedModules, copied);
+      }
       else if (nested.includes(path)) mirror(path, target);
       else symlinkSync(path, target);
     }

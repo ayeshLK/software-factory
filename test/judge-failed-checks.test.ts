@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
 import type { StepRequest } from "../src/harness/types.js";
-import { changedLines, grounded } from "../src/pipeline/judgement.js";
+import { changedLines, grounded, revisionOf } from "../src/pipeline/judgement.js";
 import { parseJudgement } from "../src/pipeline/verdict.js";
 import { coreLayer } from "../src/prompts/core.js";
 import { RunStore } from "../src/run/store.js";
@@ -356,5 +356,15 @@ describe("what a later review found", () => {
     const coded = t.events().filter((e) => e.type === "step" && e.role === "coder").map((e) => e.attempt);
     expect(coded.slice(0, 2)).toEqual([1, 2]);
     expect(a.prompts.code![1]).toMatch(/fail/i);
+  });
+});
+
+describe("what counts as a revision", () => {
+  const held = (bytes: number[], mode = 0o644) => ({ bytes: Buffer.from(bytes), mode });
+  it("counts a deleted empty file, bytes that read the same, and the executable bit", () => {
+    expect(revisionOf(held([]), null)?.added).toContain("(the file was deleted)");
+    expect(revisionOf(held([0xff]), held([0xfe]))).toBeDefined();
+    expect(revisionOf(held([97]), held([97], 0o755))).toBeDefined();
+    expect(revisionOf(held([97]), held([97]))).toBeUndefined();
   });
 });
