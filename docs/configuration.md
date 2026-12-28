@@ -167,6 +167,12 @@ software-factory approve <run>                                    # start the ta
 
 If the run's worktree changed while it waited, `--fault` is refused. The reviewer's reasons are in the run's evidence folder, and `report --all` counts judgements and how often you overruled them. Each failed check costs one extra reviewer call. A merge of the base branch is not judged.
 
+#### What the coder said last
+
+When a task, a follow-up round or a follow-up base merge stops for you, for any reason but a budget, the factory keeps the reply of its last coder step, or the step's error when it failed. The stop message and `status <run>` show it under a label that says whose words they are and names the file, `evidence/<task>-coder-last.txt` in the run directory (`<task>` is the task id, `follow-up` or `follow-up-merge`). A reply is the coder's own claim: the factory does not check it. The first 1,500 characters are shown; the file holds the rest.
+
+Nothing is kept when no coder step ran or the factory cancelled the last one. The text is shown only while the run waits on that stop. After `approve --fault`, a stop that comes before another coder step shows the earlier text again.
+
 ### Declaring an interface
 
 A task line can end with `(interface: src/slug.ts exports slugify, truncate; src/text.ts exports words)`: the files the task creates or changes and the names they export, with names only and no signatures. The planner writes it for tasks that add something other code or tests import. Both the tester and the coder see it and are told to use exactly those paths and names, and the plan gate shows it under the task. A marker on a `(verify-only)` task or one with an entry that has no path or no name is rejected. To drop a marker, edit `tasks.md` at the plan gate before approving.
@@ -407,6 +413,8 @@ The core layer, which no file can remove, keeps the agents to the approved task.
 Each run keeps a content-light event log, evidence files for failing gates and the plan's history under `.git/factory/runs/<run>/` (where only the factory writes). It stays on your machine; the factory makes no network calls of its own. `export` and `archive` write a redacted copy; sessions are included only with `--include-sessions`.
 
 Redaction removes recognisable secrets (private keys, AWS, GitHub and Slack tokens, `sk-` keys, JWTs, bearer tokens), values of `name = value` pairs whose name looks secret, the values of environment variables with secret-looking names or named in `redactEnv`, and anything matching `redactPatterns` (regular expressions). It is best effort: skim a bundle before you share it.
+
+The text kept from a coder's last step is in its evidence file only, never in the event log or `run.json`. Terminal control sequences are stripped from it and the same redaction applied before it is written.
 
 ## Suggestions
 

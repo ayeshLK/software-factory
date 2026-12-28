@@ -154,6 +154,13 @@ export const RunSchema = z.object({
     removed: z.array(z.string()),
     added: z.array(z.string()),
   })).optional(),
+  /** The evidence file holding the coder's last step, for the stop the run waits on. */
+  coderReport: z.object({
+    taskId: z.string().min(1),
+    attempt: z.number().int().nonnegative(),
+    outcome: z.enum(["reply", "error", "nothing"]),
+    file: z.string().min(1),
+  }).optional(),
   /** A stop that kept the task's uncommitted work, waiting for a person to say who is at fault. */
   judgement: z.object({
     taskId: z.string().min(1),

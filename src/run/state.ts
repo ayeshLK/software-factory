@@ -71,6 +71,8 @@ export function transition(run: Run, to: RunState, now: Date, options: Transitio
   } else if (!wasWaiting && willWait) {
     next.waitingSince = now.toISOString();
   }
+  // It belongs to one stop.
+  next.coderReport = undefined;
   if (to === "awaiting_human") {
     next.reason = options.reason;
     next.resumeTo = options.resumeTo;

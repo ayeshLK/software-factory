@@ -131,6 +131,7 @@ export function finishClosedFollowUp(run: Run, now: Date): Run {
     reason: undefined,
     resumeTo: undefined,
     waitingSince: undefined,
+    coderReport: undefined,
     waitedMs: run.waitedMs + (waitingSince ? Math.max(0, now.getTime() - Date.parse(waitingSince)) : 0),
     followUp: { ...run.followUp!, active: undefined },
   };

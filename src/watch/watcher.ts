@@ -71,7 +71,7 @@ export async function watchRuns({
           if (now - (lastChecked.get(file) ?? -Infinity) < config.followUp.pollMinutes * 60_000) continue;
           lastChecked.set(file, now);
           const store = new RunStore(join(await factoryDir(repo, stopped), "runs"), clock);
-          if (await checkWatchedRun({ ...deps, prClient, store, repo, home, config, clock, out, signal: stopped }, runId) === "remove") {
+          if (await checkWatchedRun({ ...deps, prClient, store, repo, home, config, env, clock, out, signal: stopped }, runId) === "remove") {
             rmSync(file, { force: true });
             lastChecked.delete(file);
           }

@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { join, resolve } from "node:path";
 import type { HarnessAdapter, Privilege, StepResult } from "../harness/types.js";
 import { canRetry, stepTimeBreach, escalateRetries, evaluateBudgets, recordCall, stepAllowance, stopOnBreach, type BudgetBreach } from "../run/budgets.js";
+import { coderReference, saveCoderReport, type CoderReference, type CoderStep } from "../run/coder-report.js";
 import { transition } from "../run/state.js";
 import type { RunStore } from "../run/store.js";
 import { startAttempt } from "../run/tasks.js";
@@ -24,8 +25,9 @@ import { changedBetween, findViolations, isTestFile, snapshot, type PathRules } 
 import { defaultRegistry, type RoleDefinition } from "../roles/registry.js";
 import type { Budgets } from "../schemas/config.js";
 import type { Plan } from "../schemas/plan.js";
-import type { Workspace } from "../schemas/run.js";
+import type { Run, Workspace } from "../schemas/run.js";
 import type { EventLog } from "../trace/log.js";
+import type { RedactionOptions } from "../trace/redact.js";
 import { checkPlanImmutable, restoreApprovedPlan } from "../verify/approval.js";
 import { runCommands } from "../verify/commands.js";
 import { evaluateVerification, failureFeedback } from "../verify/evaluate.js";
@@ -64,6 +66,8 @@ export interface WorkItemInput {
   retrySession?: Partial<Record<"coder" | "tester" | "reviewer", "fresh" | "resume">>;
   /** Where failing evidence (command output, feedback) is kept, referenced from gate events. Under the run directory. */
   evidenceDir?: string;
+  /** What is removed from the coder's text before it is kept. */
+  redaction?: RedactionOptions;
   /** Prompt layers. Defaults to the built-in prompts only. */
   prompts?: PromptSet;
   verifyTimeoutMs?: number;
@@ -182,8 +186,25 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
 
   const lastSession = new Map<string, string>();
 
+  /** The last coder step that ran to its end, kept for a person if the work stops. */
+  let lastCoder: CoderStep | CoderReference | undefined = saved?.coder;
+  let budgetStopped = false;
+
+  function keepCoderReport(): void {
+    if (!lastCoder || budgetStopped) return;
+    const run = store.load(runId);
+    if (run.state !== "awaiting_human") return;
+    saveCoderReport(store, runId, coderReportId(run), lastCoder, input.redaction);
+  }
+
+  /** A follow-up round's file is named for the round, whatever its work item is called; a base merge keeps its own. */
+  function coderReportId(run: Run): string {
+    return run.followUp?.active && !merge ? "follow-up" : id;
+  }
+
   /** Stop the run on a spent budget. Of two steps running side by side, only the first to notice records it. */
   function stopForBudget(breach: BudgetBreach): never {
+    budgetStopped = true;
     const run = store.load(runId);
     if (run.state !== "failed" && run.state !== "awaiting_human") {
       store.save(stopOnBreach(run, breach, clock()));
@@ -223,8 +244,11 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     const allowance = stepAllowance(run, budgets, clock());
     if ("breach" in allowance) stopForBudget(allowance.breach);
     const { timeoutMs } = allowance;
+    // A step that is cancelled leaves nothing, not even what an earlier one said.
+    if (role === "coder") lastCoder = undefined;
     const res = await agent.adapter.run({ role, prompt: built.prompt, system: built.system, cwd: where.cwd ?? ws.path, model: agent.model, privilege, timeoutMs, resumeSessionId, signal: stepSignal, ...(where.denyRead ? { denyRead: where.denyRead } : {}) });
     if (res.sessionRef?.sessionId) lastSession.set(sessionKey, res.sessionRef.sessionId);
+    if (role === "coder" && !stepSignal?.aborted) lastCoder = { attempt, failed: !res.ok, text: res.ok ? res.output : res.error ?? "step failed" };
     log.append({
       type: "step", taskId: id, attempt, role, harness: agent.adapter.name, model: agent.model, ok: res.ok && !stepSignal?.aborted,
       parent: lastFailureSeq, sessionRef: res.sessionRef, costUsd: res.costUsd, tokens: res.tokens, durationMs: res.durationMs,
@@ -414,7 +438,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     const reason = `task ${id}: ${why.length > 500 ? `${why.slice(0, 500)}...` : why}. Say who is at fault with \`approve ${runId} --fault code|test|both [--note "..."]\`, or \`approve ${runId}\` to start the task again`;
     let judgement: typeof run.judgement;
     if (input.evidenceDir) {
-      const state: SavedTask = { acceptance: [...acceptance], taskStart: [...taskStart], testsReturned, judgeRoundUsed, parallelBuilt, failure, note };
+      const state: SavedTask = { acceptance: [...acceptance], taskStart: [...taskStart], testsReturned, judgeRoundUsed, parallelBuilt, failure, note, ...(lastCoder ? { coder: "text" in lastCoder ? coderReference(coderReportId(run), lastCoder, input.redaction) : lastCoder } : {}) };
       // Beside the evidence, not in it: this holds whole test files, which exports and archives must not copy.
       const dir = join(input.evidenceDir, "..", "state");
       mkdirSync(dir, { recursive: true });
@@ -663,6 +687,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           ? transition(run, "awaiting_human", clock(), { reason: `follow-up retry limit reached: ${evidence}`, resumeTo: run.state })
           : escalateRetries(run, id, evidence, clock()));
         log.append({ type: "escalated", ok: false, taskId: id, parent: lastFailureSeq, data: active ? undefined : { reason: lastFailure.slice(0, 300) } });
+        keepCoderReport();
         return { status: "escalated", reason: stopped.reason ?? lastFailure, attempts: work.attempts };
       }
       let attempt = work.attempts + 1;
@@ -949,8 +974,9 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       return { status: "done", commit, attempts: attempt };
     }
   } catch (e) {
-    if (e instanceof StopRun) return { status: "stopped", reason: e.message };
-    throw e;
+    if (!(e instanceof StopRun)) throw e;
+    keepCoderReport();
+    return { status: "stopped", reason: e.message };
   } finally {
     await merge?.abort();
     // A parallel task that did not finish leaves nothing behind: not the tester's folder, and not the coder's files.
