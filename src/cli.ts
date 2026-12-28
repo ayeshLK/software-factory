@@ -31,7 +31,7 @@ import { startBackground } from "./platform/index.js";
 import { HARNESS_VARIANTS } from "./prompts/core.js";
 import { loadPromptSet, PromptError, type Harness } from "./prompts/load.js";
 import { showPrompt } from "./prompts/show.js";
-import { readCoderReport } from "./run/coder-report.js";
+import { showCoderReport, showRunState } from "./run/coder-report.js";
 import { acquireRunLock, RunBusyError } from "./run/lock.js";
 import { reopenRun, budgetStopKind } from "./run/reopen.js";
 import { RunStore } from "./run/store.js";
@@ -484,20 +484,8 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1_000_000_000).toFixed(1)} GB`;
 }
 
-function showCoderReport(store: RunStore, run: import("./schemas/run.js").Run, out: (s: string) => void): void {
-  const report = readCoderReport(store, run);
-  if (!report) return;
-  out(report.label);
-  if (report.missing) out("the file is missing");
-  else if (report.text) out(report.text.replace(/^/gm, "  "));
-  if (report.cut) out(`(the text was cut; ${report.file} holds the rest)`);
-}
-
 function summarize(run: import("./schemas/run.js").Run, store: RunStore, out: (s: string) => void): number {
-  out(`run ${run.id} is ${run.state}${run.reason ? `: ${run.reason}` : ""}`);
-  showCoderReport(store, run, out);
-  if (run.state === "awaiting_human" && run.judgement) out(`It is waiting for you to say who is at fault: \`approve ${run.id} --fault code|test|both [--note "..."]\`. \`approve ${run.id}\` starts the task again; \`reject ${run.id}\` gives up.`);
-  else if (run.state === "awaiting_human") out(`It is waiting for a person. \`approve ${run.id}\` lets it continue; \`reject ${run.id}\` gives up. \`status ${run.id}\` shows where it stands.`);
+  showRunState(store, run, out);
   return run.state === "failed" ? 1 : 0;
 }
 

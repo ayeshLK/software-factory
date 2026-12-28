@@ -169,7 +169,7 @@ If the run's worktree changed while it waited, `--fault` is refused. The reviewe
 
 #### What the coder said last
 
-When a task, a follow-up round or a follow-up base merge stops for you, for any reason but a budget, the factory keeps the reply of its last coder step, or the step's error when it failed. The stop message and `status <run>` show it under a label that says whose words they are and names the file, `evidence/<task>-coder-last.txt` in the run directory (`<task>` is the task id, `follow-up` or `follow-up-merge`). A reply is the coder's own claim: the factory does not check it. The first 1,500 characters are shown; the file holds the rest.
+When a task, a follow-up round or a follow-up base merge stops for you, for any reason but a budget, the factory keeps the reply of its last coder step, or the step's error when it failed. The stop message and `status <run>` show it under a label that says whose words they are and names the file, `evidence/<task>-coder-last.txt` in the run directory (`<task>` is the task id, `follow-up` or `follow-up-merge`). A reply is the coder's own claim: the factory does not check it. The first 1,500 characters are shown; the file holds the rest. A follow-up round also keeps the step when its push then stops for you, and `watch` prints a stop it drives a follow-up into.
 
 Nothing is kept when no coder step ran or the factory cancelled the last one. The text is shown only while the run waits on that stop. After `approve --fault`, a stop that comes before another coder step shows the earlier text again.
 

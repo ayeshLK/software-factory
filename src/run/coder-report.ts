@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Run } from "../schemas/run.js";
 import { stripControls } from "../terminal/style.js";
@@ -57,15 +57,56 @@ export interface CoderReport {
  * a reference. Given the reference of an earlier stop, the file that stop wrote is referred to again.
  */
 export function saveCoderReport(store: RunStore, runId: string, id: string, step: CoderStep | CoderReference, redaction?: RedactionOptions): void {
-  let reference: CoderReference;
-  if ("text" in step) {
-    reference = coderReference(id, step, redaction);
-    mkdirSync(join(store.dir(runId), "evidence"), { recursive: true });
-    writeFileSync(join(store.dir(runId), reference.file), storable(step, redaction));
-  } else {
-    reference = step;
+  const coderReport = writeCoderStep(store, runId, id, step, redaction);
+  store.save({ ...store.load(runId), coderReport });
+}
+
+function writeCoderStep(store: RunStore, runId: string, id: string, step: CoderStep | CoderReference, redaction?: RedactionOptions): CoderReference {
+  if (!("text" in step)) return step;
+  const reference = coderReference(id, step, redaction);
+  mkdirSync(join(store.dir(runId), "evidence"), { recursive: true });
+  writeFileSync(join(store.dir(runId), reference.file), storable(step, redaction));
+  return reference;
+}
+
+/** A follow-up's work succeeded: keep its coder step with the round, in case the push phase stops for a person. */
+export function retainCoderStep(store: RunStore, runId: string, id: string, step: CoderStep | CoderReference, redaction?: RedactionOptions): void {
+  const coder = writeCoderStep(store, runId, id, step, redaction);
+  const run = store.load(runId);
+  if (!run.followUp?.active) return;
+  store.save({ ...run, followUp: { ...run.followUp, active: { ...run.followUp.active, coder } } });
+}
+
+/**
+ * A budget stop keeps nothing: remove the file of the step the round retained, and return the run without its
+ * reference. The caller saves it. Only a follow-up's own file inside the run's evidence directory is removed.
+ */
+export function discardRetainedCoderStep(store: RunStore, run: Run): Run {
+  const coder = run.followUp?.active?.coder;
+  if (!coder) return run;
+  const evidence = join(store.dir(run.id), "evidence");
+  const own = ["follow-up", "follow-up-merge"].some((id) => coder.file === `evidence/${id}-coder-last.txt`);
+  if (own && existsSync(evidence) && realpathSync(evidence) === join(realpathSync(store.dir(run.id)), "evidence")) {
+    rmSync(join(store.dir(run.id), coder.file), { force: true });
   }
-  store.save({ ...store.load(runId), coderReport: reference });
+  return { ...run, followUp: { ...run.followUp!, active: { ...run.followUp!.active!, coder: undefined } } };
+}
+
+/** Say where a run stands, with the coder's kept text and, when it waits for a person, the command that answers. */
+export function showRunState(store: RunStore, run: Run, out: (line: string) => void, program = ""): void {
+  out(`run ${run.id} is ${run.state}${run.reason ? `: ${run.reason}` : ""}`);
+  showCoderReport(store, run, out);
+  if (run.state === "awaiting_human" && run.judgement) out(`It is waiting for you to say who is at fault: \`${program}approve ${run.id} --fault code|test|both [--note "..."]\`. \`${program}approve ${run.id}\` starts the task again; \`${program}reject ${run.id}\` gives up.`);
+  else if (run.state === "awaiting_human") out(`It is waiting for a person. \`${program}approve ${run.id}\` lets it continue; \`${program}reject ${run.id}\` gives up. \`${program}status ${run.id}\` shows where it stands.`);
+}
+
+export function showCoderReport(store: RunStore, run: Run, out: (line: string) => void): void {
+  const report = readCoderReport(store, run);
+  if (!report) return;
+  out(report.label);
+  if (report.missing) out("the file is missing");
+  else if (report.text) out(report.text.replace(/^/gm, "  "));
+  if (report.cut) out(`(the text was cut; ${report.file} holds the rest)`);
 }
 
 /** The kept text of the stop the run is waiting on, cut for showing; undefined when there is none. */

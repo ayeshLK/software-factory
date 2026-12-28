@@ -17,7 +17,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { join, resolve } from "node:path";
 import type { HarnessAdapter, Privilege, StepResult } from "../harness/types.js";
 import { canRetry, stepTimeBreach, escalateRetries, evaluateBudgets, recordCall, stepAllowance, stopOnBreach, type BudgetBreach } from "../run/budgets.js";
-import { coderReference, saveCoderReport, type CoderReference, type CoderStep } from "../run/coder-report.js";
+import { coderReference, retainCoderStep, saveCoderReport, type CoderReference, type CoderStep } from "../run/coder-report.js";
 import { transition } from "../run/state.js";
 import type { RunStore } from "../run/store.js";
 import { startAttempt } from "../run/tasks.js";
@@ -971,6 +971,10 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       signal?.throwIfAborted();
       const commit = await item.onSuccess({ attempts: attempt, concerns: [...verdict.concerns, ...ownConcerns] });
       finished = true;
+      if (lastCoder) {
+        const run = store.load(runId);
+        if (run.followUp?.active) retainCoderStep(store, runId, coderReportId(run), lastCoder, input.redaction);
+      }
       return { status: "done", commit, attempts: attempt };
     }
   } catch (e) {

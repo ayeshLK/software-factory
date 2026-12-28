@@ -38,6 +38,7 @@ import { selectComments } from "../run/comments.js";
 import { approveFollowUp, checkFollowUpHead, fetchFollowUpHead, finishClosedFollowUp, mergeFollowUpHead, startFollowUpLocked } from "../run/follow-up.js";
 import { replyToFollowUp } from "../run/follow-up-replies.js";
 import { loadFollowUpRequests, saveTriage, triageComments } from "../run/triage.js";
+import { discardRetainedCoderStep, showRunState } from "../run/coder-report.js";
 import { lockRun } from "../run/lock.js";
 import { transition } from "../run/state.js";
 import { allDone, blockedTasks, eligibleTasks } from "../run/tasks.js";
@@ -225,13 +226,18 @@ export async function checkWatchedRun(deps: DriveDeps, runId: string): Promise<"
         const updated = { ...latest, followUp: { ...latest.followUp!, active: { ...active, failures } } };
         if (failures >= 3) {
           const message = error instanceof Error ? error.message : String(error);
-          store.save(transition(updated, "awaiting_human", clock(), {
+          const stopped = transition(updated, "awaiting_human", clock(), {
             reason: `follow-up failed three times: ${message}`, resumeTo: latest.state,
-          }));
+          });
+          store.save({ ...stopped, coderReport: active.stage === "ship" ? active.coder : undefined });
           log.append({ type: "follow-up.waiting", data: { stage: active.stage } });
         } else store.save(updated);
       }
       throw error;
+    } finally {
+      // The round was not waiting when it was driven, so a wait found now is a new stop, reported this once.
+      const latest = store.load(runId);
+      if (latest.state === "awaiting_human") showRunState(store, latest, deps.out ?? (() => {}), "software-factory ");
     }
     return "keep";
   } finally {
@@ -395,7 +401,7 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
   const now = clock();
   const breach = evaluateBudgets(run, config.budgets, now);
   if (breach) {
-    const stopped = store.save(stopOnBreach(run, breach, now));
+    const stopped = store.save(stopOnBreach(discardRetainedCoderStep(store, run), breach, now));
     log.append({ type: "follow-up.waiting", data: { budget: breach.kind } });
     return stopped;
   }
