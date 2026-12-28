@@ -334,3 +334,38 @@ The factory SHALL stop showing the kept text once the run leaves the stop it bel
 - **GIVEN** a run that stopped to ask who is at fault and showed the coder's reply
 - **WHEN** it is approved with `--fault test`, and it stops again before another coder step has run
 - **THEN** the stop message and `status` show that same reply
+
+### Requirement: A resume that cannot prompt does not print the coder's text
+As an exception to showing the kept text in the stop message, `resume --no-prompt` SHALL NOT print it, since its output is saved to a file when the dashboard runs it. It SHALL still print the line that names the evidence file, and say to read the text with `software-factory status <run>`.
+
+#### Scenario: Reply
+- **GIVEN** a run carried on by `resume --no-prompt`
+- **WHEN** it stops after the coder replied
+- **THEN** its output holds the label line naming the evidence file and the `status` command, and none of the reply
+
+#### Scenario: Error of a failed step
+- **GIVEN** a coder whose last step fails with an error
+- **WHEN** `resume --no-prompt` stops
+- **THEN** its output holds none of the error's text
+
+#### Scenario: Other commands
+- **WHEN** `status`, `run`, `approve`, a prompting `resume` or `watch` shows the stop
+- **THEN** the text is shown as before
+
+### Requirement: Status shows the run's title
+The `software-factory status` list SHALL show a run's whole title in place of its request. `software-factory status <run>` SHALL show the title on a `title:` line directly above the full request. For a run without a title both outputs SHALL be as they were before titles existed.
+
+#### Scenario: Title in the list
+- **GIVEN** a run with a title of 100 characters
+- **WHEN** a person runs `software-factory status`
+- **THEN** the run's line ends with the whole title and does not contain the request
+
+#### Scenario: Title of one run
+- **GIVEN** a run titled `Add a slugify helper` with a request of 500 characters
+- **WHEN** a person runs `software-factory status <run>`
+- **THEN** the output has the line `title: Add a slugify helper` directly above the `request:` line, which holds the whole request
+
+#### Scenario: Status without a title
+- **GIVEN** a run without a title whose request has 500 characters
+- **WHEN** a person runs `software-factory status` and `software-factory status <run>`
+- **THEN** the list line ends with the first 60 characters of the request, and the output for the run has no `title:` line

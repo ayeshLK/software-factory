@@ -116,6 +116,12 @@ Only named humans can approve plans or decide whether a blocked run should conti
 }
 ```
 
+### Run titles
+
+A plan can carry a short name for its run in a `## Title` section of `proposal.md`, and both planners are told to write one. The factory removes terminal control characters and surrounding whitespace, and uses the result when it is one line of 1 to 100 characters. A missing or unusable title never fails the plan, and a long one is not shortened.
+
+The first line of the summary at the plan gate shows the title, or says why there is none. You can edit it there like the rest of the plan. If you approve a plan that still has no usable title, the terminal asks for one; press Enter to skip it. The title is saved with the run when you approve, and a title you type is not written into the plan files.
+
 ### Task scenario coverage
 
 Add `(covers: <id>, ...)` at the end of a task line in `tasks.md` to declare the scenarios the task covers. Use a scenario ID such as `slugify-text/punctuation-and-case`, or use a requirement ID such as `slugify-text` to cover all its scenarios. A requirement ID comes from its heading, lowercased, with runs of characters outside `a-z` and `0-9` replaced by hyphens and leading and trailing hyphens removed. A scenario ID joins the requirement ID and the scenario heading slug with a slash.
@@ -131,6 +137,8 @@ If you upgrade while a run is awaiting plan approval, use `software-factory stat
 Every task in a plan goes through the same pipeline: the tester writes tests that must fail, then the coder makes them pass. A task that changes nothing, such as "run the project's checks and confirm they pass", has nothing to test, so the pipeline cannot finish it. Plans should not contain such tasks, because the factory runs the pinned verification commands itself before it opens a pull request, and the planner is told so.
 
 For the rare task that truly changes nothing, end its line in `tasks.md` with `(verify-only)`, for example `- [ ] 3.1 Confirm the generated docs match the checked-in copy (verify-only)`. The factory then runs no reviewer or coder step for it: the pinned commands decide, a failure waits for a person straight away (no agent could repair it), and the commands may not leave any file changed. The plan summary you approve marks these tasks. The marker does not excuse a task from tests: every scenario in the plan must still be claimed by a test before anything ships. A plan that is already approved cannot be edited, so a run stuck on such a task needs a new plan.
+
+A task's id, the word after its checkbox, may not contain `/` or `\`, as the factory uses it in file names.
 
 ### Directions for one role
 
@@ -169,7 +177,7 @@ If the run's worktree changed while it waited, `--fault` is refused. The reviewe
 
 #### What the coder said last
 
-When a task, a follow-up round or a follow-up base merge stops for you, for any reason but a budget, the factory keeps the reply of its last coder step, or the step's error when it failed. The stop message and `status <run>` show it under a label that says whose words they are and names the file, `evidence/<task>-coder-last.txt` in the run directory (`<task>` is the task id, `follow-up` or `follow-up-merge`). A reply is the coder's own claim: the factory does not check it. The first 1,500 characters are shown; the file holds the rest. A follow-up round also keeps the step when its push then stops for you, and `watch` prints a stop it drives a follow-up into.
+When a task, a follow-up round or a follow-up base merge stops for you, for any reason but a budget, the factory keeps the reply of its last coder step, or the step's error when it failed. The stop message and `status <run>` show it under a label that says whose words they are and names the file, `evidence/<task>-coder-last.txt` in the run directory (`<task>` is the task id, `follow-up` or `follow-up-merge`). A reply is the coder's own claim: the factory does not check it. The first 1,500 characters are shown; the file holds the rest. A follow-up round also keeps the step when its push then stops for you, and `watch` prints a stop it drives a follow-up into. `resume --no-prompt` names the file but leaves the text out, since its output may be saved.
 
 Nothing is kept when no coder step ran or the factory cancelled the last one. The text is shown only while the run waits on that stop. After `approve --fault`, a stop that comes before another coder step shows the earlier text again.
 

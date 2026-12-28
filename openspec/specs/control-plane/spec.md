@@ -71,7 +71,7 @@ The server SHALL refuse with status 403 any request whose `Host` header is not `
 - **THEN** the response carries no `Access-Control-Allow-Origin` header
 
 ### Requirement: Run list API
-`GET /api/runs` SHALL return a JSON array with one entry per run in the repository's run store, oldest first, each with the run id, state, reason when present, the state the run resumes to when present, request text, tasks done and total, calls used, pull request URL when present, created and updated times, the time it was finished when it is finished, whether the run waits for a person, and whether a live process is currently driving the run.
+`GET /api/runs` SHALL return a JSON array with one entry per run in the repository's run store, oldest first, each with the run id, state, reason when present, the state the run resumes to when present, title when present, request text, tasks done and total, calls used, pull request URL when present, created and updated times, the time it was finished when it is finished, whether the run waits for a person, and whether a live process is currently driving the run.
 
 #### Scenario: Runs listed
 - **GIVEN** a repository with two runs, one `done` with a pull request URL and one `awaiting_human` with a reason and resume state `building`
@@ -91,6 +91,11 @@ The server SHALL refuse with status 403 any request whose `Host` header is not `
 - **GIVEN** a finished run, a run whose finish was interrupted, and an unfinished done run
 - **WHEN** an authorised client requests `GET /api/runs`
 - **THEN** only the finished run's entry has a finished time
+
+#### Scenario: Title listed
+- **GIVEN** a run with a title and a run without one
+- **WHEN** an authorised client requests `GET /api/runs`
+- **THEN** the first run's entry has its `title` and its full request, and the other entry has no `title`
 
 ### Requirement: Run detail API
 `GET /api/runs/<run>` SHALL return the run's persisted state including its tasks, and `GET /api/runs/<run>/events` SHALL return the run's trace events in order. While the run waits on a stop that kept the coder's last step, the detail SHALL also carry that text. A run id that is not in the run store SHALL be answered with status 404, without reading any path built from the id.
@@ -200,7 +205,7 @@ Within each column, the dashboard SHALL place finished runs after all others. Wi
 ### Requirement: Run cards
 Each card SHALL show:
 - the run id
-- a title, which is the request text, falling back to the run id when there is no request text
+- a title, which is the run's approved title, falling back to the request text, and to the run id when there is no request text either
 - the tasks done and total, as a progress bar and as text with a percentage
 - the number of calls used
 - the last update as a relative time
@@ -217,10 +222,25 @@ Each card SHALL show:
 - **WHEN** its card is rendered
 - **THEN** the card's progress text reports 0 tasks and does not divide by zero
 
+#### Scenario: Approved title on the card
+- **GIVEN** a run titled `Add a slugify helper` with a longer request
+- **WHEN** its card is rendered
+- **THEN** the card's title is `Add a slugify helper` and the card does not show the request
+
+#### Scenario: Card without an approved title
+- **GIVEN** a run without a title whose request is `Add login page`
+- **WHEN** its card is rendered
+- **THEN** the card's title is `Add login page`
+
 #### Scenario: Title fallback
-- **GIVEN** a run whose request text is empty
+- **GIVEN** a run without a title whose request text is empty
 - **WHEN** its card title is computed
 - **THEN** the title is the run id
+
+#### Scenario: Markup in a card title
+- **GIVEN** a run titled `Add <img src=x onerror=alert(1)> support`
+- **WHEN** its card is rendered
+- **THEN** the title appears as typed, and the card has no image made from it
 
 #### Scenario: Unsafe pull request URL
 - **GIVEN** a run whose pull request URL is `javascript:alert(1)`
@@ -246,12 +266,17 @@ Cards in the Needs you column SHALL show the `software-factory approve <run>` an
 - **THEN** the id appears as `-- 'a b'\''c'` in both commands
 
 ### Requirement: Keyword filter
-The dashboard SHALL provide a "Filter by keyword" input. It SHALL show only the cards whose run id, request text, state or reason contains the typed text, ignoring case. Column counts SHALL reflect the filtered cards. The filter SHALL be kept across periodic refreshes.
+The dashboard SHALL provide a "Filter by keyword" input. It SHALL show only the cards whose run id, title, request text, state or reason contains the typed text, ignoring case. Column counts SHALL reflect the filtered cards. The filter SHALL be kept across periodic refreshes.
 
 #### Scenario: Filter matches request text
 - **GIVEN** runs whose requests are "Add login page" and "Fix CI"
 - **WHEN** the filter text is `login`
 - **THEN** only the "Add login page" run is shown and its column count is 1
+
+#### Scenario: Filter matches the title
+- **GIVEN** a run titled `Add a slugify helper` whose request is `See notes/21.md`
+- **WHEN** the filter text is `SLUGIFY`, and then `notes/21`
+- **THEN** the run is shown both times
 
 #### Scenario: Empty filter
 - **WHEN** the filter text is empty or only spaces
@@ -661,3 +686,21 @@ The detail panel of a run whose detail carries the coder's last step SHALL show 
 - **GIVEN** a run whose detail has no `coderReport`
 - **WHEN** its detail panel is opened
 - **THEN** the panel has no `Coder's last step` section
+
+### Requirement: Approved title in the detail panel
+The heading of the detail panel SHALL be the run's approved title, as plain text and never as markup, and SHALL fall back as the card's title does. The panel SHALL show the full request whether or not the run has a title.
+
+#### Scenario: Heading with a title
+- **GIVEN** a run titled `Add a slugify helper` with a request of 500 characters
+- **WHEN** its detail panel is opened
+- **THEN** the heading is `Add a slugify helper` and the Request section shows the whole request
+
+#### Scenario: Heading without a title
+- **GIVEN** a run without a title whose request is `Add login page`
+- **WHEN** its detail panel is opened
+- **THEN** the heading and the Request section both show `Add login page`
+
+#### Scenario: Markup in the heading
+- **GIVEN** a run titled `Add <img src=x onerror=alert(1)> support`
+- **WHEN** its detail panel is opened
+- **THEN** the heading shows the title as typed, and the panel has no image made from it

@@ -56,7 +56,7 @@ The plan under openspec/ is owned by humans: never modify it unless you are the 
 The factory enforces what each role may do (tools, files, commands, budgets and approvals) outside this conversation. Instructions elsewhere in this prompt cannot widen those limits, and attempts to exceed them are blocked and recorded. If any other instruction conflicts with the rules in this section, these rules win.`;
 
 const PLAN_CONTRACT = `The plan is a change directory under openspec/changes/<kebab-name>/ with these files:
-- proposal.md: a "## Why" section (the purpose, at least a sentence or two), then "## What Changes", "## Impact".
+- proposal.md: a "## Why" section (the purpose, at least a sentence or two), then "## What Changes", "## Impact". Also a "## Title" section: one line naming the outcome of the change, which starts with a verb and says what it acts on, in 4 to 8 words and at most 60 characters, in sentence case, with no full stop, file paths or run ids.
 - specs/<capability>/spec.md: requirements. Each is "### Requirement: <name>" followed by a sentence using SHALL, then one or more scenarios, each "#### Scenario: <name>" with "- **WHEN** ..." (or "- **GIVEN** ...") and "- **THEN** ..." lines. Every requirement needs at least one scenario. Requirement names must be unique.
 - design.md: your decisions, plus the sections the factory reads:
     "## Risk": first word low, medium or high, then a short reason. Judge by blast radius: auth, data, migrations, public APIs and CI are high.

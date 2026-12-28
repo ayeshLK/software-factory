@@ -244,7 +244,8 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
           runDeps.channel = new NoPromptChannel();
           runDeps.terminal = false;
         }
-        return summarize(await resumeRun(runDeps, needRun()), store, out);
+        // Without a prompt nobody is reading: the dashboard saves this output to a log.
+        return summarize(await resumeRun(runDeps, needRun()), store, out, values["no-prompt"] === true);
       }
       case "approve": {
         const { fault, note } = values;
@@ -316,7 +317,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         for (const id of ids) {
           const r = summarizeRun(store.load(id));
           const finished = store.load(id).finished?.completedAt ? "finished  " : "";
-          out(`${id}  ${r.state.padEnd(22)} ${r.tasksDone}/${r.tasksTotal} tasks  ${finished}${r.request.slice(0, 60)}`);
+          out(`${id}  ${r.state.padEnd(22)} ${r.tasksDone}/${r.tasksTotal} tasks  ${finished}${r.title ?? r.request.slice(0, 60)}`);
         }
         return 0;
       }
@@ -434,6 +435,7 @@ function describe(store: RunStore, id: string, watched: boolean, out: (s: string
   const r = store.load(id);
   out(`run ${r.id}: ${r.state}${r.reason ? ` (${r.reason})` : ""}`);
   showCoderReport(store, r, out);
+  if (r.title) out(`title: ${r.title}`);
   if (r.idea) out(`request: ${r.idea}`);
   if (r.workspace) out(`branch: ${r.workspace.branch} (from ${r.workspace.baseBranch}), worktree ${r.workspace.path}`);
   if (r.approval) out(`plan approved by ${r.approval.approvedBy}`);
@@ -484,8 +486,8 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1_000_000_000).toFixed(1)} GB`;
 }
 
-function summarize(run: import("./schemas/run.js").Run, store: RunStore, out: (s: string) => void): number {
-  showRunState(store, run, out);
+function summarize(run: import("./schemas/run.js").Run, store: RunStore, out: (s: string) => void, saved = false): number {
+  showRunState(store, run, out, "", saved);
   return run.state === "failed" ? 1 : 0;
 }
 

@@ -65,6 +65,7 @@ export async function recordPlanEdits(runDir: string, planChangeDir: string): Pr
 export function summarizePlan(runPlan: ReturnType<typeof parsePlanDir>["plan"] & object): string {
   const scenarios = runPlan.requirements.reduce((n, r) => n + r.scenarios.length, 0);
   return [
+    `Title: ${runPlan.title ?? `none (${runPlan.titleProblem})`}`,
     `Plan: ${runPlan.name}`,
     runPlan.purpose,
     "",
@@ -129,6 +130,11 @@ export async function planGate(input: {
       ...(input.notes?.length ? ["", "Custom prompts in use:", ...input.notes.map((n) => `  - ${n}`)] : []),
       ...(loosened.length ? ["", "This project's configuration is less strict than yours:", ...loosened.map((n) => `  - ${n}`)] : []),
     ].join("\n"), alreadyApprovedBy: [],
+    // Read again when called, as the person may have edited the files while the prompt waited.
+    titleNeeded: () => {
+      const { plan } = parsePlanDir(dir);
+      return plan !== undefined && coverageProblems(plan).length === 0 && plan.title === undefined;
+    },
   });
   if (decision.automated || !decision.by.trim()) {
     throw new PlanGateError("the plan gate needs a decision from a named person; an automated decision does not count");
@@ -139,6 +145,6 @@ export async function planGate(input: {
   // The human may have edited the files while deciding: record what changed against the planner's draft.
   const edits = await recordPlanEdits(store.dir(runId), dir);
   if (edits.changed) log.append({ type: "plan.edited", data: { files: edits.files.join(", "), by: decision.by } });
-  const approved = await approvePlan(store, runId, workspace, change, { approvedBy: decision.by, commands: input.commands });
+  const approved = await approvePlan(store, runId, workspace, change, { approvedBy: decision.by, commands: input.commands, title: decision.title });
   return { approved: true, run: approved, edits, decision };
 }

@@ -631,7 +631,7 @@ function fillDetails(run, trace) {
   if (!detailContent.hidden) detailScrollTop = scrollArea.scrollTop;
   const focused = document.activeElement;
   const state = columnFor(run.state)?.name ?? run.state;
-  detailTitle.textContent = runTitle({ id: run.id, request: run.idea });
+  detailTitle.textContent = runTitle({ id: run.id, title: run.title, request: run.idea });
   const identity = element("p", "", "detail-identity");
   identity.append(element("span", run.id, "muted"), element("span", state, "chip"));
 
