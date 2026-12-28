@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
 import type { StepRequest } from "../src/harness/types.js";
+import { changedLines, grounded } from "../src/pipeline/judgement.js";
 import { parseJudgement } from "../src/pipeline/verdict.js";
 import { coreLayer } from "../src/prompts/core.js";
 import { RunStore } from "../src/run/store.js";
@@ -250,7 +251,7 @@ describe("a test fault goes to the tester without asking", () => {
     expect(compare.cwd).not.toBe(t.ws.path);
     expect(compare.denyRead).toContain(t.ws.path);
     expect(compare.prompt).not.toContain("exports.slugify");
-    expect(t.run().testChanges).toEqual([expect.objectContaining({ by: "judge", file: "test/slug.test.js", removed: [WRONG_LINE] })]);
+    expect(t.run().testChanges).toEqual([expect.objectContaining({ by: "judge", file: "test/slug.test.js", removed: [expect.stringContaining(WRONG_LINE)], for: [SCENARIO] })]);
     expect(t.gates("blind-check")).toEqual([true]);
   });
 
@@ -280,5 +281,31 @@ describe("a test fault goes to the tester without asking", () => {
     const t = await routed({ boundary: false });
     expect(t.outcome.status).toBe("stopped");
     expect(t.a.counts.verify).toBe(1);
+  });
+});
+
+describe("what counts as a changed test", () => {
+  it("sees a re-indented, moved or inserted line, not only a removed one", () => {
+    const before = "if (a) {\n}\ncheck(x);\n";
+    expect(changedLines(before, "if (a) {\n  check(x);\n}\n").removed).toEqual(["check(x);"]);
+    expect(changedLines("one\ntwo\n", "return;\none\ntwo\n")).toEqual({ removed: [], added: ["return;"] });
+  });
+
+  it("accepts only a whole line of the test as the quoted assertion", () => {
+    const files = new Map([["t.test.js", '  assert.equal(a, "x");\n']]);
+    const spec = new Map([["s", "it returns y"]]);
+    const fault = (line: string) => [{ file: "t.test.js", kind: "wrong" as const, for: "s", spec: "returns y", line }];
+    expect(grounded(fault('assert.equal(a, "x");'), files, spec)).toBe(true);
+    expect(grounded(fault("assert.equal"), files, spec)).toBe(false);
+  });
+
+  it("blind-checks a change that only adds lines", async () => {
+    const t = await setup({ maxRetriesPerTask: 4 });
+    const disabled = WRONG_TEST.replace('test("slugify", () => {', 'test("slugify", () => {\n  return;');
+    const a = agents({ verify: (n, ws) => write(ws, "test/slug.test.js", n === 1 ? WRONG_TEST : disabled), code: (_n, ws) => write(ws, "slug.js", GOOD_IMPL), review: () => APPROVE, judge: () => blame(t) });
+    a.reviewer.adapter.canDenyRead = async () => true;
+    await t.go(a);
+    // The added line leaves the test passing on nothing, so it never reaches the blind check or it is refused there.
+    expect(readFileSync(join(t.ws.path, "test/slug.test.js"), "utf8")).toBe(WRONG_TEST);
   });
 });

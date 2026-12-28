@@ -292,11 +292,11 @@ export interface ShipSummary {
   verification: VerificationResult[];
   effectiveRisk: string;
   riskReasons?: string[];
-  testChanges?: { taskId: string; file: string; by: "person" | "judge"; sameModel?: true; removed: string[]; added: string[] }[];
+  testChanges?: { taskId: string; file: string; by: "person" | "judge"; for?: string[]; sameModel?: true; removed: string[]; added: string[] }[];
 }
 
 /** The lines taken out of and put into accepted tests, fenced so that they can neither render nor mention anyone. */
-function changedTests(changes: NonNullable<ShipSummary["testChanges"]>): string[] {
+export function changedTests(changes: NonNullable<ShipSummary["testChanges"]>): string[] {
   const clip = (lines: string[], sign: string) => [
     ...lines.slice(0, 20).map((line) => `${sign} ${line.slice(0, 160)}`),
     ...(lines.length > 20 ? [`${sign} ... ${lines.length - 20} more line(s)`] : []),
@@ -306,7 +306,8 @@ function changedTests(changes: NonNullable<ShipSummary["testChanges"]>): string[
     // Longer than any run of tildes inside, so no line can close the fence.
     const fence = "~".repeat(Math.max(3, ...body.flatMap((line) => line.match(/~+/g) ?? []).map((run) => run.length + 1)));
     const who = c.by === "person" ? "asked for by a person" : `asked for by the judge, passed a blind check${c.sameModel ? " by the same model" : ""}`;
-    return ["", `Task ${c.taskId}, \`${c.file.replace(/`/g, "")}\` (${who}):`, `${fence}diff`, ...body, fence];
+    const about = c.for?.length ? `, about ${c.for.join(", ").replace(/[`@]/g, "").slice(0, 200)}` : "";
+    return ["", `Task ${c.taskId}, \`${c.file.replace(/`/g, "")}\` (${who}${about}):`, `${fence}diff`, ...body, fence];
   }), ""];
 }
 

@@ -52,7 +52,9 @@ export function grounded(faults: readonly TestFault[], files: ReadonlyMap<string
     if (typeof content !== "string") return false;
     if (fault.kind === "broken") return true;
     const words = spec.get(fault.for ?? "");
-    return !!words && !!fault.spec && flat(words).includes(flat(fault.spec)) && !!fault.line && fault.line.length >= 5 && content.includes(fault.line);
+    const quoted = fault.line?.trim() ?? "";
+    // A whole line of the test, so that a fragment in a message or a comment does not pass for the assertion.
+    return !!words && !!fault.spec && flat(words).includes(flat(fault.spec)) && quoted.length >= 5 && content.split("\n").some((line) => line.trim() === quoted);
   });
 }
 
@@ -63,18 +65,26 @@ export function describeFaults(faults: readonly TestFault[]): string {
     : `- ${f.file}: the line \`${f.line}\` contradicts ${f.for}: "${f.spec}"`).join("\n");
 }
 
-/** The lines a revision took out of and put into a file, ignoring indentation and blank lines. */
+/**
+ * The lines a revision took out of and put into a file. Order and indentation count: a re-indented or moved
+ * assertion may no longer run, so it shows as taken out and put in.
+ */
 export function changedLines(before: string, after: string): { removed: string[]; added: string[] } {
-  const lines = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
-  const minus = (from: string[], other: string[]) => {
-    const left = new Map<string, number>();
-    for (const line of other) left.set(line, (left.get(line) ?? 0) + 1);
-    return from.filter((line) => {
-      const n = left.get(line) ?? 0;
-      if (n > 0) left.set(line, n - 1);
-      return n === 0;
-    });
-  };
-  const [a, b] = [lines(before), lines(after)];
-  return { removed: minus(a, b), added: minus(b, a) };
+  const a = before.split("\n");
+  const b = after.split("\n");
+  // Longest common subsequence, from the end.
+  const common = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) common[i]![j] = a[i] === b[j] ? common[i + 1]![j + 1]! + 1 : Math.max(common[i + 1]![j]!, common[i]![j + 1]!);
+  }
+  const removed: string[] = [];
+  const added: string[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) { i++; j++; }
+    else if (j >= b.length || (i < a.length && common[i + 1]![j]! >= common[i]![j + 1]!)) removed.push(a[i++]!);
+    else added.push(b[j++]!);
+  }
+  return { removed, added };
 }

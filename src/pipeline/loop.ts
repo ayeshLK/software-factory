@@ -274,7 +274,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   async function addRequestedTests(attempt: number): Promise<boolean> {
     const dir = join(await testerRoot(ws.repo), `${runId}-${id.replace(/[^A-Za-z0-9._-]/g, "_")}-${randomBytes(3).toString("hex")}`);
     try {
-      const before = freezeTests(ws.path, acceptance.keys());
+      // The protected contents, not the worktree's files: a command may have rewritten one from the implementation.
+      const before: AcceptedTests = new Map([...acceptance].map(([p, content]) => [p, content === null ? null : { bytes: Buffer.from(content), mode: (lstatSync(join(ws.path, p), { throwIfNoEntry: false })?.mode ?? 0o644) & 0o777 }]));
       const copy = async () => { await exportTree(ws.path, dir); copyTests(dir, before); };
       await copy();
       let output = "";
@@ -289,6 +290,10 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       // In a linked worktree `.git` is only a pointer: the evidence and staged objects are in the common directory.
       const common = resolve(ws.repo, (await git(ws.repo, ["rev-parse", "--git-common-dir"])).trim());
       const deny = [...new Set([ws.path, await worktreeRoot(ws.repo), join(ws.repo, ".git"), common, ...sessionPaths()].map(real))];
+      const existing = await listTestFiles(dir, rules);
+      const unsafe = new Set(unsafeTests(dir, existing));
+      const baseline = freezeTests(dir, existing.filter((p) => !unsafe.has(p)));
+      const claimedBefore = new Map([...baseline.keys()].map((p) => [p, [...readClaims(dir, [p]).keys()]]));
       const start = await snapshot(dir);
       const files = [...before].filter(([, entry]) => entry !== null).map(([p]) => p);
       const asked = fixing
@@ -305,11 +310,15 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       if (!changed.some((p) => isTestFile(p, rules))) return fail("acceptance-tests-valid", "You changed no test file, so the requested tests are still missing.");
       const paths = [...new Set([...before.keys(), ...changed.filter((p) => isTestFile(p, rules))])];
       const linked = unsafeTests(dir, paths);
+      if (fixing?.by === "judge") {
+        const named = new Set(fixing.faults.map((fault) => fault.file));
+        const others = changed.filter((p) => isTestFile(p, rules) && !named.has(p));
+        if (others.length > 0) return fail("acceptance-tests-valid", `Change only the test files that are at fault (${[...named].join(", ")}). You also changed: ${others.join(", ")}`);
+      }
       if (linked.length > 0) return fail("acceptance-tests-valid", `test files must be regular files, not links: ${linked.join(", ")}`);
       const claims = readClaims(dir, paths.filter((p) => existsSync(join(dir, p))));
       // Every file the revision touches counts, including a test from before this task that the tester strengthened.
-      const earlier = readClaims(ws.path, paths.filter((p) => existsSync(join(ws.path, p))));
-      const lost = [...earlier.keys()].filter((claim) => !claims.has(claim));
+      const lost = [...new Set(paths.flatMap((p) => claimedBefore.get(p) ?? []))].filter((claim) => !claims.has(claim));
       const problems = [...(await traceTests(claims)).problems, ...(lost.length > 0 ? [`claims your earlier tests had are gone: ${lost.join(", ")}`] : [])];
       if (!gate("acceptance-tests-valid", problems.length === 0, attempt, problems.join("\n"))) { testFeedback = problems.join("\n"); return false; }
       const frozen = freezeTests(dir, paths);
@@ -326,7 +335,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         }
         gate("red", true, attempt, "", { tests: paths.length });
       }
-      if (fixing) await acceptFix(attempt, before, frozen, deny);
+      if (fixing) await acceptFix(attempt, baseline, frozen, deny);
       copyTests(ws.path, frozen);
       for (const p of paths) acceptance.set(p, readOrNull(ws.path, p));
       if (!fixing) testsReturned = true;
@@ -345,14 +354,16 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
    */
   async function acceptFix(attempt: number, before: AcceptedTests, after: AcceptedTests, deny: string[]): Promise<void> {
     const text = (tests: AcceptedTests, path: string) => tests.get(path)?.bytes.toString("utf8") ?? "";
-    const changes = [...after.keys()].map((file) => ({ file, ...changedLines(text(before, file), text(after, file)) })).filter((c) => c.removed.length > 0);
+    // Any change to a test that was there counts, additions too: one inserted line can stop an assertion from running.
+    const changes = [...after.keys()].filter((file) => before.get(file)).map((file) => ({ file, ...changedLines(text(before, file), text(after, file)) })).filter((c) => c.removed.length + c.added.length > 0);
     if (changes.length === 0) return;
     const by = fixing!.by;
+    const cited = [...new Set(fixing!.faults.flatMap((fault) => (fault.for ? [fault.for] : [])))];
     const checker = input.checker ?? input.reviewer;
     const sameModel = checker.model === input.reviewer.model;
     if (by === "judge") await blindCheck(attempt, checker, changes.map((c) => c.file), before, after, deny);
     const run = store.load(runId);
-    store.save({ ...run, testChanges: [...(run.testChanges ?? []), ...changes.map((c) => ({ taskId: id, by, ...(by === "judge" && sameModel ? { sameModel: true as const } : {}), ...c }))] });
+    store.save({ ...run, testChanges: [...(run.testChanges ?? []), ...changes.map((c) => ({ taskId: id, by, ...(cited.length ? { for: cited } : {}), ...(by === "judge" && sameModel ? { sameModel: true as const } : {}), ...c }))] });
     ownConcerns.push(`Accepted assertions were changed after a judgement in: ${changes.map((c) => c.file).join(", ")}`);
   }
 
@@ -364,7 +375,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     const spec = [...new Set(refs)].map((ref) => `${ref}:\n${item.specText?.get(ref) ?? ""}`).join("\n\n");
     // Which label the new version gets depends on the two texts, so neither agent nor tester can rely on a position.
     const newIsA = createHash("sha256").update(show(before)).update(show(after)).digest()[0]! % 2 === 0;
-    const refuse = (why: string): Promise<never> => stopKeepingWork(why, "test", "", "", attempt);
+    // The judgement stays as it was, so that a person's answer is compared with it and the coder still gets the output.
+    const refuse = (why: string): Promise<never> => stopKeepingWork(why, lastJudged.fault, lastJudged.failure, lastJudged.note, attempt);
     if (!(await checker.adapter.canDenyRead?.())) await refuse("the blind check cannot be kept from the implementation");
     const empty = join(await testerRoot(ws.repo), `${runId}-check-${randomBytes(3).toString("hex")}`);
     mkdirSync(empty, { recursive: true });
@@ -391,6 +403,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   let keepWork = false;
   /** Set while tests blamed by a person or the judge are being corrected. */
   let fixing: { by: "person" | "judge"; note: string; faults: readonly TestFault[] } | undefined;
+  let lastJudged: { fault: Fault; failure: string; note: string } = { fault: "test", failure: "", note: "" };
   /** The judge has one tester round per task, apart from the reviewer's. */
   let judgeRoundUsed = false;
 
@@ -426,6 +439,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       ? { fault: "unsure" as const, note: "", why: writes.length > 0 ? "the judge step changed files" : "the judge step failed" }
       : parseJudgement(res.output);
     gate("judge", true, attempt, "", { fault: judged.fault });
+    lastJudged = { fault: judged.fault, failure, note: judged.note };
     if (input.evidenceDir) {
       mkdirSync(input.evidenceDir, { recursive: true });
       writeFileSync(join(input.evidenceDir, `${id}-${attempt}-judge.txt`), `fault: ${judged.fault}\nwhy: ${judged.why}\nnote: ${judged.note}\n`);

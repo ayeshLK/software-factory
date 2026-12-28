@@ -22,15 +22,19 @@ When a run stops on a judgement, the person SHALL be able to answer with the rol
 - **THEN** the answer is refused and the run stays waiting
 
 ### Requirement: A changed assertion is shown and raises risk
-When a run ships tests whose earlier accepted lines were changed or removed after a judgement, the pull request SHALL list, per task, the test file, the part of the spec and the lines removed and added, and the effective risk SHALL be at least medium. The factory SHALL compute the lines from the files.
+When a run ships tests whose accepted content was changed after a judgement, the pull request SHALL list, per task, the test file, the cited part of the spec and the lines removed and added, and the effective risk SHALL be at least medium. A follow-up round SHALL post the list as a comment. The factory SHALL compute the lines from the files.
 
 #### Scenario: Assertion changed
-- **WHEN** the tester changed an accepted line on a judged test fault
+- **WHEN** the tester changed an accepted test on a judged fault
 - **THEN** the pull request shows the old and new lines and its risk is at least medium
 
-#### Scenario: Only added lines
-- **WHEN** the revision removed and changed nothing
-- **THEN** nothing is listed and the risk is not raised for it
+#### Scenario: Follow-up round
+- **WHEN** a follow-up round changed an accepted test
+- **THEN** the changed lines are posted on the pull request
+
+#### Scenario: Dashboard
+- **WHEN** a client reads the run from the dashboard's API
+- **THEN** the changed lines are not in the response
 
 ### Requirement: Judgements and answers are recorded
 The trace SHALL record each judgement's answer, each blind check's result and each fault a person names, as metadata only, and `report --all` SHALL count them, including how often a person's answer differed from the judge's.

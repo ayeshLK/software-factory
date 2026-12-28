@@ -124,9 +124,9 @@ export async function shipGate(input: {
   }
 
   const computed = computeRisk(await collectRiskFacts(ws, run, countReviewerConcerns(log)), input.riskConfig);
-  let effective = effectiveRisk(plan.risk, computed);
+  const effective = effectiveRisk(plan.risk, computed);
   // A changed assertion is never low risk: a person has to read it before merging.
-  if (run.testChanges?.length) effective = effectiveRisk(maxRisk(plan.risk, "medium"), computed);
+  if (run.testChanges?.length) effective.level = maxRisk(effective.level, "medium");
   const riskReasons = [...effective.reasons.map((r) => r.why), ...(run.testChanges?.length ? ["accepted test assertions were changed after a judgement (see Changed tests)"] : [])];
   log.append({ type: "risk", data: { declared: plan.risk, computed: computed.level, effective: effective.level, reasons: riskReasons.join(" | ") } });
 

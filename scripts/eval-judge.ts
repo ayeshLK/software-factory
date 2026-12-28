@@ -60,13 +60,15 @@ const PAIRS = [
 const config = resolveConfig({ repo: process.cwd() }).config;
 const adapters = defaultAdapters();
 const reviewer = config.roles.reviewer;
-const checker = [config.roles.planner, config.roles.coder].find((b) => b.model !== reviewer.model) ?? reviewer;
+const checker = [config.roles.planner, config.roles.coder, ...(config.roles.publisher ? [config.roles.publisher] : [])].find((b) => b.model !== reviewer.model) ?? reviewer;
 const cwd = mkdtempSync(join(tmpdir(), "factory-eval-"));
 
 async function ask(binding: typeof reviewer, key: "reviewer.judge" | "reviewer.compare", runInput: string): Promise<string> {
   const built = assemble(builtInPromptSet(), key, { harness: binding.harness, model: binding.model, runInput });
   const res = await adapters[binding.harness].run({ role: "reviewer", prompt: built.prompt, system: built.system, cwd, model: binding.model, privilege: "read-only", timeoutMs: 600_000 });
-  return res.ok ? res.output : "";
+  // A call that failed is no judgement: counting it would report perfect safety for a model that never answered.
+  if (!res.ok) throw new Error(`the call to ${binding.harness} ${binding.model} failed: ${res.error}`);
+  return res.output;
 }
 
 try {

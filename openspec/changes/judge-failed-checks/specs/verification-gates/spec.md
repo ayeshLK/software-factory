@@ -62,23 +62,30 @@ A judgement that an assertion is wrong SHALL quote the line of the spec and the 
 - **THEN** the judgement is unusable and the run stops for a person
 
 ### Requirement: A changed assertion passes a blind check
-When a revision after a judgement changes or removes accepted lines, the factory SHALL ask a second agent which version checks the spec better, giving it only the spec text and the two versions, unlabelled and in no fixed order. It SHALL NOT be able to read the implementation. The revision stands only if the new version wins, or ties on a broken-file request; otherwise the run stops for a person.
+When a revision after a judgement changes an accepted test file at all, the factory SHALL ask a second agent which version checks the spec better, giving it only the spec text and the two versions, unlabelled and in no fixed order, without sight of the implementation. It stands only if the new version wins, or ties on a broken-file request; otherwise the run stops for a person.
 
 #### Scenario: New version wins
-- **WHEN** the blind check prefers the revised lines
+- **WHEN** the blind check prefers the revised version
 - **THEN** the run carries on without a person
 
 #### Scenario: Old version wins or unclear
-- **WHEN** it prefers the earlier lines or cannot say
+- **WHEN** it prefers the earlier version or cannot say
 - **THEN** the run stops for a person, who can name the fault
 
 #### Scenario: Only added lines
-- **WHEN** the revision only adds lines
-- **THEN** no blind check runs
+- **WHEN** the revision only adds lines to an accepted test
+- **THEN** the blind check runs all the same, as an added line can stop an assertion from running
 
 #### Scenario: A person asked for the change
 - **WHEN** the revision follows a person's `test` answer
 - **THEN** no blind check runs
+
+### Requirement: A judged revision keeps to the named files
+On a judge's request, the factory SHALL reject a revision that changes a test file the judgement did not name.
+
+#### Scenario: Another test edited
+- **WHEN** the tester also changes a test that was not named
+- **THEN** the revision is rejected
 
 ## MODIFIED Requirements
 

@@ -145,6 +145,8 @@ export const RunSchema = z.object({
     taskId: z.string().min(1),
     file: z.string().min(1),
     by: z.enum(["person", "judge"]),
+    /** The scenarios or directions the judge quoted. */
+    for: z.array(z.string()).optional(),
     /** The blind check was made by the judge's own model. */
     sameModel: z.literal(true).optional(),
     removed: z.array(z.string()),
