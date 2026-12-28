@@ -14,6 +14,7 @@
 
 import { createHash } from "node:crypto";
 import { snapshot } from "../roles/privilege.js";
+import { git } from "../workspace/git.js";
 
 /** What a task needs to carry on from where a judgement stopped it. */
 export interface SavedTask {
@@ -30,5 +31,7 @@ export interface SavedTask {
 /** A fingerprint of everything uncommitted, so work changed while a run waited is never taken for an agent's. */
 export async function treeHash(worktree: string): Promise<string> {
   const entries = [...(await snapshot(worktree)).entries()].sort(([a], [b]) => a.localeCompare(b));
-  return createHash("sha256").update(JSON.stringify(entries)).digest("hex");
+  // The commit too: a change committed while the run waited is as unchecked as one left in the files.
+  const head = (await git(worktree, ["rev-parse", "HEAD"])).trim();
+  return createHash("sha256").update(JSON.stringify([head, entries])).digest("hex");
 }

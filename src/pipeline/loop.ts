@@ -269,22 +269,26 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   async function addRequestedTests(attempt: number): Promise<boolean> {
     const dir = join(await testerRoot(ws.repo), `${runId}-${id.replace(/[^A-Za-z0-9._-]/g, "_")}-${randomBytes(3).toString("hex")}`);
     try {
-      await exportTree(ws.path, dir);
       const before = freezeTests(ws.path, acceptance.keys());
-      copyTests(dir, before);
+      const copy = async () => { await exportTree(ws.path, dir); copyTests(dir, before); };
+      await copy();
+      let output = "";
+      if (personSays !== undefined) {
+        // What the checks say here holds nothing of the implementation, which this copy does not have. The copy is
+        // made again afterwards, so that only the tester's own edits can be taken for a revision.
+        output = failureFeedback(await runCommands(dir, pinned!, verifyOptions));
+        removeTree(dir);
+        await copy();
+      }
       const real = (path: string) => { try { return realpathSync(path); } catch { return path; } };
       // In a linked worktree `.git` is only a pointer: the evidence and staged objects are in the common directory.
       const common = resolve(ws.repo, (await git(ws.repo, ["rev-parse", "--git-common-dir"])).trim());
       const deny = [...new Set([ws.path, await worktreeRoot(ws.repo), join(ws.repo, ".git"), common, ...sessionPaths()].map(real))];
       const start = await snapshot(dir);
       const files = [...before].filter(([, entry]) => entry !== null).map(([p]) => p);
-      let asked: string;
-      if (personSays === undefined) asked = item.prompts.addTests!(testRequest!, files, testFeedback);
-      else {
-        // What the checks say here holds nothing of the implementation, which this copy does not have.
-        const output = failureFeedback(await runCommands(dir, pinned!, verifyOptions));
-        asked = item.prompts.fixTests!([personSays, testFeedback].filter(Boolean).join("\n\n"), files, output);
-      }
+      const asked = personSays === undefined
+        ? item.prompts.addTests!(testRequest!, files, testFeedback)
+        : item.prompts.fixTests!([personSays, testFeedback].filter(Boolean).join("\n\n"), files, output);
       const res = await step("tester", "verify", tester, "tester.verify", asked, registry.privilegeFor("tester", "verify"), attempt, { cwd: dir, denyRead: deny });
       const changed = changedBetween(start, await snapshot(dir));
       signal?.throwIfAborted();
@@ -344,7 +348,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   /** Stop for a person, keeping the uncommitted work and what is needed to carry on with it. */
   async function stopKeepingWork(why: string, fault: Fault, failure: string, note: string, attempt: number): Promise<never> {
     const run = store.load(runId);
-    const reason = `task ${id}: ${why}. Say who is at fault with \`approve ${runId} --fault code|test|both [--note "..."]\`, or \`approve ${runId}\` to start the task again`.slice(0, 900);
+    // The explanation is cut, never the commands after it.
+    const reason = `task ${id}: ${why.length > 500 ? `${why.slice(0, 500)}...` : why}. Say who is at fault with \`approve ${runId} --fault code|test|both [--note "..."]\`, or \`approve ${runId}\` to start the task again`;
     let judgement: typeof run.judgement;
     if (input.evidenceDir) {
       const state: SavedTask = { acceptance: [...acceptance], taskStart: [...taskStart], testsReturned, parallelBuilt, failure, note };
@@ -595,11 +600,15 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
 
       // Whether the coder has nothing to do in this attempt, because the review asked only for tests.
       let testsOnly = false;
+      /** A person put the fault on the tests alone, so what still fails goes back to the person, not to the coder. */
+      let personsTestsOnly = false;
       if (testRequest) {
+        const byPerson = personSays !== undefined;
         if (personSays !== undefined && !(await tester.adapter.canDenyRead?.())) stopForTests("the tester cannot be kept from the implementation, so a person must correct the tests", testRequest);
         if (!(await addRequestedTests(attempt))) continue;
         testRequest = undefined;
         testsOnly = codeFeedback === undefined;
+        personsTestsOnly = byPerson && testsOnly;
         if (!testsOnly && !item.skipCoder) {
           const failing = failureFeedback(await runCommands(ws.path, pinned, verifyOptions));
           signal?.throwIfAborted();
@@ -771,7 +780,9 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         if (item.skipCoder && !merge) {
           needsTests = true;
           testFeedback = codeFeedback;
-        } else if (!merge && item.prompts.judge) codeFeedback = await judgeFailure(attempt, codeFeedback);
+        } else if (personsTestsOnly) {
+          await stopKeepingWork("the checks still fail after the tester's correction", "unsure", codeFeedback, "", attempt);
+        } else if (!merge && item.prompts.judge && !testsOnly) codeFeedback = await judgeFailure(attempt, codeFeedback);
         continue;
       }
       codeFeedback = undefined;

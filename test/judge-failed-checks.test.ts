@@ -22,6 +22,7 @@ import { coreLayer } from "../src/prompts/core.js";
 import { RunStore } from "../src/run/store.js";
 import { factoryDir } from "../src/workspace/git.js";
 import { world } from "./support/e2e.js";
+import { sh } from "./support/git.js";
 import { agents, APPROVE, BAD_IMPL, GOOD_IMPL, GOOD_TEST, setup, write, type Scripts } from "./support/pipeline.js";
 
 const judged = (fault: string, note = "NOTE-FOR-FIXING", why = "WHY-IT-SAYS-SO") => JSON.stringify({ fault, note, why });
@@ -60,6 +61,12 @@ describe("a failed check is judged", () => {
     expect(t.run()).toMatchObject({ state: "awaiting_human", judgement: { taskId: "1.1" } });
     expect(t.run().reason).toContain("--fault code|test|both");
     expect(readFileSync(join(t.ws.path, "slug.js"), "utf8")).toBe(BAD_IMPL);
+  });
+
+  it("cuts a long explanation and keeps the commands", async () => {
+    const t = await run({ code: badThenGood, judge: () => judged("unsure", "", "w".repeat(3000)) });
+    expect(t.run().reason!.length).toBeLessThan(900);
+    expect(t.run().reason).toContain("to start the task again");
   });
 
   // scenario: judge-prompt/judge-prompt
@@ -135,6 +142,24 @@ describe("a person says who is at fault", () => {
     expect(await r.approve("--fault", "code")).not.toBe(0);
     expect(r.w.stderr()).toContain("changed while it waited");
     expect(r.store.load(r.id).state).toBe("awaiting_human");
+  });
+
+  // scenario: a-person-can-name-the-fault/work-changed-while-waiting
+  it("refuses the answer when something was committed while the run waited", async () => {
+    const r = await stoppedRun(judged("unsure"));
+    await sh(r.worktree, ["commit", "-q", "--allow-empty", "-m", "by hand"]);
+    expect(await r.approve("--fault", "code")).not.toBe(0);
+    expect(r.w.stderr()).toContain("changed while it waited");
+  });
+
+  // scenario: a-person-can-name-the-fault/answer-names-the-tester
+  it("asks the person again, not the coder, when the checks still fail after the tester alone", async () => {
+    const r = await stoppedRun(judged("test"));
+    r.w.script.judge = () => judged("code");
+    await r.approve("--fault", "test");
+    expect(r.store.load(r.id)).toMatchObject({ state: "awaiting_human" });
+    expect(r.store.load(r.id).reason).toContain("still fail after the tester's correction");
+    expect(r.seen.some((q) => q.prompt.startsWith("PHASE: CODE") || q.prompt.startsWith("PHASE: JUDGE"))).toBe(false);
   });
 
   // scenario: a-person-can-name-the-fault/plain-approval
