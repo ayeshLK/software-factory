@@ -132,6 +132,8 @@ Every task in a plan goes through the same pipeline: the tester writes tests tha
 
 For the rare task that truly changes nothing, end its line in `tasks.md` with `(verify-only)`, for example `- [ ] 3.1 Confirm the generated docs match the checked-in copy (verify-only)`. The factory then runs no reviewer or coder step for it: the pinned commands decide, a failure waits for a person straight away (no agent could repair it), and the commands may not leave any file changed. The plan summary you approve marks these tasks. The marker does not excuse a task from tests: every scenario in the plan must still be claimed by a test before anything ships. A plan that is already approved cannot be edited, so a run stuck on such a task needs a new plan.
 
+A task's id, the word after its checkbox, may not contain `/` or `\`, as the factory uses it in file names.
+
 ### Directions for one role
 
 Indented lines under a task give a direction to one role:
