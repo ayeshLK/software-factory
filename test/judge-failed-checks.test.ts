@@ -368,3 +368,39 @@ describe("what counts as a revision", () => {
     expect(revisionOf(held([97]), held([97]))).toBeUndefined();
   });
 });
+
+const SECOND = "an empty string gives an empty slug";
+const asksForATest = JSON.stringify({ approve: false, comments: "also rename it", concerns: [], tests: [{ for: SCENARIO, assert: SECOND }] });
+
+/** A task whose reviewer asks for a test, gets it, and asks again. */
+async function askedTwice() {
+  const t = await setup({ maxRetriesPerTask: 4 });
+  const stricter = `${GOOD_TEST}test("empty", () => assert.strictEqual(require("../slug.js").slugify(""), ""));\n`;
+  const a = agents({ verify: (n, ws) => write(ws, "test/slug.test.js", n === 1 ? GOOD_TEST : stricter), code: (_n, ws) => write(ws, "slug.js", GOOD_IMPL), review: (n) => (n <= 2 ? asksForATest : APPROVE) });
+  a.reviewer.adapter.canDenyRead = async () => true;
+  const outcome = await t.go(a);
+  return { ...t, a, outcome };
+}
+
+describe("a second request for tests", () => {
+  // scenario: tests-are-sent-back-once-per-task/second-request
+  it("stops for a person with the work kept and the answers offered", async () => {
+    const t = await askedTwice();
+    expect(t.outcome.status).toBe("stopped");
+    expect(readFileSync(join(t.ws.path, "slug.js"), "utf8")).toBe(GOOD_IMPL);
+    expect(t.run()).toMatchObject({ state: "awaiting_human", judgement: { taskId: "1.1" } });
+    expect(t.run().reason).toContain("asked for tests again");
+    expect(t.run().reason).toContain("--fault code|test|both");
+  });
+
+  it("gives the tester the requests when a person answers that the tests are at fault", async () => {
+    const t = await askedTwice();
+    t.store.save({ ...t.run(), judgement: { ...t.run().judgement!, answer: "test" }, tasks: t.run().tasks.map((task) => (task.id === "1.1" ? { ...task, status: "pending" as const, attempts: 0 } : task)) });
+    t.store.resolveHuman(t.runId);
+    const again = agents({ verify: (_n, ws) => write(ws, "test/slug.test.js", `${GOOD_TEST}// added\n`), review: () => APPROVE });
+    again.reviewer.adapter.canDenyRead = async () => true;
+    expect((await t.go(again)).status).toBe("done");
+    expect(again.prompts.verify![0]).toContain(SECOND);
+    expect(again.counts.code).toBe(0);
+  });
+});

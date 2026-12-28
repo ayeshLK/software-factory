@@ -391,11 +391,13 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     }
   }
 
-  /** Stop for a person over a test request: it cannot be sent, or it is the second one. */
-  function stopForTests(why: string, requests: readonly TestRequest[]): never {
-    const reason = `${why}: ${requests.map((r) => r.assert).join("; ")}`.slice(0, 600);
-    store.save(transition(store.load(runId), "awaiting_human", clock(), { reason, resumeTo: "building" }));
-    throw new StopRun(reason);
+  /**
+   * Stop for a person over a test request that cannot be sent: it is the second one, or the tester cannot be kept from
+   * the implementation. The work is kept, and the person can answer as for a judged failure.
+   */
+  function stopForTests(why: string, requests: readonly TestRequest[], comments: string, attempt: number): Promise<never> {
+    // "unsure": no judge put the fault anywhere, so no answer counts as overruling one.
+    return stopKeepingWork(`${why}: ${requests.map((r) => r.assert).join("; ")}`, "unsure", comments, "", attempt, requests);
   }
 
   // ── Judged failures: the reviewer says who is at fault; anything but the code goes to a person ──
@@ -408,13 +410,13 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   let judgeRoundUsed = false;
 
   /** Stop for a person, keeping the uncommitted work and what is needed to carry on with it. */
-  async function stopKeepingWork(why: string, fault: Fault, failure: string, note: string, attempt: number): Promise<never> {
+  async function stopKeepingWork(why: string, fault: Fault, failure: string, note: string, attempt: number, requests?: readonly TestRequest[]): Promise<never> {
     const run = store.load(runId);
     // The explanation is cut, never the commands after it.
     const reason = `task ${id}: ${why.length > 500 ? `${why.slice(0, 500)}...` : why}. Say who is at fault with \`approve ${runId} --fault code|test|both [--note "..."]\`, or \`approve ${runId}\` to start the task again`;
     let judgement: typeof run.judgement;
     if (input.evidenceDir) {
-      const state: SavedTask = { acceptance: [...acceptance], taskStart: [...taskStart], testsReturned, judgeRoundUsed, parallelBuilt, failure, note };
+      const state: SavedTask = { acceptance: [...acceptance], taskStart: [...taskStart], testsReturned, judgeRoundUsed, parallelBuilt, failure, note, ...(requests ? { requests: [...requests] } : {}) };
       // Beside the evidence, not in it: this holds whole test files, which exports and archives must not copy.
       const dir = join(input.evidenceDir, "..", "state");
       mkdirSync(dir, { recursive: true });
@@ -635,7 +637,9 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       codeFeedback = [saved.failure, note || saved.note ? `WHAT TO FIX:\n${note || saved.note}` : ""].filter(Boolean).join("\n\n");
     }
     if (waiting.answer !== "code") {
-      fixing = { by: "person", note, faults: [] };
+      // Where the run stopped over tests a review asked for, "the tests" includes those.
+      const asked = (saved.requests ?? []).map((r) => `- for ${r.for}: ${r.assert}`).join("\n");
+      fixing = { by: "person", note: [note, asked ? `The review asked for:\n${asked}` : ""].filter(Boolean).join("\n\n"), faults: [] };
       testRequest = [{ for: "a person's answer", assert: note }];
     }
   }
@@ -699,7 +703,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       let personsTestsOnly = false;
       if (testRequest) {
         const byPerson = fixing?.by === "person";
-        if (fixing?.by === "person" && !(await tester.adapter.canDenyRead?.())) stopForTests("the tester cannot be kept from the implementation, so a person must correct the tests", testRequest);
+        if (fixing?.by === "person" && !(await tester.adapter.canDenyRead?.())) await stopForTests("the tester cannot be kept from the implementation, so a person must correct the tests", testRequest, codeFeedback ?? "", attempt);
         if (!(await addRequestedTests(attempt))) continue;
         testRequest = undefined;
         testsOnly = codeFeedback === undefined;
@@ -924,8 +928,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         if (dropped > 0) ownConcerns.push(`${dropped} test request(s) from the reviewer named nothing in the spec and were not written; see the review evidence of attempt ${attempt}.`);
         const comments = routed ? verdict.comments : full;
         if (grounded.length > 0) {
-          if (testsReturned) stopForTests("the reviewer asked for tests again after the tester revised them", grounded);
-          if (!(await tester.adapter.canDenyRead?.())) stopForTests("the tester cannot be kept from the implementation, so a person must add the requested tests", grounded);
+          if (testsReturned) await stopForTests("the reviewer asked for tests again after the tester revised them", grounded, comments, attempt);
+          if (!(await tester.adapter.canDenyRead?.())) await stopForTests("the tester cannot be kept from the implementation, so a person must add the requested tests", grounded, comments, attempt);
           testRequest = grounded;
           testFeedback = undefined; // the returning tester gets the requests, never the review's comments
         } else if (routed && !comments.trim()) {
