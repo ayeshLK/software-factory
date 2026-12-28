@@ -393,6 +393,23 @@ describe("a second request for tests", () => {
     expect(t.run().reason).toContain("--fault code|test|both");
   });
 
+  it("keeps the requests through a later stop, until a correction is accepted", async () => {
+    const t = await askedTwice();
+    const answer = () => {
+      t.store.save({ ...t.run(), judgement: { ...t.run().judgement!, answer: "test" }, tasks: t.run().tasks.map((task) => (task.id === "1.1" ? { ...task, status: "pending" as const, attempts: 0 } : task)) });
+      t.store.resolveHuman(t.runId);
+    };
+    answer();
+    const idle = agents({ verify: () => undefined, review: () => APPROVE }); // the tester writes nothing
+    idle.reviewer.adapter.canDenyRead = async () => true;
+    expect((await t.go(idle)).status).toBe("stopped");
+    answer();
+    const again = agents({ verify: (_n, ws) => write(ws, "test/slug.test.js", `${GOOD_TEST}// added\n`), review: () => APPROVE });
+    again.reviewer.adapter.canDenyRead = async () => true;
+    expect((await t.go(again)).status).toBe("done");
+    expect(again.prompts.verify![0]).toContain(SECOND);
+  });
+
   it("gives the tester the requests when a person answers that the tests are at fault", async () => {
     const t = await askedTwice();
     t.store.save({ ...t.run(), judgement: { ...t.run().judgement!, answer: "test" }, tasks: t.run().tasks.map((task) => (task.id === "1.1" ? { ...task, status: "pending" as const, attempts: 0 } : task)) });
