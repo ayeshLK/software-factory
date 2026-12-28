@@ -140,6 +140,17 @@ export const RunSchema = z.object({
   /** Set when the run ends by opening a pull request. The factory never merges it. */
   pullRequestUrl: z.string().optional(),
   followUp: FollowUpSchema.optional(),
+  /** A stop that kept the task's uncommitted work, waiting for a person to say who is at fault. */
+  judgement: z.object({
+    taskId: z.string().min(1),
+    /** Where the protected tests and counts are saved, relative to the run directory. */
+    file: z.string().min(1),
+    /** What the worktree looked like when the run stopped. */
+    tree: z.string().min(1),
+    fault: z.enum(["code", "test", "both", "unsure"]),
+    answer: z.enum(["code", "test", "both"]).optional(),
+    note: z.string().optional(),
+  }).optional(),
   /** Present once a person has asked to finish the run, which removes its worktrees and local branches. */
   finished: FinishedSchema.optional(),
   tasks: z.array(TaskRecordSchema),

@@ -16,7 +16,7 @@ import type { FollowUpRequest } from "../run/triage.js";
 import type { Plan } from "../schemas/plan.js";
 import { commitIfDirty, git } from "../workspace/git.js";
 import { runWorkItem, type TaskOutcome, type WorkItemInput } from "./loop.js";
-import { planContext, testRequestPrompt } from "./prompts.js";
+import { fixTestsPrompt, judgePrompt, planContext, testRequestPrompt } from "./prompts.js";
 
 export function buildFollowUp(input: WorkItemInput, plan: Plan, requests: readonly FollowUpRequest[]): Promise<TaskOutcome> {
   const testsFirst = requests.some(({ kind }) => kind === "behavior");
@@ -34,6 +34,8 @@ export function buildFollowUp(input: WorkItemInput, plan: Plan, requests: readon
     claimsRequired: false,
     testRefs: requests.map((r) => r.request),
     prompts: {
+      judge: (diff, failure) => `${judgePrompt(plan, undefined, diff, failure)}\n\nRESTATED REQUESTS:\n${restatements}`,
+      fixTests: (note, files, output) => fixTestsPrompt(`PHASE: VERIFY\n${context}\n\nRESTATED REQUESTS:\n${restatements}`, note, files, output),
       addTests: (asked, files, feedback) => testRequestPrompt(`PHASE: VERIFY\n${context}\n\nRESTATED REQUESTS:\n${restatements}${feedbackSection(feedback)}`, asked, files),
       verify: (feedback) => `PHASE: VERIFY\n${context}\n\nFor behavior requests, write a failing acceptance test. For test requests, make the requested test edits. Leave other requests to the coder.\nRESTATED REQUESTS:\n${restatements}${feedbackSection(feedback)}`,
       code: (files, feedback) => `PHASE: CODE\n${context}\n\nImplement behavior and other requests. The tester handles requests about existing tests.\nRESTATED REQUESTS:\n${restatements}\n\nPROTECTED ACCEPTANCE TESTS (do not modify): ${files.join(", ")}${feedbackSection(feedback)}`,

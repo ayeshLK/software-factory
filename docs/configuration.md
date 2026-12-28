@@ -150,6 +150,19 @@ Only the tester creates, changes or deletes tests. A test file the coder creates
 
 When the reviewer finds a test missing or too weak, it asks the tester, not the coder. Each request names the scenario, `[tester]` line or follow-up request it tests; a request that names none is not passed on. The tester works in a private copy that cannot read the implementation, and sees the requests but not the diff or the review comments. This happens once per task: a second request stops the run for you, as does a harness that cannot restrict reads.
 
+### When the checks fail
+
+When the verification commands fail after the coder's step, the reviewer is asked who is at fault before anything else happens. If it is the code, the coder gets the output and the reviewer's note. If it says a test is at fault, or that it cannot tell, the run stops and keeps the task's work, and you answer:
+
+```sh
+software-factory approve <run> --fault code --note "what to do"   # the coder carries on
+software-factory approve <run> --fault test                       # the tester corrects its tests, without seeing the code
+software-factory approve <run> --fault both                       # the tester first, then the coder
+software-factory approve <run>                                    # start the task again from its last commit
+```
+
+If the run's worktree changed while it waited, `--fault` is refused. The reviewer's reasons are in the run's evidence folder, and `report --all` counts judgements and how often you overruled them. Each failed check costs one extra reviewer call. A merge of the base branch is not judged.
+
 ### Declaring an interface
 
 A task line can end with `(interface: src/slug.ts exports slugify, truncate; src/text.ts exports words)`: the files the task creates or changes and the names they export, with names only and no signatures. The planner writes it for tasks that add something other code or tests import. Both the tester and the coder see it and are told to use exactly those paths and names, and the plan gate shows it under the task. A marker on a `(verify-only)` task or one with an entry that has no path or no name is rejected. To drop a marker, edit `tasks.md` at the plan gate before approving.

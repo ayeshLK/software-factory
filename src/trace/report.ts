@@ -49,6 +49,8 @@ export interface AggregateReport {
   firstPass: Record<RoleStep, RoleStats>;
   /** Failed gate events per gate name, and how many runs they appeared in. */
   retriesPerGate: Record<string, { failures: number; runs: number }>;
+  /** Judged failures by the judge's answer, the faults people named, and how many of those overruled the judge. */
+  judgements: { judged: Record<string, number>; answered: number; overruled: number };
   cost: {
     tasks: number;
     totalUsd: number;
@@ -127,6 +129,7 @@ export function aggregate(runs: RunData[]): AggregateReport {
   const gates: AggregateReport["retriesPerGate"] = {};
   const cost = { total: 0, none: 0, input: 0, output: 0 };
   const taskIds = new Set<string>();
+  const judgements: AggregateReport["judgements"] = { judged: {}, answered: 0, overruled: 0 };
 
   for (const run of runs) {
     const failedHere = new Set<string>();
@@ -140,6 +143,14 @@ export function aggregate(runs: RunData[]): AggregateReport {
         gates[e.gate] ??= { failures: 0, runs: 0 };
         gates[e.gate]!.failures++;
         failedHere.add(e.gate);
+      }
+      if (e.type === "gate" && e.gate === "judge" && typeof e.data?.fault === "string") {
+        judgements.judged[e.data.fault] = (judgements.judged[e.data.fault] ?? 0) + 1;
+      }
+      if (e.type === "gate" && e.gate === "judge-answer") {
+        judgements.answered++;
+        // A judge that could not tell was not overruled.
+        if (e.data?.judged !== "unsure" && e.data?.judged !== e.data?.fault) judgements.overruled++;
       }
       if (e.type === "step") {
         if (typeof e.costUsd === "number") cost.total += e.costUsd;
@@ -158,6 +169,7 @@ export function aggregate(runs: RunData[]): AggregateReport {
     runs: runs.length,
     firstPass,
     retriesPerGate: gates,
+    judgements,
     cost: {
       tasks: taskIds.size,
       totalUsd: cost.total,
@@ -182,6 +194,8 @@ export function renderAggregate(r: AggregateReport): string {
     "",
     "Failures per gate:",
     ...(gates.length ? gates.map(([g, v]) => `  ${g.padEnd(28)} ${v.failures} in ${v.runs} run(s)`) : ["  none"]),
+    "",
+    `Judged failures: ${Object.entries(r.judgements.judged).map(([fault, n]) => `${fault} ${n}`).join(", ") || "none"}; answered by a person: ${r.judgements.answered}, overruling the judge: ${r.judgements.overruled}`,
     "",
     `Cost: ${fmtCost(r.cost.totalUsd)} over ${r.cost.tasks} task(s)${r.cost.perTaskUsd === null ? "" : `, ${fmtCost(r.cost.perTaskUsd)} per task`}`,
     `Tokens: ${r.cost.tokens.input} in, ${r.cost.tokens.output} out${r.cost.stepsWithoutCost ? `; ${r.cost.stepsWithoutCost} step(s) report no cost` : ""}`,

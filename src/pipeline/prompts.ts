@@ -63,6 +63,16 @@ export function testRequestPrompt(base: string, requests: readonly { for: string
   return `${base}\n\nYOUR ACCEPTED TESTS ARE IN THIS COPY: ${testFiles.join(", ") || "none"}\nA review found tests missing or weak. Add or strengthen the tests below, and keep every scenario claim and assertion the tests already have:\n${asked}`;
 }
 
+export function judgePrompt(plan: Plan, task: PlanTask | undefined, diff: string, failure: string): string {
+  return `PHASE: JUDGE\n${planContext(plan, task)}${designSection(plan)}\n\nDIFF:\n${diff}\n\nFAILING CHECKS:\n${failure}`;
+}
+
+/** The tester's input when a person said its tests are at fault. The output comes from its own copy, never from the run's worktree. */
+export function fixTestsPrompt(base: string, note: string, testFiles: readonly string[], output: string): string {
+  const said = note ? `\nWhat the person said:\n${note}` : "";
+  return `${base}\n\nYOUR ACCEPTED TESTS ARE IN THIS COPY: ${testFiles.join(", ") || "none"}\nA person has looked at a failing run and says these tests are at fault. Correct what is wrong. Change or remove an assertion only when it is wrong by the plan, and keep every scenario claim.${said}${output ? `\n\nWHAT THE CHECKS SAY IN YOUR COPY, where the implementation does not exist yet:\n${output}` : ""}`;
+}
+
 export function supersedePrompt(plan: Plan, task: PlanTask, paths: readonly string[]): string {
   return `PHASE: SUPERSEDE\n${planContext(plan, task, "tester")}\n\nThe implementation for this task now exists. The coder says these existing tests check behavior this plan removes or changes: ${paths.join(", ")}.\nFor each one decide: if the plan removes or changes the behavior it checks, update the test to the new behavior or delete it, and remove the claims of the scenarios the plan removes or replaces, keeping every other scenario claim the file already has. If it still describes behavior the plan keeps, leave it exactly as it is. Change nothing else.`;
 }

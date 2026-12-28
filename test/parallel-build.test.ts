@@ -29,7 +29,7 @@ import { runTask } from "../src/pipeline/task.js";
 import type { HarnessAdapter, StepRequest, StepResult } from "../src/harness/types.js";
 import { BudgetsSchema } from "../src/schemas/config.js";
 import { runFiles } from "../src/trace/paths.js";
-import { APPROVE, BAD_IMPL, GOOD_IMPL, GOOD_TEST, setup, TRIVIAL_TEST, write } from "./support/pipeline.js";
+import { APPROVE, CODE_AT_FAULT, BAD_IMPL, GOOD_IMPL, GOOD_TEST, setup, TRIVIAL_TEST, write } from "./support/pipeline.js";
 
 const INTERFACE = [{ path: "slug.js", exports: ["slugify"] }];
 const SCEN_ALL = "slugify-text/punctuation-and-case, slugify-text/surrounding-separators";
@@ -42,6 +42,7 @@ function fakes(script: {
   tester?: (n: number, cwd: string, calls: Call[]) => Promise<void> | void;
   coder?: (n: number, cwd: string, calls: Call[]) => Promise<void> | void;
   canDenyRead?: boolean;
+  judge?: string;
 }) {
   const calls: Call[] = [];
   const count = { tester: 0, coder: 0 };
@@ -52,6 +53,7 @@ function fakes(script: {
     ...(script.canDenyRead === false ? {} : { canDenyRead: async () => true }),
     run: async (req) => {
       calls.push({ role: req.role, cwd: req.cwd, denyRead: req.denyRead, prompt: req.prompt });
+      if (req.prompt.startsWith("PHASE: JUDGE")) return reply(req, script.judge ?? CODE_AT_FAULT);
       if (req.role === "reviewer" && !req.prompt.startsWith("PHASE: SUPERSEDE")) return reply(req, APPROVE);
       if (req.role === "coder") await script.coder?.(++count.coder, req.cwd, calls);
       else if (req.role === "tester" || req.prompt.startsWith("PHASE: VERIFY")) await script.tester?.(++count.tester, req.cwd, calls);
@@ -141,6 +143,20 @@ describe("building a task in parallel", () => {
     expect(r.outcome?.status).toBe("done");
     expect(wrote(r.ws.path, "test/mine.test.js")).toBe(false);
     expect(wrote(r.ws.path, "test/slug.test.js")).toBe(true);
+  });
+
+  // scenario: a-failed-check-is-judged-before-it-is-sent-on/cannot-tell
+  it("keeps both sides' work when a judgement stops the task for a person", async () => {
+    // The fake reviewer's judgement is scripted to "unsure" by the harness wrapper below.
+    const r = await build({
+      tester: (_n, cwd) => write(cwd, "test/slug.test.js", GOOD_TEST),
+      coder: (_n, cwd) => write(cwd, "slug.js", BAD_IMPL),
+      judge: JSON.stringify({ fault: "unsure", note: "", why: "stub" }),
+    });
+    expect(r.outcome?.status).toBe("stopped");
+    expect(wrote(r.ws.path, "slug.js")).toBe(true);
+    expect(wrote(r.ws.path, "test/slug.test.js")).toBe(true);
+    expect(r.run()).toMatchObject({ state: "awaiting_human", judgement: { taskId: "1.1" } });
   });
 
   // scenario: parallel-work-is-merged-and-checked-before-it-is-accepted/declared-export-missing

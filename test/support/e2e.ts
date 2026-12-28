@@ -34,6 +34,8 @@ export interface Script {
   badCode?: (task: number, attempt: number) => boolean;
   /** Called for each review step; return false to reject. */
   approveReview?: (call: number) => boolean;
+  /** Called for each judgement of failed checks; returns the judge's reply. Without it the code is at fault. */
+  judge?: (call: number) => string;
 }
 
 export interface World {
@@ -71,6 +73,7 @@ export async function world(options: { config?: unknown; withConfig?: boolean; s
     env: () => ({ cwd: repo, stdout: { write: (s) => (out += s) }, stderr: { write: (s) => (err += s) }, stdin: process.stdin }),
   };
   let codeAttempts = 0;
+  let judged = 0;
   const base = (name: "claude" | "codex"): Pick<HarnessAdapter, "name" | "version"> => ({ name, version: async () => "stub-1" });
   const result = (name: "claude" | "codex", output: string, id: string): StepResult => ({ ok: true, output, exitCode: 0, timedOut: false, sessionRef: { harness: name, sessionId: id }, costUsd: name === "claude" ? 0.02 : null, tokens: { input: 100, output: 20 }, durationMs: 1, harnessVersion: "stub-1" });
 
@@ -95,6 +98,7 @@ export async function world(options: { config?: unknown; withConfig?: boolean; s
         calls.publish++;
         return result("claude", JSON.stringify({ title: "feat(slug): add slugify", description: "Adds a slugify helper." }), `publish${calls.publish}`);
       }
+      if (req.prompt.startsWith("PHASE: JUDGE")) return result("claude", w.script.judge?.(++judged) ?? JSON.stringify({ fault: "code", note: "", why: "the code does not meet the plan" }), "judge");
       const call = ++calls.review;
       const approve = w.script.approveReview?.(call) ?? true;
       return result("claude", JSON.stringify({ approve, comments: approve ? "" : "please rename things", concerns: [] }), `review${call}`);
