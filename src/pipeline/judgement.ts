@@ -33,5 +33,7 @@ export async function treeHash(worktree: string): Promise<string> {
   const entries = [...(await snapshot(worktree)).entries()].sort(([a], [b]) => a.localeCompare(b));
   // The commit too: a change committed while the run waited is as unchecked as one left in the files.
   const head = (await git(worktree, ["rev-parse", "HEAD"])).trim();
-  return createHash("sha256").update(JSON.stringify([head, entries])).digest("hex");
+  // And what is staged, which can differ from the files.
+  const staged = await git(worktree, ["ls-files", "--stage", "-z"]);
+  return createHash("sha256").update(JSON.stringify([head, staged, entries])).digest("hex");
 }

@@ -69,6 +69,11 @@ describe("a failed check is judged", () => {
     expect(t.run().reason).toContain("to start the task again");
   });
 
+  it("keeps the saved test files out of the evidence that is exported", async () => {
+    const t = await run({ code: badThenGood, judge: () => judged("unsure") });
+    expect(t.run().judgement!.file).toMatch(/^state\//);
+  });
+
   // scenario: judge-prompt/judge-prompt
   it("keeps the four answers in the core layer and reads anything else as unsure", () => {
     const core = coreLayer("reviewer.judge");
@@ -150,6 +155,16 @@ describe("a person says who is at fault", () => {
     await sh(r.worktree, ["commit", "-q", "--allow-empty", "-m", "by hand"]);
     expect(await r.approve("--fault", "code")).not.toBe(0);
     expect(r.w.stderr()).toContain("changed while it waited");
+  });
+
+  it("refuses the answer when something else was staged while the run waited", async () => {
+    const r = await stoppedRun(judged("unsure"));
+    const file = join(r.worktree, "lib.js");
+    const stopped = readFileSync(file, "utf8");
+    writeFileSync(file, "// staged by hand\n");
+    await sh(r.worktree, ["add", "lib.js"]);
+    writeFileSync(file, stopped);
+    expect(await r.approve("--fault", "code")).not.toBe(0);
   });
 
   // scenario: a-person-can-name-the-fault/answer-names-the-tester

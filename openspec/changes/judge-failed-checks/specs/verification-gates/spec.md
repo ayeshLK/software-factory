@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: A failed check is judged before it is sent on
-When the checks fail after a coder step, the factory SHALL ask the reviewer to judge the failure, giving it the plan, the diff and the failing output, and SHALL send it to the role at fault. It SHALL NOT do so for a merge of the base branch, or a round with no coder.
+When a pinned command fails after a coder step, the factory SHALL ask the reviewer to judge the failure, giving it the plan, the diff and the failing output, and SHALL send it to the role at fault. It SHALL NOT do so for a merge of the base branch, or a round with no coder.
 
 #### Scenario: The code is at fault
 - **WHEN** the judge answers "code"

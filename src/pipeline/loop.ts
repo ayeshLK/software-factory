@@ -353,9 +353,11 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     let judgement: typeof run.judgement;
     if (input.evidenceDir) {
       const state: SavedTask = { acceptance: [...acceptance], taskStart: [...taskStart], testsReturned, parallelBuilt, failure, note };
-      mkdirSync(input.evidenceDir, { recursive: true });
-      writeFileSync(join(input.evidenceDir, `${id}-judgement.json`), JSON.stringify(state));
-      judgement = { taskId: id, file: `evidence/${id}-judgement.json`, tree: await treeHash(ws.path), fault };
+      // Beside the evidence, not in it: this holds whole test files, which exports and archives must not copy.
+      const dir = join(input.evidenceDir, "..", "state");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, `${id}-judgement.json`), JSON.stringify(state), { mode: 0o600 });
+      judgement = { taskId: id, file: `state/${id}-judgement.json`, tree: await treeHash(ws.path), fault };
       keepWork = true;
     }
     store.save({ ...transition(run, "awaiting_human", clock(), { reason, resumeTo: "building" }), ...(judgement ? { judgement } : {}) });
@@ -782,7 +784,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           testFeedback = codeFeedback;
         } else if (personsTestsOnly) {
           await stopKeepingWork("the checks still fail after the tester's correction", "unsure", codeFeedback, "", attempt);
-        } else if (!merge && item.prompts.judge && !testsOnly) codeFeedback = await judgeFailure(attempt, codeFeedback);
+        } else if (!merge && item.prompts.judge && !testsOnly && failingCommands > 0) codeFeedback = await judgeFailure(attempt, codeFeedback);
         continue;
       }
       codeFeedback = undefined;
