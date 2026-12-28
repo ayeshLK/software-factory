@@ -40,7 +40,10 @@ export const BAD_IMPL = `exports.slugify = (s) => s.toLowerCase();\n`;
 export const APPROVE = JSON.stringify({ approve: true, comments: "", concerns: ["touches nothing risky"] });
 
 export type Fn = (n: number, ws: string, req: StepRequest) => string | void;
-export interface Scripts { verify?: Fn; code?: Fn; review?: Fn; supersede?: Fn; failStep?: "verify" | "code" | "review" }
+export interface Scripts { verify?: Fn; code?: Fn; review?: Fn; supersede?: Fn; judge?: Fn; failStep?: "verify" | "code" | "review" }
+
+/** What a judge says when a test does not script it: the usual case. */
+export const CODE_AT_FAULT = JSON.stringify({ fault: "code", note: "", why: "the code does not meet the plan" });
 
 export function write(ws: string, rel: string, text: string): void {
   mkdirSync(join(ws, rel, ".."), { recursive: true });
@@ -52,6 +55,7 @@ export function agents(s: Scripts) {
   const counts = { verify: 0, code: 0, review: 0 };
   const supersede = { count: 0, prompts: [] as string[] };
   const prompts: Record<string, string[]> = { verify: [], code: [], review: [] };
+  const judge = { count: 0, prompts: [] as string[] };
   const mk = (name: "claude" | "codex"): HarnessAdapter => ({
     name,
     version: async () => "stub",
@@ -61,6 +65,12 @@ export function agents(s: Scripts) {
         supersede.prompts.push(req.prompt);
         const out = s.supersede?.(supersede.count, req.cwd, req) ?? "";
         return { ok: true, output: out, exitCode: 0, timedOut: false, sessionRef: { harness: name, sessionId: `supersede${supersede.count}` }, costUsd: 0.01, durationMs: 1, harnessVersion: "stub" };
+      }
+      if (req.prompt.startsWith("PHASE: JUDGE")) { // a judgement of failed checks, counted apart too
+        judge.count++;
+        judge.prompts.push(req.prompt);
+        const out = s.judge?.(judge.count, req.cwd, req) || CODE_AT_FAULT;
+        return { ok: true, output: out, exitCode: 0, timedOut: false, sessionRef: { harness: name, sessionId: `judge${judge.count}` }, costUsd: 0.01, durationMs: 1, harnessVersion: "stub" };
       }
       const phase = req.prompt.startsWith("PHASE: VERIFY") ? "verify" : req.prompt.startsWith("PHASE: CODE") ? "code" : "review";
       counts[phase]++;
@@ -72,7 +82,7 @@ export function agents(s: Scripts) {
       return { ok: !failed, output: out, exitCode: failed ? 1 : 0, timedOut: false, error: failed ? "agent crashed" : undefined, sessionRef: { harness: name, sessionId: `${phase}${counts[phase]}` }, costUsd: 0.01, durationMs: 1, harnessVersion: "stub" };
     },
   });
-  return { coder: { adapter: mk("codex"), model: "gpt-6.2-sol" }, reviewer: { adapter: mk("claude"), model: "sonnet" }, counts, prompts, resumes, supersede };
+  return { coder: { adapter: mk("codex"), model: "gpt-6.2-sol" }, reviewer: { adapter: mk("claude"), model: "sonnet" }, counts, prompts, resumes, supersede, judge };
 }
 
 export async function setup(budgets: Record<string, number> = {}, retrySession?: Partial<Record<"coder" | "reviewer", "fresh" | "resume">>, commands = [{ name: "test", command: "node --test" }]) {

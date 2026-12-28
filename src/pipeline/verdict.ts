@@ -47,3 +47,31 @@ export function parseVerdict(reply: string): ReviewVerdict | string {
   });
   return { approve: o.approve, comments: typeof o.comments === "string" ? o.comments : "", concerns, tests };
 }
+
+/** Who is at fault when the checks fail. "unsure" covers a reply that could not be used. */
+export type Fault = "code" | "test" | "both" | "unsure";
+
+export interface Judgement {
+  fault: Fault;
+  /** What to fix. */
+  note: string;
+  /** Why the judge decided so. */
+  why: string;
+}
+
+/** Read the judge's reply. Anything that is not a clear answer is "unsure", so that a person decides. */
+export function parseJudgement(reply: string): Judgement {
+  const unsure = (why: string): Judgement => ({ fault: "unsure", note: "", why });
+  const start = reply.indexOf("{");
+  const end = reply.lastIndexOf("}");
+  if (start === -1 || end <= start) return unsure("the judge's reply contained no JSON object");
+  let obj: unknown;
+  try {
+    obj = JSON.parse(reply.slice(start, end + 1));
+  } catch {
+    return unsure("the judge's reply could not be parsed");
+  }
+  const o = obj as { fault?: unknown; note?: unknown; why?: unknown };
+  if (o.fault !== "code" && o.fault !== "test" && o.fault !== "both" && o.fault !== "unsure") return unsure("the judge's reply named no fault");
+  return { fault: o.fault, note: typeof o.note === "string" ? o.note.trim() : "", why: typeof o.why === "string" ? o.why.trim() : "" };
+}

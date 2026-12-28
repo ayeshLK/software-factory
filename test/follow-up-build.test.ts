@@ -91,6 +91,7 @@ async function reviewed(comments: PullRequestComment[], decisions: object[], age
       canDenyRead: async () => true,
       run: async (req: StepRequest) => {
         const phase: Phase = req.system.includes(coreLayer("reviewer.triage" as PromptKey)) ? "triage" : req.privilege === "read-only" ? "review" : "verify";
+        if (req.prompt.startsWith("PHASE: JUDGE")) return done("claude", JSON.stringify({ fault: "code", note: "", why: "stub" }));
         steps.push({ phase, req });
         if (phase === "triage") return done("claude", JSON.stringify({ comments: decisions }));
         if (phase === "verify") {

@@ -66,7 +66,7 @@ export const COMMANDS: Command[] = [
   { name: "resume", usage: "resume <run> [--no-prompt]", summary: "Continue an interrupted run. Use --no-prompt for headless planning and to leave plan and ship approvals pending.", example: "resume <run>" },
   { name: "watch", usage: "watch [--once]", summary: "Check enrolled pull requests across repositories for follow-up work.", example: "watch --once" },
   { name: "status", usage: "status [<run>]", summary: "Show one run, or list all runs.", example: "status" },
-  { name: "approve", usage: "approve <run>", summary: "Let a run that stopped for a person continue (retries are renewed).", example: "approve <run>" },
+  { name: "approve", usage: "approve <run> [--fault code|test|both] [--note <text>]", summary: "Let a run that stopped for a person continue (retries are renewed). --fault answers who is at fault and keeps the task's work.", example: "approve <run>" },
   { name: "reopen", usage: "reopen <run>", summary: "Let a run that a call or time budget stopped continue, with a fresh budget (then approve it).", example: "reopen <run>" },
   { name: "reject", usage: "reject <run> [--reason <text>]", summary: "Give up on a run that stopped for a person. The branch and trace stay.", example: "reject <run> --reason \"not needed\"" },
   { name: "finish", usage: "finish <run> [--yes] [--discard]", summary: "Remove a done or failed run's worktrees and local branches, after you confirm. Its history and commits are kept. --discard also deletes uncommitted changes.", example: "finish <run>" },
@@ -163,7 +163,9 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       options: {
         repo: { type: "string" }, config: { type: "string" }, interactive: { type: "boolean" }, headless: { type: "boolean" }, planner: { type: "string" }, base: { type: "string" },
         "planning-ui": { type: "string" },
-        probe: { type: "boolean" }, "no-probe": { type: "boolean" }, reason: { type: "string" }, out: { type: "string" }, "include-sessions": { type: "boolean" }, all: { type: "boolean" },
+        probe: { type: "boolean" },
+        fault: { type: "string" },
+        note: { type: "string" }, "no-probe": { type: "boolean" }, reason: { type: "string" }, out: { type: "string" }, "include-sessions": { type: "boolean" }, all: { type: "boolean" },
         ...(command === "report" ? { suggest: { type: "boolean" } as const } : {}),
         ...(command === "resume" ? { "no-prompt": { type: "boolean" } as const } : {}),
         ...(command === "finish" ? { yes: { type: "boolean" } as const, discard: { type: "boolean" } as const } : {}),
@@ -243,8 +245,13 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         }
         return summarize(await resumeRun(runDeps, needRun()), out);
       }
-      case "approve":
-        return summarize(await approveAndContinue(deps(), needRun(), { by: userInfo().username, via: "cli" }), out);
+      case "approve": {
+        const { fault, note } = values;
+        if (fault !== undefined && fault !== "code" && fault !== "test" && fault !== "both") throw new UsageError("--fault must be code, test or both");
+        if (note !== undefined && fault === undefined) throw new UsageError("--note goes with --fault");
+        const answer = fault ? { fault: fault as "code" | "test" | "both", ...(note ? { note } : {}) } : undefined;
+        return summarize(await approveAndContinue(deps(), needRun(), { by: userInfo().username, via: "cli" }, answer), out);
+      }
       case "reopen": {
         const id = needRun();
         const files = runFiles(store, id);
@@ -477,7 +484,8 @@ function formatBytes(bytes: number): string {
 
 function summarize(run: import("./schemas/run.js").Run, out: (s: string) => void): number {
   out(`run ${run.id} is ${run.state}${run.reason ? `: ${run.reason}` : ""}`);
-  if (run.state === "awaiting_human") out(`It is waiting for a person. \`approve ${run.id}\` lets it continue; \`reject ${run.id}\` gives up. \`status ${run.id}\` shows where it stands.`);
+  if (run.state === "awaiting_human" && run.judgement) out(`It is waiting for you to say who is at fault: \`approve ${run.id} --fault code|test|both [--note "..."]\`. \`approve ${run.id}\` starts the task again; \`reject ${run.id}\` gives up.`);
+  else if (run.state === "awaiting_human") out(`It is waiting for a person. \`approve ${run.id}\` lets it continue; \`reject ${run.id}\` gives up. \`status ${run.id}\` shows where it stands.`);
   return run.state === "failed" ? 1 : 0;
 }
 

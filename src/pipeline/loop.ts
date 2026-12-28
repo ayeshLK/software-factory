@@ -38,7 +38,8 @@ import type { PromptKey } from "../prompts/core.js";
 import { builtInPromptSet, type PromptSet } from "../prompts/load.js";
 import { classifyRed, copyTests, freezeTests, installFile, interfaceProblems, testsChangedSince, unsafeTests, type AcceptedTests } from "./parallel.js";
 import { sessionPaths } from "../harness/boundary.js";
-import { parseVerdict, type TestRequest } from "./verdict.js";
+import { parseJudgement, parseVerdict, type Fault, type TestRequest } from "./verdict.js";
+import { treeHash, type SavedTask } from "./judgement.js";
 
 export interface RoleAgent {
   adapter: HarnessAdapter;
@@ -93,6 +94,10 @@ export interface WorkItem {
     supersede(paths: readonly string[]): string;
     /** The tester's input for tests a review asked for. Without it, requests are left in the review comments. */
     addTests?(requests: readonly TestRequest[], testFiles: readonly string[], feedback?: string): string;
+    /** The reviewer's input when the checks fail after a coder step. Without it, failures go to the coder. */
+    judge?(diff: string, failure: string): string;
+    /** The tester's input when a person says its tests are at fault. */
+    fixTests?(note: string, testFiles: readonly string[], output: string): string;
   };
   /** Finalize reviewed work and return its commit. */
   onSuccess(info: { attempts: number; concerns: string[] }): Promise<string>;
@@ -137,7 +142,13 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     return checkTraceability(plan, claims, { ...claimOptions, judgeUnknown });
   }
 
-  const taskStart = merge ? new Map<string, string>() : await snapshot(ws.path);
+  // A person has answered a judgement stop of this task: carry on with the work it left.
+  const waiting = initialRun.judgement?.taskId === id && initialRun.judgement.answer ? initialRun.judgement : undefined;
+  let saved: SavedTask | undefined;
+  if (waiting && input.evidenceDir && (await treeHash(ws.path)) === waiting.tree) {
+    saved = JSON.parse(readFileSync(join(input.evidenceDir, "..", waiting.file), "utf8")) as SavedTask;
+  }
+  const taskStart = saved ? new Map(saved.taskStart) : merge ? new Map<string, string>() : await snapshot(ws.path);
   // Protected tests and their content. A null value means the tester deleted the file.
   const acceptance = new Map<string, string | null>();
   let needsTests = item.testsFirst || item.editTests;
@@ -267,7 +278,14 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       const deny = [...new Set([ws.path, await worktreeRoot(ws.repo), join(ws.repo, ".git"), common, ...sessionPaths()].map(real))];
       const start = await snapshot(dir);
       const files = [...before].filter(([, entry]) => entry !== null).map(([p]) => p);
-      const res = await step("tester", "verify", tester, "tester.verify", item.prompts.addTests!(testRequest!, files, testFeedback), registry.privilegeFor("tester", "verify"), attempt, { cwd: dir, denyRead: deny });
+      let asked: string;
+      if (personSays === undefined) asked = item.prompts.addTests!(testRequest!, files, testFeedback);
+      else {
+        // What the checks say here holds nothing of the implementation, which this copy does not have.
+        const output = failureFeedback(await runCommands(dir, pinned!, verifyOptions));
+        asked = item.prompts.fixTests!([personSays, testFeedback].filter(Boolean).join("\n\n"), files, output);
+      }
+      const res = await step("tester", "verify", tester, "tester.verify", asked, registry.privilegeFor("tester", "verify"), attempt, { cwd: dir, denyRead: deny });
       const changed = changedBetween(start, await snapshot(dir));
       signal?.throwIfAborted();
       const fail = (name: string, reason: string, full?: string, summary = reason): false => { testFeedback = reason; gate(name, false, attempt, summary, undefined, full); return false; };
@@ -301,7 +319,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       }
       copyTests(ws.path, frozen);
       for (const p of paths) acceptance.set(p, readOrNull(ws.path, p));
-      testsReturned = true;
+      if (personSays === undefined) testsReturned = true; // a person's answer is not one of the factory's rounds
+      personSays = undefined;
       testFeedback = undefined;
       return true;
     } finally {
@@ -314,6 +333,50 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     const reason = `${why}: ${requests.map((r) => r.assert).join("; ")}`.slice(0, 600);
     store.save(transition(store.load(runId), "awaiting_human", clock(), { reason, resumeTo: "building" }));
     throw new StopRun(reason);
+  }
+
+  // ── Judged failures: the reviewer says who is at fault; anything but the code goes to a person ──
+  /** Set when the run stops and a person may let the task carry on with what it built. */
+  let keepWork = false;
+  /** Set while a person's "test" or "both" answer is being carried out. */
+  let personSays: string | undefined;
+
+  /** Stop for a person, keeping the uncommitted work and what is needed to carry on with it. */
+  async function stopKeepingWork(why: string, fault: Fault, failure: string, note: string, attempt: number): Promise<never> {
+    const run = store.load(runId);
+    const reason = `task ${id}: ${why}. Say who is at fault with \`approve ${runId} --fault code|test|both [--note "..."]\`, or \`approve ${runId}\` to start the task again`.slice(0, 900);
+    let judgement: typeof run.judgement;
+    if (input.evidenceDir) {
+      const state: SavedTask = { acceptance: [...acceptance], taskStart: [...taskStart], testsReturned, parallelBuilt, failure, note };
+      mkdirSync(input.evidenceDir, { recursive: true });
+      writeFileSync(join(input.evidenceDir, `${id}-judgement.json`), JSON.stringify(state));
+      judgement = { taskId: id, file: `evidence/${id}-judgement.json`, tree: await treeHash(ws.path), fault };
+      keepWork = true;
+    }
+    store.save({ ...transition(run, "awaiting_human", clock(), { reason, resumeTo: "building" }), ...(judgement ? { judgement } : {}) });
+    log.append({ type: "escalated", ok: false, taskId: id, attempt, parent: lastFailureSeq, data: { reason: "a person must say who is at fault" } });
+    throw new StopRun(reason);
+  }
+
+  /** The feedback for the coder, when the judge puts the failure on the code. Otherwise the run stops. */
+  async function judgeFailure(attempt: number, failure: string): Promise<string> {
+    const diff = await diffForReview(ws);
+    const before = await snapshot(ws.path);
+    const res = await step("reviewer", "judge", input.reviewer, "reviewer.judge", item.prompts.judge!(diff, failure), registry.privilegeFor("reviewer", "review"), attempt);
+    const writes = findViolations(noWrites, changedBetween(before, await snapshot(ws.path)), rules);
+    if (writes.length > 0) await revertPaths(ws, writes.map((v) => v.path), "index");
+    signal?.throwIfAborted();
+    const judged = !res.ok || writes.length > 0
+      ? { fault: "unsure" as const, note: "", why: writes.length > 0 ? "the judge step changed files" : "the judge step failed" }
+      : parseJudgement(res.output);
+    gate("judge", true, attempt, "", { fault: judged.fault });
+    if (input.evidenceDir) {
+      mkdirSync(input.evidenceDir, { recursive: true });
+      writeFileSync(join(input.evidenceDir, `${id}-${attempt}-judge.txt`), `fault: ${judged.fault}\nwhy: ${judged.why}\nnote: ${judged.note}\n`);
+    }
+    if (judged.fault === "code") return judged.note ? `${failure}\n\nWHAT TO FIX, from a review of this failure:\n${judged.note}` : failure;
+    const said = { test: "the judge says a test is at fault", both: "the judge says the code and a test are at fault", unsure: "the judge could not tell what is at fault" }[judged.fault];
+    return stopKeepingWork(`the checks failed and ${said}: ${judged.why || "no reason given"}`, judged.fault, failure, judged.note, attempt);
   }
 
   /** Both harnesses must be able to keep a step out of the other's files; otherwise the task is built in sequence. */
@@ -469,6 +532,22 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     return "ready";
   }
 
+  if (saved && waiting) {
+    for (const [path, content] of saved.acceptance) acceptance.set(path, content);
+    needsTests = false;
+    testsReturned = saved.testsReturned;
+    parallelBuilt = saved.parallelBuilt;
+    const note = waiting.note?.trim() ?? "";
+    if (waiting.answer !== "test") {
+      codeFeedback = [saved.failure, note || saved.note ? `WHAT TO FIX:\n${note || saved.note}` : ""].filter(Boolean).join("\n\n");
+    }
+    if (waiting.answer !== "code") {
+      personSays = note;
+      testRequest = [{ for: "a person's answer", assert: note }];
+    }
+  }
+  if (initialRun.judgement?.taskId === id && initialRun.judgement.answer) store.save({ ...store.load(runId), judgement: undefined });
+
   try {
     for (;;) {
       signal?.throwIfAborted();
@@ -517,6 +596,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       // Whether the coder has nothing to do in this attempt, because the review asked only for tests.
       let testsOnly = false;
       if (testRequest) {
+        if (personSays !== undefined && !(await tester.adapter.canDenyRead?.())) stopForTests("the tester cannot be kept from the implementation, so a person must correct the tests", testRequest);
         if (!(await addRequestedTests(attempt))) continue;
         testRequest = undefined;
         testsOnly = codeFeedback === undefined;
@@ -691,7 +771,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         if (item.skipCoder && !merge) {
           needsTests = true;
           testFeedback = codeFeedback;
-        }
+        } else if (!merge && item.prompts.judge) codeFeedback = await judgeFailure(attempt, codeFeedback);
         continue;
       }
       codeFeedback = undefined;
@@ -761,7 +841,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   } finally {
     await merge?.abort();
     // A parallel task that did not finish leaves nothing behind: not the tester's folder, and not the coder's files.
-    if (parallelBuilt && !finished) await discardUncommitted(ws).catch(() => undefined);
+    if (parallelBuilt && !finished && !keepWork) await discardUncommitted(ws).catch(() => undefined);
     if (build) removeTree(build.dir);
   }
 }
