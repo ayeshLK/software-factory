@@ -141,6 +141,8 @@ export const RunSchema = z.object({
   setupDoneAt: z.string().optional(),
   /** What the user asked for, kept so a run can be resumed or re-planned. */
   idea: z.string().optional(),
+  /** A short name for the run, set when its plan is approved; absent when none was given. */
+  title: z.string().optional(),
   /** Which planner wrote the plan, and the name of the change it created. */
   plannerKind: z.enum(["openspec", "builtin"]).optional(),
   planningMode: z.enum(["interactive", "headless"]).optional(),

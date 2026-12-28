@@ -15,6 +15,8 @@
 import { userInfo } from "node:os";
 import { createInterface } from "node:readline/promises";
 import type { Readable, Writable } from "node:stream";
+import { MAX_TITLE, usableTitle } from "../planning/title.js";
+import { stripControls } from "../terminal/style.js";
 import type { EventLog } from "../trace/log.js";
 
 export type ApprovalKind = "plan";
@@ -39,6 +41,8 @@ export interface ApprovalRequest {
   reviewerIndex: number;
   /** People who already approved this request, who may not approve it again. */
   alreadyApprovedBy: string[];
+  /** Whether to ask the person for a run title. Call it only after a yes. */
+  titleNeeded?: () => boolean;
 }
 
 export interface ApprovalDecision {
@@ -47,6 +51,8 @@ export interface ApprovalDecision {
   by: string;
   at: string;
   comment?: string;
+  /** A run title the person typed while approving. */
+  title?: string;
   /** Set by anything that is not a person, so gates that need a human can refuse it. */
   automated?: boolean;
 }
@@ -105,7 +111,15 @@ export class CliChannel implements ApprovalChannel {
       const answer = (await ask(`\nApprove${r.kind === "plan" ? " this plan and start building" : " and open the pull request"}? [y/N] `)).trim().toLowerCase();
       const approved = answer === "y" || answer === "yes";
       const comment = approved ? undefined : (await ask("Reason (optional): ")).trim() || undefined;
-      return { approved, by, at: (this.options.clock ?? (() => new Date()))().toISOString(), comment };
+      let title: string | undefined;
+      while (approved && title === undefined && r.titleNeeded?.()) {
+        const typed = await ask(`Title for this run (up to ${MAX_TITLE} characters, Enter to skip): `);
+        if (!stripControls(typed).trim()) break;
+        const judged = usableTitle(typed);
+        title = judged.title;
+        if (judged.problem) say(judged.problem);
+      }
+      return { approved, by, at: (this.options.clock ?? (() => new Date()))().toISOString(), comment, title };
     } finally {
       rl.close();
     }
