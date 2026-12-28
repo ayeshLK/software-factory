@@ -37,7 +37,7 @@ The factory SHALL accept a test fault only when it names an accepted test file o
 - **THEN** the run stops for a person
 
 ### Requirement: A judged tester sees no implementation
-The tester asked after a judgement SHALL get the request and the output of the pinned commands run in its private copy, which has no implementation. It SHALL NOT get the failing output from the worktree, the diff, or the judge's note on the code.
+The tester asked after a judgement SHALL get the request and SHALL NOT get the failing output from the worktree, the diff, or the judge's note on the code. It may run the checks itself in its private copy, under the same read denials.
 
 #### Scenario: What the tester is given
 - **WHEN** the tester is asked after a judgement

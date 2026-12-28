@@ -17,7 +17,7 @@ The green stage in `src/pipeline/loop.ts` sends every failure to the coder. The 
 - **Every failure is judged**, with no rule-based shortcut. The run owner's choice: one route is easier to trust than several. It costs one reviewer call per failed attempt, counted in the call budget.
 - **The factory's own gates are not judged.** Protected-file violations, missing interface names and the red check already name their role.
 - **Reuse the return route** of review findings, with its own once-per-task count, so a broken test does not use up the round for a missing one.
-- **The tester gets output from its own copy.** Lint and syntax errors reproduce there without the implementation. The worktree's output can quote source.
+- **The factory gives the tester no output.** The worktree's output can quote source, and even a run in the copy can reach it through linked dependencies. The tester runs the checks itself, inside its read boundary.
 - **Grounding is checked, truth is not.** The factory checks the file and the spec reference exist. Whether the assertion really contradicts it is the judge's call.
 - **Changed lines are computed by the factory** from the earlier and revised files and put in the pull request, fenced and capped, with risk at least medium. A person who merges then sees what was weakened.
 - **A person can answer a judgement stop.** `approve --fault` keeps the worktree instead of stashing it, so the run saves what it needs to carry on: the protected tests with their content, the rounds used and a hash of the worktree. A changed worktree is refused, so nothing unchecked slips in as the tester's or coder's work. This is the part of screened item 4 that judgement stops need.

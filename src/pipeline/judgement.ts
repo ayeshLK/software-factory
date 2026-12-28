@@ -70,8 +70,17 @@ export function describeFaults(faults: readonly TestFault[]): string {
  * assertion may no longer run, so it shows as taken out and put in.
  */
 export function changedLines(before: string, after: string): { removed: string[]; added: string[] } {
-  const a = before.split("\n");
-  const b = after.split("\n");
+  const old = before.split("\n");
+  const now = after.split("\n");
+  // Only what differs between the shared start and end is compared, so a small change to a large file stays small.
+  let head = 0;
+  while (head < old.length && head < now.length && old[head] === now[head]) head++;
+  let tail = 0;
+  while (tail < old.length - head && tail < now.length - head && old[old.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+  const a = old.slice(head, old.length - tail);
+  const b = now.slice(head, now.length - tail);
+  // Too much to compare line by line: all of it counts as changed, which only shows more.
+  if (a.length * b.length > 4_000_000) return { removed: a, added: b };
   // Longest common subsequence, from the end.
   const common = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
   for (let i = a.length - 1; i >= 0; i--) {

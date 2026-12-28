@@ -21,6 +21,7 @@ import { changedLines, grounded } from "../src/pipeline/judgement.js";
 import { parseJudgement } from "../src/pipeline/verdict.js";
 import { coreLayer } from "../src/prompts/core.js";
 import { RunStore } from "../src/run/store.js";
+import { changedTests } from "../src/workspace/ship.js";
 import { factoryDir } from "../src/workspace/git.js";
 import { world } from "./support/e2e.js";
 import { sh } from "./support/git.js";
@@ -307,5 +308,24 @@ describe("what counts as a changed test", () => {
     await t.go(a);
     // The added line leaves the test passing on nothing, so it never reaches the blind check or it is refused there.
     expect(readFileSync(join(t.ws.path, "test/slug.test.js"), "utf8")).toBe(WRONG_TEST);
+  });
+});
+
+describe("limits of a correction", () => {
+  it("still lets a person answer when the correction never passes before the retries run out", async () => {
+    const t = await setup({ maxRetriesPerTask: 2 });
+    // The tester never changes anything when asked.
+    const a = agents({ verify: (n, ws) => { if (n === 1) write(ws, "test/slug.test.js", WRONG_TEST); }, code: (_n, ws) => write(ws, "slug.js", GOOD_IMPL), review: () => APPROVE, judge: () => blame(t) });
+    a.reviewer.adapter.canDenyRead = async () => true;
+    expect((await t.go(a)).status).toBe("stopped");
+    expect(t.run()).toMatchObject({ state: "awaiting_human", judgement: { taskId: "1.1", fault: "test" } });
+  });
+
+  it("keeps the list of changed tests small enough for a pull request", () => {
+    const lines = Array.from({ length: 40 }, (_v, i) => `assert(${"x".repeat(200)}${i});`);
+    const changes = Array.from({ length: 30 }, (_v, i) => ({ taskId: "1", file: `test/t${i}.test.js`, by: "judge" as const, removed: lines, added: lines }));
+    const text = changedTests(changes).join("\n");
+    expect(text.length).toBeLessThan(25_000);
+    expect(text).toContain("more changed file(s) are not shown");
   });
 });

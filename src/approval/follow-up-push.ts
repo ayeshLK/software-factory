@@ -86,7 +86,11 @@ export async function pushFollowUp(
   const showChangedTests = async (commit: string) => {
     const changes = run.testChanges?.filter((c) => c.taskId === "follow-up") ?? [];
     if (changes.length === 0) return;
-    await prClient.reply(url, { kind: "conversation" }, `${changedTests(changes).join("\n")}\n${replyMarker(`tests-${commit}`)}`, ws.repo);
+    const marker = replyMarker(`tests-${commit}`);
+    const facts = await prClient.facts(url, ws.repo);
+    if (facts.state === "unreadable") throw new PullRequestReadError(facts.reason);
+    const posted = facts.state === "open" && facts.comments.some((c) => c.author.login.toLowerCase() === facts.viewerLogin?.toLowerCase() && c.body.includes(marker));
+    if (!posted) await prClient.reply(url, { kind: "conversation" }, `${changedTests(changes).join("\n")}\n${marker}`, ws.repo);
   };
 
   for (;;) {

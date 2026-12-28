@@ -102,7 +102,7 @@ export interface WorkItem {
     /** The reviewer's input when the checks fail after a coder step. Without it, failures go to the coder. */
     judge?(diff: string, failure: string): string;
     /** The tester's input when a person says its tests are at fault. */
-    fixTests?(note: string, testFiles: readonly string[], output: string, by: "person" | "judge"): string;
+    fixTests?(note: string, testFiles: readonly string[], by: "person" | "judge"): string;
   };
   /** Finalize reviewed work and return its commit. */
   onSuccess(info: { attempts: number; concerns: string[] }): Promise<string>;
@@ -278,14 +278,6 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       const before: AcceptedTests = new Map([...acceptance].map(([p, content]) => [p, content === null ? null : { bytes: Buffer.from(content), mode: (lstatSync(join(ws.path, p), { throwIfNoEntry: false })?.mode ?? 0o644) & 0o777 }]));
       const copy = async () => { await exportTree(ws.path, dir); copyTests(dir, before); };
       await copy();
-      let output = "";
-      if (fixing) {
-        // What the checks say here holds nothing of the implementation, which this copy does not have. The copy is
-        // made again afterwards, so that only the tester's own edits can be taken for a revision.
-        output = failureFeedback(await runCommands(dir, pinned!, verifyOptions));
-        removeTree(dir);
-        await copy();
-      }
       const real = (path: string) => { try { return realpathSync(path); } catch { return path; } };
       // In a linked worktree `.git` is only a pointer: the evidence and staged objects are in the common directory.
       const common = resolve(ws.repo, (await git(ws.repo, ["rev-parse", "--git-common-dir"])).trim());
@@ -297,7 +289,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       const start = await snapshot(dir);
       const files = [...before].filter(([, entry]) => entry !== null).map(([p]) => p);
       const asked = fixing
-        ? item.prompts.fixTests!([fixing.note, testFeedback].filter(Boolean).join("\n\n"), files, output, fixing.by)
+        ? item.prompts.fixTests!([fixing.note, testFeedback].filter(Boolean).join("\n\n"), files, fixing.by)
         : item.prompts.addTests!(testRequest!, files, testFeedback);
       const res = await step("tester", "verify", tester, "tester.verify", asked, registry.privilegeFor("tester", "verify"), attempt, { cwd: dir, denyRead: deny });
       const changed = changedBetween(start, await snapshot(dir));
@@ -354,8 +346,18 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
    */
   async function acceptFix(attempt: number, before: AcceptedTests, after: AcceptedTests, deny: string[]): Promise<void> {
     const text = (tests: AcceptedTests, path: string) => tests.get(path)?.bytes.toString("utf8") ?? "";
+    // Whether a file can be run counts with its lines: some projects find their tests by it.
+    const executable = (tests: AcceptedTests, path: string) => !!tests.get(path) && (tests.get(path)!.mode & 0o111) !== 0;
+    const lines = (file: string) => {
+      const diff = changedLines(text(before, file), text(after, file));
+      if (executable(before, file) !== executable(after, file)) {
+        diff.removed.push(`(the file was ${executable(before, file) ? "" : "not "}executable)`);
+        diff.added.push(`(the file is ${executable(after, file) ? "" : "not "}executable)`);
+      }
+      return diff;
+    };
     // Any change to a test that was there counts, additions too: one inserted line can stop an assertion from running.
-    const changes = [...after.keys()].filter((file) => before.get(file)).map((file) => ({ file, ...changedLines(text(before, file), text(after, file)) })).filter((c) => c.removed.length + c.added.length > 0);
+    const changes = [...after.keys()].filter((file) => before.get(file)).map((file) => ({ file, ...lines(file) })).filter((c) => c.removed.length + c.added.length > 0);
     if (changes.length === 0) return;
     const by = fixing!.by;
     const cited = [...new Set(fixing!.faults.flatMap((fault) => (fault.for ? [fault.for] : [])))];
@@ -369,10 +371,10 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
 
   /** Which version checks the plan better, asked without the code and without saying which came first. */
   async function blindCheck(attempt: number, checker: RoleAgent, files: string[], before: AcceptedTests, after: AcceptedTests, deny: string[]): Promise<void> {
-    const show = (tests: AcceptedTests) => files.map((f) => `--- ${f}\n${tests.get(f)?.bytes.toString("utf8") ?? "(deleted)"}`).join("\n");
+    const show = (tests: AcceptedTests) => files.map((f) => `--- ${f}${tests.get(f) && tests.get(f)!.mode & 0o111 ? " (executable)" : ""}\n${tests.get(f)?.bytes.toString("utf8") ?? "(deleted)"}`).join("\n");
     const faults = fixing!.faults;
-    const refs = faults.some((f) => f.kind === "broken") ? [...(item.specText?.keys() ?? [])] : faults.map((f) => f.for!);
-    const spec = [...new Set(refs)].map((ref) => `${ref}:\n${item.specText?.get(ref) ?? ""}`).join("\n\n");
+    // All of it: a file may check more than the line the judge quoted, and losing that must show.
+    const spec = [...(item.specText ?? [])].map(([ref, words]) => `${ref}:\n${words}`).join("\n\n");
     // Which label the new version gets depends on the two texts, so neither agent nor tester can rely on a position.
     const newIsA = createHash("sha256").update(show(before)).update(show(after)).digest()[0]! % 2 === 0;
     // The judgement stays as it was, so that a person's answer is compared with it and the coder still gets the output.
@@ -642,6 +644,9 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       const active = followUp?.active;
       const work = active ?? run.tasks.find((x) => x.id === id);
       if (!work) throw new Error(`unknown task ${id}`);
+      if (work.attempts > 0 && !canRetry(work, budgets) && fixing) {
+        await stopKeepingWork("the tester's correction did not pass its checks before the retries ran out", lastJudged.fault, lastJudged.failure, lastJudged.note, work.attempts);
+      }
       if (work.attempts > 0 && !canRetry(work, budgets)) {
         const evidence = lastFailure || "no attempt succeeded";
         const stopped = store.save(active

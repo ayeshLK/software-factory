@@ -61,7 +61,7 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
       testRefs: [...coveredScenarios(plan, task), ...task.testerNotes],
       prompts: {
         judge: (diff, failure) => judgePrompt(plan, task, diff, failure),
-        fixTests: (note, files, output, by) => fixTestsPrompt(verifyPrompt(plan, task), note, files, output, by),
+        fixTests: (note, files, by) => fixTestsPrompt(verifyPrompt(plan, task), note, files, by),
         addTests: (requests, files, feedback) => testRequestPrompt(verifyPrompt(plan, task, feedback), requests, files),
         verify: (feedback) => verifyPrompt(plan, task, feedback),
         code: (files, feedback) => codePrompt(plan, task, files, pinned, feedback),
