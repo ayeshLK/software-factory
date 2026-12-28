@@ -39,7 +39,7 @@ const claimLine = `${LABEL} (evidence/${FILE}):`;
  * A follow-up round whose coder replies with `reply` and whose push phase is then disturbed by `duringCode`
  * (a person's change to the branch, or a change to the scenario claims). Returns the run and what `resume` printed.
  */
-async function pushRound(reply: string, duringCode: (clone: string) => Promise<void>) {
+async function pushRound(reply: string, duringCode: (clone: string) => Promise<void>, afterReview?: (store: RunStore, id: string) => void) {
   const w = await world();
   await sh(w.repo, ["push", "-q", "origin", "main"]);
   expect(await main(["run", "add a slugify helper"], w.env())).toBe(0);
@@ -65,7 +65,10 @@ async function pushRound(reply: string, duringCode: (clone: string) => Promise<v
         ...adapters.claude,
         run: async (req: StepRequest) => {
           const result = await adapters.claude.run(req);
-          if (!req.system.includes(coreLayer("reviewer.triage"))) return result;
+          if (!req.system.includes(coreLayer("reviewer.triage"))) {
+            afterReview?.(store, id);
+            return result;
+          }
           return {
             ...result,
             output: JSON.stringify({
@@ -160,6 +163,29 @@ describe("the push phase keeps the coder's last step when it stops for a person"
     expect(r.out).not.toContain(token);
     expect(await statusOf(r)).not.toContain(token);
     expect(existsSync(join(r.dir.evidence, FILE))).toBe(true);
+  });
+
+  it("does not revive the reply after a budget stop, at a later stop with no coder step", async () => {
+    let spent = false;
+    const r = await pushRound("BUDGET-DROPPED-REPLY", async (clone) => {
+      // Makes the final checks fail once the push is tried again.
+      const tests = (await sh(clone, ["ls-files", "test"])).split("\n");
+      for (const test of tests) put(clone, test, readFileSync(join(clone, test), "utf8").replace(/^\/\/ scenario: .*\n/m, ""));
+      await sh(clone, ["commit", "-qam", "Remove the scenario claims"]);
+    }, (store, id) => {
+      // The round's calls are used up once its work is reviewed, so the push stops on the budget.
+      if (!spent) store.save({ ...store.load(id), calls: 1_000 });
+      spent = true;
+    });
+    expect(r.run()).toMatchObject({ state: "awaiting_human", reason: expect.stringContaining("budget") });
+    expect(await statusOf(r)).not.toContain(LABEL);
+    expect(existsSync(join(r.dir.evidence, FILE))).toBe(false);
+
+    r.w.clearOutput();
+    expect(await r.cli("approve"), r.w.stderr()).toBe(0);
+    expect(r.run()).toMatchObject({ state: "awaiting_human", reason: expect.stringContaining("scenarios not claimed") });
+    const shown = r.w.stdout() + r.w.stderr() + (await statusOf(r));
+    for (const text of ["BUDGET-DROPPED-REPLY", LABEL, FILE]) expect(shown).not.toContain(text);
   });
 
   it("keeps and shows the cleaned reply when the remote branch history is rewritten during the round", async () => {
