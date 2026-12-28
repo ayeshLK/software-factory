@@ -42,7 +42,7 @@ function groupRuns(runs) {
 
 function matchesFilter(run, text) {
   const keyword = text.trim().toLowerCase();
-  return !keyword || [run.id, run.request, run.state, run.reason].some(
+  return !keyword || [run.id, run.title, run.request, run.state, run.reason].some(
     (field) => field?.toLowerCase().includes(keyword),
   );
 }
@@ -62,7 +62,7 @@ function relativeTime(iso, now = Date.now()) {
 }
 
 function runTitle(run) {
-  return run.request?.trim() ? run.request : run.id;
+  return run.title || (run.request?.trim() ? run.request : run.id);
 }
 
 function runArgument(id) {

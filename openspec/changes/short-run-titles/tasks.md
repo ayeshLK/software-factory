@@ -9,7 +9,7 @@
 
 ## 2. Show the title
 
-- [ ] 2.1 Show the run's saved `title` on the card, in the detail panel heading and in `status`, return it as `title` in the run list, search it with the keyword filter, and update `docs/control-plane.md`; verify with tests of each scenario. Not in this task: editing a title from the dashboard, titles for older runs, and changes to decision dialogs or pull request titles. (depends: 1.1) (covers: run-list-api, run-cards, keyword-filter, approved-title-in-the-detail-panel, status-shows-the-run-s-title) (interface: src/trace/events.ts exports summarizeRun; src/control-plane/board.ts exports boardLogic; src/control-plane/page.ts exports dashboardScript)
+- [x] 2.1 Show the run's saved `title` on the card, in the detail panel heading and in `status`, return it as `title` in the run list, search it with the keyword filter, and update `docs/control-plane.md`; verify with tests of each scenario. Not in this task: editing a title from the dashboard, titles for older runs, and changes to decision dialogs or pull request titles. (depends: 1.1) (covers: run-list-api, run-cards, keyword-filter, approved-title-in-the-detail-panel, status-shows-the-run-s-title) (interface: src/trace/events.ts exports summarizeRun; src/control-plane/board.ts exports boardLogic; src/control-plane/page.ts exports dashboardScript)
   - [tester] Do not use `vi.mock`; run the dashboard script in `node:vm` as the existing panel tests do, and assert the exact text of the card title and the heading.
   - [tester] For a run without a title, compare whole `status` lines with today's output, not only the absence of a title.
   - [tester] Keep the tests portable between macOS and Linux: no GNU-only commands, and no comparison of a temporary path with its resolved form.

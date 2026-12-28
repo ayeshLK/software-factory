@@ -34,6 +34,7 @@ export function summarizeRun(run: Run) {
     id: run.id,
     state: run.state,
     reason: run.reason,
+    title: run.title,
     request: run.idea ?? "",
     tasksDone: run.tasks.filter((task) => task.status === "done").length,
     tasksTotal: run.tasks.length,
