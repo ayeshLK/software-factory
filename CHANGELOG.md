@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.13.0](https://github.com/ayeshLK/software-factory/compare/v0.12.0...v0.13.0) (2026-12-28)
+
+
+### Features
+
+* judge failed checks and let a person say who is at fault ([#98](https://github.com/ayeshLK/software-factory/issues/98)) ([3e90518](https://github.com/ayeshLK/software-factory/commit/3e905185a547b061059c578a2286861cf31a2faa))
+* send judged test faults to the tester, with a blind check of changed assertions ([#99](https://github.com/ayeshLK/software-factory/issues/99)) ([4e07d3f](https://github.com/ayeshLK/software-factory/commit/4e07d3ff3ba0f3741ba77cd04969eef7dad31ad4))
+
 ## [0.12.0](https://github.com/ayeshLK/software-factory/compare/v0.11.0...v0.12.0) (2026-12-27)
 
 
