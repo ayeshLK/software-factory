@@ -152,7 +152,11 @@ When the reviewer finds a test missing or too weak, it asks the tester, not the 
 
 ### When the checks fail
 
-When the verification commands fail after the coder's step, the reviewer is asked who is at fault before anything else happens. If it is the code, the coder gets the output and the reviewer's note. If it says a test is at fault, or that it cannot tell, the run stops and keeps the task's work, and you answer:
+When the verification commands fail after the coder's step, the reviewer is asked who is at fault before anything else happens. If it is the code, the coder gets the output and the reviewer's note.
+
+If a test is at fault, the tester corrects it without asking you, once per task, in a private copy that cannot read the implementation. The reviewer has to name the test file and either say it cannot run, or quote both the plan and the test line that contradicts it; the factory checks the quotes and passes nothing else of the reviewer's on. When accepted lines are taken out or replaced, a second model (the planner's, or another one different from the reviewer's) is shown only the plan's words and the two versions, and must prefer the new one. The pull request lists the changed lines and is at least medium risk.
+
+The run stops and keeps the task's work when the reviewer cannot tell, when what it says cannot be checked, when the blind check does not prefer the new version, or when the tester's round is used up. Then you answer:
 
 ```sh
 software-factory approve <run> --fault code --note "what to do"   # the coder carries on

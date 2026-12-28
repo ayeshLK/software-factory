@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { randomBytes } from "node:crypto";
+import { randomBytes, createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, lstatSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { HarnessAdapter, Privilege, StepResult } from "../harness/types.js";
@@ -38,8 +38,9 @@ import type { PromptKey } from "../prompts/core.js";
 import { builtInPromptSet, type PromptSet } from "../prompts/load.js";
 import { classifyRed, copyTests, freezeTests, installFile, interfaceProblems, testsChangedSince, unsafeTests, type AcceptedTests } from "./parallel.js";
 import { sessionPaths } from "../harness/boundary.js";
-import { parseJudgement, parseVerdict, type Fault, type TestRequest } from "./verdict.js";
-import { treeHash, type SavedTask } from "./judgement.js";
+import { comparePrompt } from "./prompts.js";
+import { parseComparison, parseJudgement, parseVerdict, type Fault, type TestFault, type TestRequest } from "./verdict.js";
+import { changedLines, describeFaults, grounded, treeHash, type SavedTask } from "./judgement.js";
 
 export interface RoleAgent {
   adapter: HarnessAdapter;
@@ -51,6 +52,8 @@ export interface WorkItemInput {
   runId: string;
   workspace: Workspace;
   coder: RoleAgent;
+  /** Makes the blind check of changed assertions: a different model from the reviewer's where one is configured. */
+  checker?: RoleAgent;
   /** Writes and retires tests. The reviewer's agent when this is not set. */
   tester?: RoleAgent;
   reviewer: RoleAgent;
@@ -81,6 +84,8 @@ export interface WorkItem {
   skipCoder?: boolean;
   /** What a test the reviewer asks for may rest on: scenario ids, tester directions or restated requests. */
   testRefs?: readonly string[];
+  /** The plan's words behind each of them, which a judge's quote is checked against. */
+  specText?: ReadonlyMap<string, string>;
   merge?: {
     resolve(step: (role: "coder" | "tester", prompt: string) => Promise<StepResult>, feedback?: string): Promise<{ reason: string; blocked?: boolean } | undefined>;
     snapshot(): Promise<Awaited<ReturnType<typeof snapshot>>>;
@@ -97,7 +102,7 @@ export interface WorkItem {
     /** The reviewer's input when the checks fail after a coder step. Without it, failures go to the coder. */
     judge?(diff: string, failure: string): string;
     /** The tester's input when a person says its tests are at fault. */
-    fixTests?(note: string, testFiles: readonly string[], output: string): string;
+    fixTests?(note: string, testFiles: readonly string[], output: string, by: "person" | "judge"): string;
   };
   /** Finalize reviewed work and return its commit. */
   onSuccess(info: { attempts: number; concerns: string[] }): Promise<string>;
@@ -273,7 +278,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       const copy = async () => { await exportTree(ws.path, dir); copyTests(dir, before); };
       await copy();
       let output = "";
-      if (personSays !== undefined) {
+      if (fixing) {
         // What the checks say here holds nothing of the implementation, which this copy does not have. The copy is
         // made again afterwards, so that only the tester's own edits can be taken for a revision.
         output = failureFeedback(await runCommands(dir, pinned!, verifyOptions));
@@ -286,9 +291,9 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       const deny = [...new Set([ws.path, await worktreeRoot(ws.repo), join(ws.repo, ".git"), common, ...sessionPaths()].map(real))];
       const start = await snapshot(dir);
       const files = [...before].filter(([, entry]) => entry !== null).map(([p]) => p);
-      const asked = personSays === undefined
-        ? item.prompts.addTests!(testRequest!, files, testFeedback)
-        : item.prompts.fixTests!([personSays, testFeedback].filter(Boolean).join("\n\n"), files, output);
+      const asked = fixing
+        ? item.prompts.fixTests!([fixing.note, testFeedback].filter(Boolean).join("\n\n"), files, output, fixing.by)
+        : item.prompts.addTests!(testRequest!, files, testFeedback);
       const res = await step("tester", "verify", tester, "tester.verify", asked, registry.privilegeFor("tester", "verify"), attempt, { cwd: dir, denyRead: deny });
       const changed = changedBetween(start, await snapshot(dir));
       signal?.throwIfAborted();
@@ -321,14 +326,56 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         }
         gate("red", true, attempt, "", { tests: paths.length });
       }
+      if (fixing) await acceptFix(attempt, before, frozen, deny);
       copyTests(ws.path, frozen);
       for (const p of paths) acceptance.set(p, readOrNull(ws.path, p));
-      if (personSays === undefined) testsReturned = true; // a person's answer is not one of the factory's rounds
-      personSays = undefined;
+      if (!fixing) testsReturned = true;
+      else if (fixing.by === "judge") judgeRoundUsed = true; // a person's answer is not one of the factory's rounds
+      fixing = undefined;
       testFeedback = undefined;
       return true;
     } finally {
       removeTree(dir);
+    }
+  }
+
+  /**
+   * A correction that takes out or replaces accepted lines is noted for the pull request. When the judge asked for it,
+   * a second agent that cannot see the implementation must first prefer the new version.
+   */
+  async function acceptFix(attempt: number, before: AcceptedTests, after: AcceptedTests, deny: string[]): Promise<void> {
+    const text = (tests: AcceptedTests, path: string) => tests.get(path)?.bytes.toString("utf8") ?? "";
+    const changes = [...after.keys()].map((file) => ({ file, ...changedLines(text(before, file), text(after, file)) })).filter((c) => c.removed.length > 0);
+    if (changes.length === 0) return;
+    const by = fixing!.by;
+    const checker = input.checker ?? input.reviewer;
+    const sameModel = checker.model === input.reviewer.model;
+    if (by === "judge") await blindCheck(attempt, checker, changes.map((c) => c.file), before, after, deny);
+    const run = store.load(runId);
+    store.save({ ...run, testChanges: [...(run.testChanges ?? []), ...changes.map((c) => ({ taskId: id, by, ...(by === "judge" && sameModel ? { sameModel: true as const } : {}), ...c }))] });
+    ownConcerns.push(`Accepted assertions were changed after a judgement in: ${changes.map((c) => c.file).join(", ")}`);
+  }
+
+  /** Which version checks the plan better, asked without the code and without saying which came first. */
+  async function blindCheck(attempt: number, checker: RoleAgent, files: string[], before: AcceptedTests, after: AcceptedTests, deny: string[]): Promise<void> {
+    const show = (tests: AcceptedTests) => files.map((f) => `--- ${f}\n${tests.get(f)?.bytes.toString("utf8") ?? "(deleted)"}`).join("\n");
+    const faults = fixing!.faults;
+    const refs = faults.some((f) => f.kind === "broken") ? [...(item.specText?.keys() ?? [])] : faults.map((f) => f.for!);
+    const spec = [...new Set(refs)].map((ref) => `${ref}:\n${item.specText?.get(ref) ?? ""}`).join("\n\n");
+    // Which label the new version gets depends on the two texts, so neither agent nor tester can rely on a position.
+    const newIsA = createHash("sha256").update(show(before)).update(show(after)).digest()[0]! % 2 === 0;
+    const refuse = (why: string): Promise<never> => stopKeepingWork(why, "test", "", "", attempt);
+    if (!(await checker.adapter.canDenyRead?.())) await refuse("the blind check cannot be kept from the implementation");
+    const empty = join(await testerRoot(ws.repo), `${runId}-check-${randomBytes(3).toString("hex")}`);
+    mkdirSync(empty, { recursive: true });
+    try {
+      const res = await step("reviewer", "compare", checker, "reviewer.compare", comparePrompt(spec, show(newIsA ? after : before), show(newIsA ? before : after)), registry.privilegeFor("reviewer", "review"), attempt, { cwd: empty, denyRead: deny });
+      const better = res.ok ? parseComparison(res.output) : "unclear";
+      const passed = better === (newIsA ? "A" : "B") || (better === "equal" && faults.every((f) => f.kind === "broken"));
+      gate("blind-check", true, attempt, "", { passed });
+      if (!passed) await refuse("a blind check did not prefer the corrected test to the earlier one");
+    } finally {
+      removeTree(empty);
     }
   }
 
@@ -342,8 +389,10 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   // ── Judged failures: the reviewer says who is at fault; anything but the code goes to a person ──
   /** Set when the run stops and a person may let the task carry on with what it built. */
   let keepWork = false;
-  /** Set while a person's "test" or "both" answer is being carried out. */
-  let personSays: string | undefined;
+  /** Set while tests blamed by a person or the judge are being corrected. */
+  let fixing: { by: "person" | "judge"; note: string; faults: readonly TestFault[] } | undefined;
+  /** The judge has one tester round per task, apart from the reviewer's. */
+  let judgeRoundUsed = false;
 
   /** Stop for a person, keeping the uncommitted work and what is needed to carry on with it. */
   async function stopKeepingWork(why: string, fault: Fault, failure: string, note: string, attempt: number): Promise<never> {
@@ -352,7 +401,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     const reason = `task ${id}: ${why.length > 500 ? `${why.slice(0, 500)}...` : why}. Say who is at fault with \`approve ${runId} --fault code|test|both [--note "..."]\`, or \`approve ${runId}\` to start the task again`;
     let judgement: typeof run.judgement;
     if (input.evidenceDir) {
-      const state: SavedTask = { acceptance: [...acceptance], taskStart: [...taskStart], testsReturned, parallelBuilt, failure, note };
+      const state: SavedTask = { acceptance: [...acceptance], taskStart: [...taskStart], testsReturned, judgeRoundUsed, parallelBuilt, failure, note };
       // Beside the evidence, not in it: this holds whole test files, which exports and archives must not copy.
       const dir = join(input.evidenceDir, "..", "state");
       mkdirSync(dir, { recursive: true });
@@ -366,7 +415,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   }
 
   /** The feedback for the coder, when the judge puts the failure on the code. Otherwise the run stops. */
-  async function judgeFailure(attempt: number, failure: string): Promise<string> {
+  async function judgeFailure(attempt: number, failure: string): Promise<string | undefined> {
     const diff = await diffForReview(ws);
     const before = await snapshot(ws.path);
     const res = await step("reviewer", "judge", input.reviewer, "reviewer.judge", item.prompts.judge!(diff, failure), registry.privilegeFor("reviewer", "review"), attempt);
@@ -381,7 +430,17 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       mkdirSync(input.evidenceDir, { recursive: true });
       writeFileSync(join(input.evidenceDir, `${id}-${attempt}-judge.txt`), `fault: ${judged.fault}\nwhy: ${judged.why}\nnote: ${judged.note}\n`);
     }
-    if (judged.fault === "code") return judged.note ? `${failure}\n\nWHAT TO FIX, from a review of this failure:\n${judged.note}` : failure;
+    const toFix = judged.note ? `${failure}\n\nWHAT TO FIX, from a review of this failure:\n${judged.note}` : failure;
+    if (judged.fault === "code") return toFix;
+    const work = store.load(runId).followUp?.active ?? store.load(runId).tasks.find((t) => t.id === id)!;
+    // The tester gets one round without asking: only for faults the factory can check, and only if it can be kept blind.
+    if (judged.fault !== "unsure" && item.prompts.fixTests && !judgeRoundUsed && canRetry(work, budgets)
+      && grounded(judged.faults, acceptance, item.specText ?? new Map()) && (await tester.adapter.canDenyRead?.())) {
+      fixing = { by: "judge", note: describeFaults(judged.faults), faults: judged.faults };
+      testRequest = [{ for: "a judgement", assert: fixing.note }];
+      testFeedback = undefined;
+      return judged.fault === "both" ? toFix : undefined;
+    }
     const said = { test: "the judge says a test is at fault", both: "the judge says the code and a test are at fault", unsure: "the judge could not tell what is at fault" }[judged.fault];
     return stopKeepingWork(`the checks failed and ${said}: ${judged.why || "no reason given"}`, judged.fault, failure, judged.note, attempt);
   }
@@ -544,16 +603,21 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     needsTests = false;
     testsReturned = saved.testsReturned;
     parallelBuilt = saved.parallelBuilt;
+    judgeRoundUsed = saved.judgeRoundUsed ?? false;
     const note = waiting.note?.trim() ?? "";
     if (waiting.answer !== "test") {
       codeFeedback = [saved.failure, note || saved.note ? `WHAT TO FIX:\n${note || saved.note}` : ""].filter(Boolean).join("\n\n");
     }
     if (waiting.answer !== "code") {
-      personSays = note;
+      fixing = { by: "person", note, faults: [] };
       testRequest = [{ for: "a person's answer", assert: note }];
     }
   }
   if (initialRun.judgement?.taskId === id && initialRun.judgement.answer) store.save({ ...store.load(runId), judgement: undefined });
+  // A task built again from its last commit has none of the earlier corrections.
+  if (!saved && initialRun.testChanges?.some((c) => c.taskId === id)) {
+    store.save({ ...store.load(runId), testChanges: initialRun.testChanges.filter((c) => c.taskId !== id) });
+  }
 
   try {
     for (;;) {
@@ -605,8 +669,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       /** A person put the fault on the tests alone, so what still fails goes back to the person, not to the coder. */
       let personsTestsOnly = false;
       if (testRequest) {
-        const byPerson = personSays !== undefined;
-        if (personSays !== undefined && !(await tester.adapter.canDenyRead?.())) stopForTests("the tester cannot be kept from the implementation, so a person must correct the tests", testRequest);
+        const byPerson = fixing?.by === "person";
+        if (fixing?.by === "person" && !(await tester.adapter.canDenyRead?.())) stopForTests("the tester cannot be kept from the implementation, so a person must correct the tests", testRequest);
         if (!(await addRequestedTests(attempt))) continue;
         testRequest = undefined;
         testsOnly = codeFeedback === undefined;

@@ -57,10 +57,11 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
       claimsRequired: true,
       covered: coveredScenarios(plan, task),
       interface: task.interface,
+      specText: specText(plan, task, coveredScenarios(plan, task)),
       testRefs: [...coveredScenarios(plan, task), ...task.testerNotes],
       prompts: {
         judge: (diff, failure) => judgePrompt(plan, task, diff, failure),
-        fixTests: (note, files, output) => fixTestsPrompt(verifyPrompt(plan, task), note, files, output),
+        fixTests: (note, files, output, by) => fixTestsPrompt(verifyPrompt(plan, task), note, files, output, by),
         addTests: (requests, files, feedback) => testRequestPrompt(verifyPrompt(plan, task, feedback), requests, files),
         verify: (feedback) => verifyPrompt(plan, task, feedback),
         code: (files, feedback) => codePrompt(plan, task, files, pinned, feedback),
@@ -109,4 +110,11 @@ function writeVerificationEvidence(input: TaskInput, problem: string): string | 
   mkdirSync(input.evidenceDir, { recursive: true });
   writeFileSync(join(input.evidenceDir, file), problem);
   return `evidence/${file}`;
+}
+
+/** The words behind each scenario and tester direction of a task, for checking a quote against. */
+function specText(plan: Plan, task: PlanTask, covered: readonly string[]): Map<string, string> {
+  const scenarios = plan.requirements.flatMap((r) => r.scenarios.filter((s) => covered.includes(s.id))
+    .map((s): [string, string] => [s.id, `${r.text}\n${s.name}\nWHEN ${s.when}\nTHEN ${s.then}`]));
+  return new Map([...scenarios, ...task.testerNotes.map((note): [string, string] => [note, note])]);
 }

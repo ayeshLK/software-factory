@@ -23,7 +23,7 @@ import { RunStore } from "../src/run/store.js";
 import { factoryDir } from "../src/workspace/git.js";
 import { world } from "./support/e2e.js";
 import { sh } from "./support/git.js";
-import { agents, APPROVE, BAD_IMPL, GOOD_IMPL, GOOD_TEST, setup, write, type Scripts } from "./support/pipeline.js";
+import { agents, APPROVE, BAD_IMPL, GOOD_IMPL, GOOD_TEST, SCEN, setup, write, type Scripts } from "./support/pipeline.js";
 
 const judged = (fault: string, note = "NOTE-FOR-FIXING", why = "WHY-IT-SAYS-SO") => JSON.stringify({ fault, note, why });
 
@@ -200,5 +200,85 @@ describe("a person says who is at fault", () => {
     r.w.clearOutput();
     await main(["report", "--all"], r.env());
     expect(r.w.stdout()).toContain("answered by a person: 1, overruling the judge: 1");
+  });
+});
+
+const WRONG_LINE = `assert.strictEqual(slugify("Hello, World!"), "hello_world");`;
+const WRONG_TEST = GOOD_TEST.replace(`assert.strictEqual(slugify("Hello, World!"), "hello-world");`, WRONG_LINE);
+const SCENARIO = SCEN.split(", ")[0]!;
+
+/** A tester whose first test asserts something the plan contradicts, and who puts it right when asked. */
+const wrongThenRight: Scripts["verify"] = (n, ws) => write(ws, "test/slug.test.js", n === 1 ? WRONG_TEST : GOOD_TEST);
+
+const blame = (t: { plan: Awaited<ReturnType<typeof setup>>["plan"] }, over: Record<string, string> = {}) => {
+  const scenario = t.plan.requirements.flatMap((r) => r.scenarios).find((s) => s.id === SCENARIO)!;
+  return JSON.stringify({ fault: "test", note: "NOTE-FOR-FIXING", why: "w", tests: [{ file: "test/slug.test.js", kind: "wrong", for: SCENARIO, spec: scenario.then, line: WRONG_LINE, ...over }] });
+};
+
+async function routed(options: { reply?: (t: Awaited<ReturnType<typeof setup>>) => string; better?: "new" | "old" | "equal"; boundary?: boolean } = {}) {
+  const t = await setup({ maxRetriesPerTask: 4 });
+  const steps: StepRequest[] = [];
+  const a = agents({ verify: wrongThenRight, code: (_n, ws) => write(ws, "slug.js", GOOD_IMPL), review: () => APPROVE, judge: () => (options.reply ?? blame)(t) });
+  const step = a.reviewer.adapter.run.bind(a.reviewer.adapter);
+  a.reviewer.adapter.canDenyRead = async () => options.boundary ?? true;
+  a.reviewer.adapter.run = async (req) => {
+    steps.push(req);
+    if (!req.prompt.startsWith("PHASE: COMPARE")) return step(req);
+    const versions = req.prompt.slice(req.prompt.indexOf("VERSION A:"));
+    const newIsA = versions.indexOf(`"hello-world"`) < versions.indexOf(`"hello_world"`);
+    const pick = options.better ?? "new";
+    const better = pick === "equal" ? "equal" : (pick === "new") === newIsA ? "A" : "B";
+    return { ...(await step({ ...req, prompt: "PHASE: REVIEW" })), output: JSON.stringify({ better }) };
+  };
+  const outcome = await t.go(a);
+  const testFile = () => readFileSync(join(t.ws.path, "test/slug.test.js"), "utf8");
+  return { ...t, a, steps, outcome, testFile };
+}
+
+describe("a test fault goes to the tester without asking", () => {
+  // scenario: a-failed-check-is-judged-before-it-is-sent-on/a-test-is-at-fault, the-tester-may-change-what-contradicts-the-spec/wrong-assertion-replaced, a-changed-assertion-passes-a-blind-check/new-version-wins
+  it("has the tester correct it blind, checks the change blind, and notes it", async () => {
+    const t = await routed();
+    expect(t.outcome).toMatchObject({ status: "done" });
+    expect(t.testFile()).toBe(GOOD_TEST);
+    expect(t.a.counts.code).toBe(1);
+    const tester = t.steps.find((q) => q.prompt.includes("says these tests are at fault"))!;
+    expect(tester.prompt).toContain(WRONG_LINE);
+    expect(tester.prompt).not.toContain("NOTE-FOR-FIXING");
+    expect(tester.denyRead).toContain(t.ws.path);
+    const compare = t.steps.find((q) => q.prompt.startsWith("PHASE: COMPARE"))!;
+    expect(compare.cwd).not.toBe(t.ws.path);
+    expect(compare.denyRead).toContain(t.ws.path);
+    expect(compare.prompt).not.toContain("exports.slugify");
+    expect(t.run().testChanges).toEqual([expect.objectContaining({ by: "judge", file: "test/slug.test.js", removed: [WRONG_LINE] })]);
+    expect(t.gates("blind-check")).toEqual([true]);
+  });
+
+  // scenario: a-changed-assertion-passes-a-blind-check/old-version-wins-or-unclear
+  it.each(["old", "equal"] as const)("stops for a person when the blind check answers %s", async (better) => {
+    const t = await routed({ better });
+    expect(t.outcome.status).toBe("stopped");
+    expect(t.testFile()).toBe(WRONG_TEST);
+    expect(t.run()).toMatchObject({ state: "awaiting_human", judgement: { taskId: "1.1" } });
+    expect(t.run().testChanges ?? []).toEqual([]);
+  });
+
+  // scenario: a-test-fault-names-what-the-factory-can-check/wrong-assertion-with-no-basis, a-test-fault-quotes-what-it-rests-on/quote-not-found
+  it.each([
+    ["no scenario", { for: "made-up" }],
+    ["words the plan does not hold", { spec: "it gives an underscore" }],
+    ["a line the test does not hold", { line: "assert.ok(neverWritten)" }],
+    ["a file that is not the task's test", { file: "slug.js" }],
+  ])("stops for a person when the judge names %s", async (_name, over) => {
+    const t = await routed({ reply: (s) => blame(s, over) });
+    expect(t.outcome.status).toBe("stopped");
+    expect(t.a.counts.verify).toBe(1);
+  });
+
+  // scenario: a-judged-tester-sees-no-implementation/what-the-tester-is-given
+  it("stops for a person when the tester cannot be kept from the implementation", async () => {
+    const t = await routed({ boundary: false });
+    expect(t.outcome.status).toBe("stopped");
+    expect(t.a.counts.verify).toBe(1);
   });
 });
