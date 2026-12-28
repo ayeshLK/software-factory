@@ -18,6 +18,7 @@ import { ApprovalRefusedError, approveRun, rejectRun } from "../orchestrator/dri
 import { FinishRefusedError } from "../orchestrator/finish.js";
 import type { BackgroundProcess } from "../platform/index.js";
 import { listen } from "../platform/http.js";
+import { readCoderReport } from "../run/coder-report.js";
 import { acquireRunLock, isRunDriven, RunBusyError } from "../run/lock.js";
 import type { RunStore } from "../run/store.js";
 import type { Run } from "../schemas/run.js";
@@ -216,9 +217,14 @@ export function handle({ method, path: target, headers, body }: Request, { store
   const id = knownRun(store, match[1]);
   if (id === undefined) return notFound();
   if (match[2]) return json(200, events(id));
-  // The run also holds changed test lines for the pull request. The dashboard serves metadata only.
-  const { testChanges: _lines, ...shown } = store.load(id);
-  return json(200, shown);
+  // The run also holds changed test lines for the pull request. The dashboard serves metadata only, and the cut text
+  // of the coder's last step while the run waits on the stop that kept it, in place of the stored reference.
+  const run = store.load(id);
+  const { testChanges: _lines, coderReport: _reference, ...shown } = run;
+  const report = readCoderReport(store, run);
+  if (!report) return json(200, shown);
+  const { label, text, cut, missing } = report;
+  return json(200, { ...shown, coderReport: { label, text: missing ? "the file is missing" : text, cut } });
 
   async function decide(encodedId: string, action: string | undefined): Promise<Response> {
     const rejecting = action === "reject";

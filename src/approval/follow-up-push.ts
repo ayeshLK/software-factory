@@ -14,6 +14,7 @@
 
 import type { DriveDeps } from "../orchestrator/drive.js";
 import { evaluateBudgets } from "../run/budgets.js";
+import { discardRetainedCoderStep } from "../run/coder-report.js";
 import { checkFollowUpHead, fetchFollowUpHead, isAncestor, mergeFollowUpHead } from "../run/follow-up.js";
 import { transition } from "../run/state.js";
 import type { Plan } from "../schemas/plan.js";
@@ -55,7 +56,7 @@ async function roundRisk(ws: Workspace, round: Round, head: string, config: Driv
 
 /** Verify and push a follow-up to its existing pull request. Nobody is asked: a person merges the pull request. */
 export async function pushFollowUp(
-  { store, config, prClient, verifyTimeoutMs, out, signal }: DriveDeps,
+  { store, config, prClient, verifyTimeoutMs, signal }: DriveDeps,
   initial: Run,
   ws: Workspace,
   loadPlan: () => Plan,
@@ -73,9 +74,13 @@ export async function pushFollowUp(
     round = { ...round, ...fields };
     run = store.save({ ...run, followUp: { ...run.followUp!, lastPushedCommit, active: round } });
   };
-  const wait = (reason: string) => {
-    out?.(`follow-up waits for a person: ${reason}. Run \`approve ${run.id}\` to continue.`);
-    return store.save(transition(run, "awaiting_human", clock(), { reason, resumeTo: "shipping" }));
+  const wait = (reason: string, budget = false) => {
+    if (budget) {
+      run = discardRetainedCoderStep(store, run);
+      round = { ...round, coder: undefined };
+    }
+    const stopped = transition(run, "awaiting_human", clock(), { reason, resumeTo: "shipping" });
+    return store.save({ ...stopped, coderReport: round.coder });
   };
   const finishPush = (commit: string) => {
     checkpoint({ stage: "reply", pushing: undefined, pushedCommit: commit }, commit);
@@ -95,7 +100,7 @@ export async function pushFollowUp(
 
   for (;;) {
     const breach = evaluateBudgets(run, config.budgets, clock());
-    if (breach) return wait(breach.message);
+    if (breach) return wait(breach.message, true);
 
     const remote = await fetchFollowUpHead(ws, signal);
     const remoteProblem = await checkFollowUpHead(run, ws, remote);
@@ -166,7 +171,7 @@ export async function pushFollowUp(
       return wait("the follow-up worktree changed after verification");
     }
     const exhausted = evaluateBudgets(run, config.budgets, clock());
-    if (exhausted) return wait(exhausted.message);
+    if (exhausted) return wait(exhausted.message, true);
     checkpoint({ pushing: head });
     try {
       await git(cwd, ["push", "--no-force", "--no-follow-tags", "origin", `${head}:refs/heads/${ws.branch}`], signal);
