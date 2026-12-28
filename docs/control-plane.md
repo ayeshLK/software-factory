@@ -36,7 +36,7 @@ Answer a plan approval in a terminal in the repository with `software-factory re
 
 For ship approval, run `software-factory approve <run>` to open the ship approval prompt in the terminal, or `software-factory reject <run>` to abandon the run. **Needs you** cards offer both CLI commands. Runs with an active driver show **Running…**. The decision buttons are available when a run is waiting for a person outside ship approval and has no active driver.
 
-Approving from the dashboard continues the run in the background using `software-factory resume <run> --no-prompt`. The process writes its output to `dashboard-resume.log` in the run's directory. If it reaches an approval gate, it pauses and prints the terminal command for that gate. Stopping the server, including with Ctrl+C, stops the processes it started and their process groups. Continue an interrupted run with `software-factory resume <run>`.
+Approving from the dashboard continues the run in the background using `software-factory resume <run> --no-prompt`. The process writes its output to `dashboard-resume.log` in the run's directory. What the coder said at a stop is not copied into that log; read it in the run's panel or with `status <run>`. If it reaches an approval gate, it pauses and prints the terminal command for that gate. Stopping the server, including with Ctrl+C, stops the processes it started and their process groups. Continue an interrupted run with `software-factory resume <run>`.
 
 ## Finish a run
 

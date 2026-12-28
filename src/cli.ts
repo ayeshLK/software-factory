@@ -244,7 +244,8 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
           runDeps.channel = new NoPromptChannel();
           runDeps.terminal = false;
         }
-        return summarize(await resumeRun(runDeps, needRun()), store, out);
+        // Without a prompt nobody is reading: the dashboard saves this output to a log.
+        return summarize(await resumeRun(runDeps, needRun()), store, out, values["no-prompt"] === true);
       }
       case "approve": {
         const { fault, note } = values;
@@ -484,8 +485,8 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1_000_000_000).toFixed(1)} GB`;
 }
 
-function summarize(run: import("./schemas/run.js").Run, store: RunStore, out: (s: string) => void): number {
-  showRunState(store, run, out);
+function summarize(run: import("./schemas/run.js").Run, store: RunStore, out: (s: string) => void, saved = false): number {
+  showRunState(store, run, out, "", saved);
   return run.state === "failed" ? 1 : 0;
 }
 

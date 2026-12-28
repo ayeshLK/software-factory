@@ -93,17 +93,22 @@ export function discardRetainedCoderStep(store: RunStore, run: Run): Run {
 }
 
 /** Say where a run stands, with the coder's kept text and, when it waits for a person, the command that answers. */
-export function showRunState(store: RunStore, run: Run, out: (line: string) => void, program = ""): void {
+export function showRunState(store: RunStore, run: Run, out: (line: string) => void, program = "", saved = false): void {
   out(`run ${run.id} is ${run.state}${run.reason ? `: ${run.reason}` : ""}`);
-  showCoderReport(store, run, out);
+  showCoderReport(store, run, out, saved);
   if (run.state === "awaiting_human" && run.judgement) out(`It is waiting for you to say who is at fault: \`${program}approve ${run.id} --fault code|test|both [--note "..."]\`. \`${program}approve ${run.id}\` starts the task again; \`${program}reject ${run.id}\` gives up.`);
   else if (run.state === "awaiting_human") out(`It is waiting for a person. \`${program}approve ${run.id}\` lets it continue; \`${program}reject ${run.id}\` gives up. \`${program}status ${run.id}\` shows where it stands.`);
 }
 
-export function showCoderReport(store: RunStore, run: Run, out: (line: string) => void): void {
+/** `saved`: the output is kept in a file, so the coder's words are named but not copied into it. */
+export function showCoderReport(store: RunStore, run: Run, out: (line: string) => void, saved = false): void {
   const report = readCoderReport(store, run);
   if (!report) return;
   out(report.label);
+  if (saved && !report.missing && report.text) {
+    out(`  (not copied here: run \`software-factory status ${run.id}\` to read it)`);
+    return;
+  }
   if (report.missing) out("the file is missing");
   else if (report.text) out(report.text.replace(/^/gm, "  "));
   if (report.cut) out(`(the text was cut; ${report.file} holds the rest)`);
