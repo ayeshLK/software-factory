@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
@@ -21,6 +22,7 @@ import { changedLines, grounded } from "../src/pipeline/judgement.js";
 import { parseJudgement } from "../src/pipeline/verdict.js";
 import { coreLayer } from "../src/prompts/core.js";
 import { RunStore } from "../src/run/store.js";
+import { exportRun } from "../src/trace/export.js";
 import { changedTests } from "../src/workspace/ship.js";
 import { factoryDir } from "../src/workspace/git.js";
 import { world } from "./support/e2e.js";
@@ -327,5 +329,32 @@ describe("limits of a correction", () => {
     const text = changedTests(changes).join("\n");
     expect(text.length).toBeLessThan(25_000);
     expect(text).toContain("more changed file(s) are not shown");
+  });
+});
+
+describe("what a later review found", () => {
+  it("drops the whole list of blamed tests when one entry cannot be read", () => {
+    const reply = JSON.stringify({ fault: "test", tests: [{ file: "a.test.js", kind: "broken" }, { kind: "broken" }] });
+    expect(parseJudgement(reply).faults).toEqual([]);
+  });
+
+  it("leaves changed test lines out of an export", async () => {
+    const t = await routed();
+    const out = join(mkdtempSync(join(tmpdir(), "export-")), "bundle");
+    exportRun(t.store, t.runId, out);
+    expect(t.run().testChanges?.length).toBe(1);
+    expect(readFileSync(join(out, "run.json"), "utf8")).not.toContain("testChanges");
+  });
+
+  it("runs the coder in the same attempt when the tests a review asked for fail", async () => {
+    const t = await setup({ maxRetriesPerTask: 3 });
+    const stricter = `${GOOD_TEST}test("new", () => assert.strictEqual(require("../slug.js").slugify("A"), "z"));\n`;
+    const reply = JSON.stringify({ approve: false, comments: "", concerns: [], tests: [{ for: SCENARIO, assert: "x" }] });
+    const a = agents({ verify: (n, ws) => write(ws, "test/slug.test.js", n === 1 ? GOOD_TEST : stricter), code: (_n, ws) => write(ws, "slug.js", GOOD_IMPL), review: (n) => (n === 1 ? reply : APPROVE) });
+    a.reviewer.adapter.canDenyRead = async () => true;
+    await t.go(a);
+    const coded = t.events().filter((e) => e.type === "step" && e.role === "coder").map((e) => e.attempt);
+    expect(coded.slice(0, 2)).toEqual([1, 2]);
+    expect(a.prompts.code![1]).toMatch(/fail/i);
   });
 });

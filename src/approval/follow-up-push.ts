@@ -84,7 +84,7 @@ export async function pushFollowUp(
 
   /** The pull request's description is already written, so changes to accepted tests are posted on it. */
   const showChangedTests = async (commit: string) => {
-    const changes = run.testChanges?.filter((c) => c.taskId === "follow-up") ?? [];
+    const changes = run.testChanges?.filter((c) => c.taskId === "follow-up" && c.round === run.followUp!.rounds) ?? [];
     if (changes.length === 0) return;
     const marker = replyMarker(`tests-${commit}`);
     const facts = await prClient.facts(url, ws.repo);
@@ -156,7 +156,7 @@ export async function pushFollowUp(
     }
 
     const risk = await roundRisk(ws, round, head, config.risk);
-    const changedAssertions = run.testChanges?.some((c) => c.taskId === "follow-up");
+    const changedAssertions = run.testChanges?.some((c) => c.taskId === "follow-up" && c.round === run.followUp!.rounds);
     if (changedAssertions) risk.level = maxRisk(risk.level, "medium");
     const reasons = [...risk.reasons.map(({ why }) => why), ...(changedAssertions ? ["accepted test assertions were changed after a judgement"] : [])];
     log.append({ type: "risk", data: { computed: risk.level, effective: risk.level, reasons: reasons.join(" | ") } });

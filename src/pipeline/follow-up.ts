@@ -32,7 +32,11 @@ export function buildFollowUp(input: WorkItemInput, plan: Plan, requests: readon
     editTests,
     skipCoder: requests.every(({ kind }) => kind === "test"),
     claimsRequired: false,
-    specText: new Map(requests.map((r) => [r.request, r.request])),
+    // The approved scenarios count too: a test that is corrected may also check behavior the round must keep.
+    specText: new Map([
+      ...plan.requirements.flatMap((r) => r.scenarios.map((s): [string, string] => [s.id, `${r.text}\n${s.name}\nWHEN ${s.when}\nTHEN ${s.then}`])),
+      ...requests.map((r): [string, string] => [r.request, r.request]),
+    ]),
     testRefs: requests.map((r) => r.request),
     prompts: {
       judge: (diff, failure) => `${judgePrompt(plan, undefined, diff, failure)}\n\nRESTATED REQUESTS:\n${restatements}`,

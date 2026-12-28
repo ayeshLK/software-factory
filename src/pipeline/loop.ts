@@ -365,7 +365,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     const sameModel = checker.model === input.reviewer.model;
     if (by === "judge") await blindCheck(attempt, checker, changes.map((c) => c.file), before, after, deny);
     const run = store.load(runId);
-    store.save({ ...run, testChanges: [...(run.testChanges ?? []), ...changes.map((c) => ({ taskId: id, by, ...(cited.length ? { for: cited } : {}), ...(by === "judge" && sameModel ? { sameModel: true as const } : {}), ...c }))] });
+    store.save({ ...run, testChanges: [...(run.testChanges ?? []), ...changes.map((c) => ({ taskId: id, by, ...(run.followUp?.active ? { round: run.followUp.rounds } : {}), ...(cited.length ? { for: cited } : {}), ...(by === "judge" && sameModel ? { sameModel: true as const } : {}), ...c }))] });
     ownConcerns.push(`Accepted assertions were changed after a judgement in: ${changes.map((c) => c.file).join(", ")}`);
   }
 
@@ -459,6 +459,15 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     }
     const said = { test: "the judge says a test is at fault", both: "the judge says the code and a test are at fault", unsure: "the judge could not tell what is at fault" }[judged.fault];
     return stopKeepingWork(`the checks failed and ${said}: ${judged.why || "no reason given"}`, judged.fault, failure, judged.note, attempt);
+  }
+
+  /** Put each protected test back to the content that was accepted. */
+  function restoreProtected(): void {
+    for (const [path, content] of acceptance) {
+      if (readOrNull(ws.path, path) === content) continue;
+      if (content === null) rmSync(join(ws.path, path), { force: true });
+      else installFile(ws.path, path, content);
+    }
   }
 
   /** Both harnesses must be able to keep a step out of the other's files; otherwise the task is built in sequence. */
@@ -620,6 +629,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     testsReturned = saved.testsReturned;
     parallelBuilt = saved.parallelBuilt;
     judgeRoundUsed = saved.judgeRoundUsed ?? false;
+    // The judgement that stopped the run stays the one a later stop and answer are compared with.
+    lastJudged = { fault: waiting.fault, failure: saved.failure, note: saved.note };
     const note = waiting.note?.trim() ?? "";
     if (waiting.answer !== "test") {
       codeFeedback = [saved.failure, note || saved.note ? `WHAT TO FIX:\n${note || saved.note}` : ""].filter(Boolean).join("\n\n");
@@ -694,10 +705,17 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         testRequest = undefined;
         testsOnly = codeFeedback === undefined;
         personsTestsOnly = byPerson && testsOnly;
-        if (!testsOnly && !item.skipCoder) {
+        // The revised tests are tried before the coder, which gets what fails in this same attempt. A person who put the
+        // fault on the tests alone is asked again instead.
+        if (!item.skipCoder && !personsTestsOnly) {
           const failing = failureFeedback(await runCommands(ws.path, pinned, verifyOptions));
+          // What a command rewrote among the protected tests is put back, so that the coder is not blamed for it.
+          restoreProtected();
           signal?.throwIfAborted();
-          if (failing) codeFeedback = `${codeFeedback}\n\n${failing}`;
+          if (failing) {
+            codeFeedback = [codeFeedback, failing].filter(Boolean).join("\n\n");
+            testsOnly = false;
+          }
         }
         if (deferredComments !== undefined) {
           needsTests = true;

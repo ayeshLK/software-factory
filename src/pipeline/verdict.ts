@@ -85,12 +85,15 @@ export function parseJudgement(reply: string): Judgement {
   const o = obj as { fault?: unknown; note?: unknown; why?: unknown; tests?: unknown };
   if (o.fault !== "code" && o.fault !== "test" && o.fault !== "both" && o.fault !== "unsure") return unsure("the judge's reply named no fault");
   const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
-  const faults = (Array.isArray(o.tests) ? o.tests : []).flatMap((entry: unknown): TestFault[] => {
+  const listed = Array.isArray(o.tests) ? o.tests : [];
+  const read = listed.flatMap((entry: unknown): TestFault[] => {
     const e = entry as { file?: unknown; kind?: unknown; for?: unknown; spec?: unknown; line?: unknown } | null;
     const file = text(e?.file);
     if (!file || (e!.kind !== "broken" && e!.kind !== "wrong")) return [];
     return [{ file, kind: e!.kind, for: text(e!.for), spec: text(e!.spec), line: text(e!.line) }];
   });
+  // One unreadable entry makes the whole list unusable: a partial correction is not what was judged.
+  const faults = read.length === listed.length ? read : [];
   return { fault: o.fault, note: text(o.note) ?? "", why: text(o.why) ?? "", faults };
 }
 
