@@ -640,6 +640,13 @@ function fillDetails(run, trace) {
   tasks.append(...items.map(({ row }) => row));
   detailMain.replaceChildren(identity, section("Request", element("p", run.idea || "—", "full-text")));
   if (run.reason) detailMain.append(section("Reason", element("p", run.reason, "full-text")));
+  if (run.coderReport) {
+    const { label, text, cut } = run.coderReport;
+    const block = section("Coder's last step", element("p", label, "muted"));
+    if (text) block.append(element("p", text, "full-text"));
+    if (cut) block.append(element("p", "The text was cut; the evidence file holds the rest.", "muted"));
+    detailMain.append(block);
+  }
   if (run.state === "awaiting_human") {
     const summary = runs.find(({ id }) => id === run.id);
     const controls = section("Decision commands", commands(decisionCommands(run.id)));
