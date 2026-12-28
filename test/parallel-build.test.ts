@@ -26,6 +26,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { classifyRed, interfaceProblems } from "../src/pipeline/parallel.js";
 import { runTask } from "../src/pipeline/task.js";
+import { exportTree, removeTree } from "../src/workspace/export.js";
 import type { HarnessAdapter, StepRequest, StepResult } from "../src/harness/types.js";
 import { BudgetsSchema } from "../src/schemas/config.js";
 import { runFiles } from "../src/trace/paths.js";
@@ -604,5 +605,26 @@ describe("the read boundary given to each harness", () => {
 
   it("looks for Codex profiles in CODEX_HOME when set", () => {
     expect(codexHome({ CODEX_HOME: "/x/codex" })).toBe("/x/codex");
+  });
+});
+
+describe("dependencies linked into the tester's copy", () => {
+  it("points a workspace package at the copy, not back at the source", async () => {
+    const t = await setup();
+    write(t.ws.path, "packages/a/index.js", "module.exports = 1;\n");
+    await sh(t.ws.path, ["add", "packages"]);
+    await sh(t.ws.path, ["commit", "-qm", "a package"]);
+    mkdirSync(join(t.ws.path, "node_modules", "@own"), { recursive: true });
+    mkdirSync(join(t.ws.path, "node_modules", "outside"));
+    symlinkSync(join("..", "..", "packages", "a"), join(t.ws.path, "node_modules", "@own", "a"));
+    write(t.ws.path, "packages/a/index.js", "module.exports = 'uncommitted';\n");
+
+    const dest = join(mkdtempSync(join(tmpdir(), "copy-")), "tree");
+    await exportTree(t.ws.path, dest);
+
+    expect(realpathSync(join(dest, "node_modules", "@own", "a"))).toBe(realpathSync(join(dest, "packages", "a")));
+    expect(readFileSync(join(dest, "node_modules", "@own", "a", "index.js"), "utf8")).toBe("module.exports = 1;\n");
+    expect(existsSync(join(dest, "node_modules", "outside"))).toBe(true);
+    removeTree(dest);
   });
 });

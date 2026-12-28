@@ -275,7 +275,12 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     const dir = join(await testerRoot(ws.repo), `${runId}-${id.replace(/[^A-Za-z0-9._-]/g, "_")}-${randomBytes(3).toString("hex")}`);
     try {
       // The protected contents, not the worktree's files: a command may have rewritten one from the implementation.
-      const before: AcceptedTests = new Map([...acceptance].map(([p, content]) => [p, content === null ? null : { bytes: Buffer.from(content), mode: (lstatSync(join(ws.path, p), { throwIfNoEntry: false })?.mode ?? 0o644) & 0o777 }]));
+      // Where the worktree still reads as accepted, its own bytes are used, so a file that is not text stays exact.
+      const before: AcceptedTests = new Map([...acceptance].map(([p, content]) => {
+        if (content === null) return [p, null];
+        const bytes = readOrNull(ws.path, p) === content ? readFileSync(join(ws.path, p)) : Buffer.from(content);
+        return [p, { bytes, mode: (lstatSync(join(ws.path, p), { throwIfNoEntry: false })?.mode ?? 0o644) & 0o777 }];
+      }));
       const copy = async () => { await exportTree(ws.path, dir); copyTests(dir, before); };
       await copy();
       const real = (path: string) => { try { return realpathSync(path); } catch { return path; } };
@@ -322,6 +327,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         if (kind?.kind === "environment") {
           const reason = `the red check could not tell a missing implementation from a broken environment: ${kind.reason}`;
           gate("red", false, attempt, reason, undefined, kind.detail);
+          if (fixing) await stopKeepingWork(reason, lastJudged.fault, lastJudged.failure, lastJudged.note, attempt);
           store.save(transition(store.load(runId), "awaiting_human", clock(), { reason, resumeTo: "building" }));
           throw new StopRun(reason);
         }
@@ -331,7 +337,6 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       copyTests(ws.path, frozen);
       for (const p of paths) acceptance.set(p, readOrNull(ws.path, p));
       if (!fixing) testsReturned = true;
-      else if (fixing.by === "judge") judgeRoundUsed = true; // a person's answer is not one of the factory's rounds
       fixing = undefined;
       testFeedback = undefined;
       return true;
@@ -360,12 +365,13 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     const changes = [...after.keys()].filter((file) => before.get(file)).map((file) => ({ file, ...lines(file) })).filter((c) => c.removed.length + c.added.length > 0);
     if (changes.length === 0) return;
     const by = fixing!.by;
-    const cited = [...new Set(fixing!.faults.flatMap((fault) => (fault.for ? [fault.for] : [])))];
+    // Only what was checked word for word is cited, and only on the file it was checked for.
+    const citedFor = (file: string) => [...new Set(fixing!.faults.flatMap((fault) => (fault.kind === "wrong" && fault.file === file ? [fault.for!] : [])))];
     const checker = input.checker ?? input.reviewer;
     const sameModel = checker.model === input.reviewer.model;
     if (by === "judge") await blindCheck(attempt, checker, changes.map((c) => c.file), before, after, deny);
     const run = store.load(runId);
-    store.save({ ...run, testChanges: [...(run.testChanges ?? []), ...changes.map((c) => ({ taskId: id, by, ...(run.followUp?.active ? { round: run.followUp.rounds } : {}), ...(cited.length ? { for: cited } : {}), ...(by === "judge" && sameModel ? { sameModel: true as const } : {}), ...c }))] });
+    store.save({ ...run, testChanges: [...(run.testChanges ?? []), ...changes.map((c) => ({ taskId: id, by, ...(run.followUp?.active ? { round: run.followUp.rounds } : {}), ...(citedFor(c.file).length ? { for: citedFor(c.file) } : {}), ...(by === "judge" && sameModel ? { sameModel: true as const } : {}), ...c }))] });
     ownConcerns.push(`Accepted assertions were changed after a judgement in: ${changes.map((c) => c.file).join(", ")}`);
   }
 
@@ -452,6 +458,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     // The tester gets one round without asking: only for faults the factory can check, and only if it can be kept blind.
     if (judged.fault !== "unsure" && item.prompts.fixTests && !judgeRoundUsed && canRetry(work, budgets)
       && grounded(judged.faults, acceptance, item.specText ?? new Map()) && (await tester.adapter.canDenyRead?.())) {
+      judgeRoundUsed = true; // from now: a correction that is refused or interrupted was still the round
       fixing = { by: "judge", note: describeFaults(judged.faults), faults: judged.faults };
       testRequest = [{ for: "a judgement", assert: fixing.note }];
       testFeedback = undefined;
