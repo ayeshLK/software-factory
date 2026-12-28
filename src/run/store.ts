@@ -76,9 +76,9 @@ export class RunStore {
     return this.save({ ...this.load(id), workspace });
   }
 
-  /** Change state and persist it. */
-  move(id: string, to: RunState, options?: TransitionOptions): Run {
-    return this.save(transition(this.load(id), to, this.clock(), options));
+  /** Change state and persist it, along with any `fields` that belong to the change, in one write. */
+  move(id: string, to: RunState, options?: TransitionOptions, fields?: Partial<Pick<Run, "title" | "tasks" | "pinnedCommands" | "pinnedSetup" | "approval">>): Run {
+    return this.save(transition({ ...this.load(id), ...fields }, to, this.clock(), options));
   }
 
   /**

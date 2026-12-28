@@ -116,6 +116,12 @@ Only named humans can approve plans or decide whether a blocked run should conti
 }
 ```
 
+### Run titles
+
+A plan can carry a short name for its run in a `## Title` section of `proposal.md`, and both planners are told to write one. The factory removes terminal control characters and surrounding whitespace, and uses the result when it is one line of 1 to 100 characters. A missing or unusable title never fails the plan, and a long one is not shortened.
+
+The first line of the summary at the plan gate shows the title, or says why there is none. You can edit it there like the rest of the plan. If you approve a plan that still has no usable title, the terminal asks for one; press Enter to skip it. The title is saved with the run when you approve, and a title you type is not written into the plan files.
+
 ### Task scenario coverage
 
 Add `(covers: <id>, ...)` at the end of a task line in `tasks.md` to declare the scenarios the task covers. Use a scenario ID such as `slugify-text/punctuation-and-case`, or use a requirement ID such as `slugify-text` to cover all its scenarios. A requirement ID comes from its heading, lowercased, with runs of characters outside `a-z` and `0-9` replaced by hyphens and leading and trailing hyphens removed. A scenario ID joins the requirement ID and the scenario heading slug with a slash.

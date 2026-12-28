@@ -16,6 +16,7 @@ import { existsSync } from "node:fs";
 import { coverageProblems } from "../planning/coverage.js";
 import { parsePlanDir, planContentHash } from "../planning/format.js";
 import { changeDir } from "../planning/planner.js";
+import { usableTitle } from "../planning/title.js";
 import type { RunStore } from "../run/store.js";
 import type { PinnedCommand, Run, Workspace } from "../schemas/run.js";
 import { git } from "../workspace/git.js";
@@ -32,7 +33,7 @@ export async function approvePlan(
   runId: string,
   workspace: Workspace,
   change: string,
-  options: { approvedBy: string; commands?: PinnedCommand[]; now?: Date },
+  options: { approvedBy: string; commands?: PinnedCommand[]; now?: Date; title?: string },
 ): Promise<Run> {
   const run = store.load(runId);
   if (run.state !== "awaiting_plan_approval") throw new ApprovalError(`run ${runId} is ${run.state}, not awaiting plan approval`);
@@ -49,14 +50,15 @@ export async function approvePlan(
   await git(workspace.path, ["commit", "--allow-empty", "-q", "-m", `plan: ${plan.name}`]);
   // The person may have reworded tasks at the plan gate, so the descriptions follow the approved plan.
   const descriptions = new Map(plan.tasks.map((t) => [t.id, t.description]));
-  store.save({
-    ...run,
+  // One write: an interrupted approval leaves no title or approval behind.
+  return store.move(runId, "building", undefined, {
+    // The plan's own title wins; a typed one comes from a replaceable channel, so it is judged again.
+    title: plan.title ?? usableTitle(options.title).title,
     tasks: run.tasks.map((t) => ({ ...t, description: descriptions.get(t.id) ?? t.description })),
     pinnedCommands: commands,
     ...(plan.setupCommand ? { pinnedSetup: plan.setupCommand } : {}),
     approval: { change, contentHash: planContentHash(dir), approvedAt: (options.now ?? new Date()).toISOString(), approvedBy: options.approvedBy },
   });
-  return store.move(runId, "building");
 }
 
 export interface ImmutabilityCheck {

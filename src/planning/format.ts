@@ -17,6 +17,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import { PlanSchema, type Plan } from "../schemas/plan.js";
 import { parseTasks } from "./tasks.js";
+import { usableTitle } from "./title.js";
 
 export function slug(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -148,6 +149,8 @@ export function parsePlanDir(changeDir: string): ParsedPlan {
   const proposal = read("proposal.md");
   const purpose = proposal ? section(proposal, "Why") : undefined;
   const brief = proposal ? section(proposal, "Requirements Brief") : undefined;
+  // An unusable title is never a problem with the plan: the person is asked for one at approval.
+  const title = usableTitle(proposal ? section(proposal, "Title") : undefined);
   if (!purpose) problems.push("proposal.md: missing a '## Why' section (the plan's purpose)");
 
   const requirements: { id: string; name: string; text: string; scenarios: { id: string; name: string; when: string; then: string }[] }[] = [];
@@ -200,6 +203,7 @@ export function parsePlanDir(changeDir: string): ParsedPlan {
   if (problems.length > 0) return { problems };
   const parsed = PlanSchema.safeParse({
     version: 1, name, purpose, requirements, removed, risk, verificationCommands, assumptions,
+    ...(title.title === undefined ? { titleProblem: title.problem } : { title: title.title }),
     ...(setupCommands.length === 1 ? { setupCommand: setupCommands[0] } : {}),
     ...(brief === undefined ? {} : { brief }),
     ...(design === undefined ? {} : { design }),

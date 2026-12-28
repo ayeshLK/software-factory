@@ -72,6 +72,9 @@ export const PlanSchema = z
     version: z.literal(1),
     name: z.string().min(1),
     purpose: z.string().min(1),
+    /** A short name for the run; when the plan has none that can be used, `titleProblem` says why. */
+    title: z.string().min(1).optional(),
+    titleProblem: z.string().optional(),
     brief: z.string().optional(),
     /** The plan's design.md, which the reviewer is held to. */
     design: z.string().optional(),
