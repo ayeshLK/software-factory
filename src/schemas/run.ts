@@ -14,6 +14,13 @@
 
 import { z } from "zod";
 
+const CoderReferenceSchema = z.object({
+  taskId: z.string().min(1),
+  attempt: z.number().int().nonnegative(),
+  outcome: z.enum(["reply", "error", "nothing"]),
+  file: z.string().min(1),
+});
+
 export const RunState = z.enum([
   "planning",
   "awaiting_plan_approval",
@@ -82,6 +89,8 @@ const FollowUpSchema = z.object({
     remoteHead: z.string().optional(),
     syncResult: z.object({ remote: z.string(), head: z.string() }).optional(),
     buildBase: z.string().optional(),
+    /** The round's last coder step, kept in case the push phase stops for a person. */
+    coder: CoderReferenceSchema.optional(),
     buildRetries: z.number().int().nonnegative().optional(),
     mergeResult: z.string().optional(),
     mergeRetries: z.number().int().nonnegative().optional(),
@@ -154,6 +163,8 @@ export const RunSchema = z.object({
     removed: z.array(z.string()),
     added: z.array(z.string()),
   })).optional(),
+  /** The evidence file holding the coder's last step, for the stop the run waits on. */
+  coderReport: CoderReferenceSchema.optional(),
   /** A stop that kept the task's uncommitted work, waiting for a person to say who is at fault. */
   judgement: z.object({
     taskId: z.string().min(1),

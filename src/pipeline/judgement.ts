@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { createHash } from "node:crypto";
+import type { CoderReference } from "../run/coder-report.js";
 import { snapshot } from "../roles/privilege.js";
 import { git } from "../workspace/git.js";
 import type { TestFault } from "./verdict.js";
@@ -24,6 +25,8 @@ export interface SavedTask {
   testsReturned: boolean;
   judgeRoundUsed?: boolean;
   parallelBuilt: boolean;
+  /** The reference to the coder's last step, when one is on record; its text is in the evidence only. */
+  coder?: CoderReference;
   /** The failing output the judge saw. */
   failure: string;
   /** The judge's own words. */

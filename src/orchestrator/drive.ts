@@ -38,6 +38,7 @@ import { selectComments } from "../run/comments.js";
 import { approveFollowUp, checkFollowUpHead, fetchFollowUpHead, finishClosedFollowUp, mergeFollowUpHead, startFollowUpLocked } from "../run/follow-up.js";
 import { replyToFollowUp } from "../run/follow-up-replies.js";
 import { loadFollowUpRequests, saveTriage, triageComments } from "../run/triage.js";
+import { discardRetainedCoderStep, showRunState } from "../run/coder-report.js";
 import { lockRun } from "../run/lock.js";
 import { transition } from "../run/state.js";
 import { allDone, blockedTasks, eligibleTasks } from "../run/tasks.js";
@@ -76,6 +77,8 @@ export interface DriveDeps {
   loosened?: string[];
   openspecBin?: string;
   verifyTimeoutMs?: number;
+  /** The environment whose secret values are removed from kept text. Defaults to the current one. */
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface StartOptions {
@@ -154,6 +157,10 @@ function loadPrompts(deps: DriveDeps): PromptSet {
 
 const FEEDBACK = "plan-feedback.txt";
 
+function redactionOf({ config, env }: DriveDeps) {
+  return { patterns: config.trace.redactPatterns, envNames: config.trace.redactEnv, env };
+}
+
 /**
  * Advance a run from its persisted state until it is done, failed, or waiting for a person.
  * Safe to call again after any interruption: everything it needs is on disk.
@@ -219,13 +226,18 @@ export async function checkWatchedRun(deps: DriveDeps, runId: string): Promise<"
         const updated = { ...latest, followUp: { ...latest.followUp!, active: { ...active, failures } } };
         if (failures >= 3) {
           const message = error instanceof Error ? error.message : String(error);
-          store.save(transition(updated, "awaiting_human", clock(), {
+          const stopped = transition(updated, "awaiting_human", clock(), {
             reason: `follow-up failed three times: ${message}`, resumeTo: latest.state,
-          }));
+          });
+          store.save({ ...stopped, coderReport: active.stage === "ship" ? active.coder : undefined });
           log.append({ type: "follow-up.waiting", data: { stage: active.stage } });
         } else store.save(updated);
       }
       throw error;
+    } finally {
+      // The round was not waiting when it was driven, so a wait found now is a new stop, reported this once.
+      const latest = store.load(runId);
+      if (latest.state === "awaiting_human") showRunState(store, latest, deps.out ?? (() => {}), "software-factory ");
     }
     return "keep";
   } finally {
@@ -336,7 +348,7 @@ async function driveLocked(deps: DriveDeps, runId: string): Promise<Run> {
         out(`task ${task.id}: ${task.description}`);
         const outcome = await runTask({
           store, runId, workspace: ws, plan, task, coder: binding("coder"), tester: binding("tester"), reviewer: binding("reviewer"), checker: blindChecker(binding, ownPublisher(config, deps.adapters)), budgets: config.budgets, log, retrySession: config.retrySession,
-          prompts, evidenceDir: files.evidence, verifyTimeoutMs: deps.verifyTimeoutMs, clock,
+          prompts, evidenceDir: files.evidence, verifyTimeoutMs: deps.verifyTimeoutMs, clock, redaction: redactionOf(deps),
         });
         if (outcome.status === "done") out(`  done in ${outcome.attempts} attempt(s)`);
         else {
@@ -384,12 +396,12 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
   const workItem: WorkItemInput = {
     store, runId: run.id, workspace: ws, coder: agent("coder"), tester: agent("tester"), reviewer: agent("reviewer"), checker: blindChecker(agent, ownPublisher(config, deps.adapters)),
     budgets: config.budgets, log, retrySession: config.retrySession, prompts, evidenceDir: runFiles(store, run.id).evidence,
-    verifyTimeoutMs: deps.verifyTimeoutMs, clock, signal: deps.signal,
+    verifyTimeoutMs: deps.verifyTimeoutMs, clock, signal: deps.signal, redaction: redactionOf(deps),
   };
   const now = clock();
   const breach = evaluateBudgets(run, config.budgets, now);
   if (breach) {
-    const stopped = store.save(stopOnBreach(run, breach, now));
+    const stopped = store.save(stopOnBreach(discardRetainedCoderStep(store, run), breach, now));
     log.append({ type: "follow-up.waiting", data: { budget: breach.kind } });
     return stopped;
   }

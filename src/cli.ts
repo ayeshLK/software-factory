@@ -31,6 +31,7 @@ import { startBackground } from "./platform/index.js";
 import { HARNESS_VARIANTS } from "./prompts/core.js";
 import { loadPromptSet, PromptError, type Harness } from "./prompts/load.js";
 import { showPrompt } from "./prompts/show.js";
+import { showCoderReport, showRunState } from "./run/coder-report.js";
 import { acquireRunLock, RunBusyError } from "./run/lock.js";
 import { reopenRun, budgetStopKind } from "./run/reopen.js";
 import { RunStore } from "./run/store.js";
@@ -212,7 +213,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       return {
         repo, home, store, config: resolved.config, loosened: resolved.loosened, adapters: env.adapters ?? defaultAdapters(),
         channel: env.channel ?? new CliChannel({ input: env.stdin as NodeJS.ReadableStream & import("node:stream").Readable, output: env.stdout as unknown as import("node:stream").Writable }),
-        prClient: env.prClient ?? new GhPullRequestClient(), out, terminal: env.terminal, userPromptDir, verifyTimeoutMs: env.verifyTimeoutMs,
+        prClient: env.prClient ?? new GhPullRequestClient(), out, terminal: env.terminal, userPromptDir, verifyTimeoutMs: env.verifyTimeoutMs, env: penv,
         openPlanningChat: () => openTerminalChat(env.stdin, env.stdout, { style: createStyle(colorEnabled(env.stdout, penv)) }),
       };
     };
@@ -235,7 +236,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
           planningUi: planningUi ?? (nativeOnly ? "native" : undefined),
           planner: values.planner as "openspec" | "builtin" | undefined, baseBranch: values.base, probe: values.probe,
         });
-        return summarize(run, out);
+        return summarize(run, store, out);
       }
       case "resume": {
         const runDeps = deps();
@@ -243,14 +244,14 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
           runDeps.channel = new NoPromptChannel();
           runDeps.terminal = false;
         }
-        return summarize(await resumeRun(runDeps, needRun()), out);
+        return summarize(await resumeRun(runDeps, needRun()), store, out);
       }
       case "approve": {
         const { fault, note } = values;
         if (fault !== undefined && fault !== "code" && fault !== "test" && fault !== "both") throw new UsageError("--fault must be code, test or both");
         if (note !== undefined && fault === undefined) throw new UsageError("--note goes with --fault");
         const answer = fault ? { fault: fault as "code" | "test" | "both", ...(note ? { note } : {}) } : undefined;
-        return summarize(await approveAndContinue(deps(), needRun(), { by: userInfo().username, via: "cli" }, answer), out);
+        return summarize(await approveAndContinue(deps(), needRun(), { by: userInfo().username, via: "cli" }, answer), store, out);
       }
       case "reopen": {
         const id = needRun();
@@ -432,6 +433,7 @@ function redaction(opts: ResolveOptions, env: CliEnv) {
 function describe(store: RunStore, id: string, watched: boolean, out: (s: string) => void): void {
   const r = store.load(id);
   out(`run ${r.id}: ${r.state}${r.reason ? ` (${r.reason})` : ""}`);
+  showCoderReport(store, r, out);
   if (r.idea) out(`request: ${r.idea}`);
   if (r.workspace) out(`branch: ${r.workspace.branch} (from ${r.workspace.baseBranch}), worktree ${r.workspace.path}`);
   if (r.approval) out(`plan approved by ${r.approval.approvedBy}`);
@@ -482,10 +484,8 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1_000_000_000).toFixed(1)} GB`;
 }
 
-function summarize(run: import("./schemas/run.js").Run, out: (s: string) => void): number {
-  out(`run ${run.id} is ${run.state}${run.reason ? `: ${run.reason}` : ""}`);
-  if (run.state === "awaiting_human" && run.judgement) out(`It is waiting for you to say who is at fault: \`approve ${run.id} --fault code|test|both [--note "..."]\`. \`approve ${run.id}\` starts the task again; \`reject ${run.id}\` gives up.`);
-  else if (run.state === "awaiting_human") out(`It is waiting for a person. \`approve ${run.id}\` lets it continue; \`reject ${run.id}\` gives up. \`status ${run.id}\` shows where it stands.`);
+function summarize(run: import("./schemas/run.js").Run, store: RunStore, out: (s: string) => void): number {
+  showRunState(store, run, out);
   return run.state === "failed" ? 1 : 0;
 }
 
