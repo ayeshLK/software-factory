@@ -16,11 +16,16 @@ import { stripControls } from "../terminal/style.js";
 
 export const MAX_TITLE = 100;
 
+/** Remove what is never part of a title: terminal control characters, tabs and surrounding whitespace. */
+export function cleanTitle(text: string): string {
+  return stripControls(text).replace(/\t/g, "").trim();
+}
+
 /** Clean a run title and judge whether it can be used. A title that is too long is never cut. */
 export function usableTitle(text: string | undefined): { title: string; problem?: never } | { problem: string; title?: never } {
-  const title = stripControls(text ?? "").trim();
+  const title = cleanTitle(text ?? "");
   if (!title) return { problem: "the plan has no title" };
-  if (title.includes("\n")) return { problem: "the title has more than one line" };
+  if (/[\n\u2028\u2029]/.test(title)) return { problem: "the title has more than one line" };
   const length = [...title].length;
   if (length > MAX_TITLE) return { problem: `the title has ${length} characters; the limit is ${MAX_TITLE}` };
   return { title };

@@ -13,100 +13,16 @@
 // limitations under the License.
 
 import { readFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { dashboardPage, dashboardScript } from "../src/control-plane/page.js";
+import { all, page, runDashboard, serve, settle, texts } from "./support/dashboard.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-/** Just enough of a DOM element for the panel to be built, read back and operated. */
-function node(tag = "div"): any {
-  const attributes: Record<string, string> = {};
-  const classes = new Set<string>();
-  const listeners: Record<string, (event: any) => void> = {};
-  return {
-    tag, children: [] as any[], dataset: {}, attributes, textContent: "", className: "", hidden: false,
-    // A paragraph is taller than its box, as a description cut to two lines is.
-    scrollTop: 0, scrollHeight: tag === "p" ? 60 : 0, clientHeight: tag === "p" ? 40 : 0, isConnected: true,
-    classList: {
-      toggle: (name: string, on: boolean) => (on ? classes.add(name) : classes.delete(name)),
-      contains: (name: string) => classes.has(name),
-    },
-    append(...items: any[]) { this.children.push(...items); },
-    replaceChildren(...items: any[]) { this.children = items; },
-    setAttribute(name: string, value: string) { attributes[name] = value; },
-    getAttribute: (name: string) => attributes[name] ?? null,
-    addEventListener(type: string, listener: (event: any) => void) { listeners[type] = listener; },
-    click() { listeners.click?.({ target: { closest: () => null } }); },
-    /** Finds a descendant by tag or class, which is all the script asks of a built node. */
-    querySelector(selector: string) {
-      return all(this).slice(1).find((n) => (selector.startsWith(".") ? n.className === selector.slice(1) : n.tag === selector)) ?? null;
-    },
-    querySelectorAll: () => [],
-    contains: () => false,
-    focus() {},
-  };
-}
-
-const all = (root: any): any[] => [root, ...root.children.flatMap((child: any) => (typeof child === "object" && child ? all(child) : []))];
-const texts = (root: any): string[] => all(root).map((n) => n.textContent).filter(Boolean);
-
-/** A document whose fixed elements are made on first use. */
-function page() {
-  const elements = new Map<string, any>();
-  const find = (selector: string) => {
-    if (!elements.has(selector)) elements.set(selector, node());
-    return elements.get(selector);
-  };
-  const context: any = {
-    document: { querySelector: find, createElement: node, createElementNS: (_: string, tag: string) => node(tag), addEventListener() {}, activeElement: null },
-    location: { hash: "", pathname: "/", search: "" },
-    history: { replaceState() {} },
-    window: { addEventListener() {} },
-    setInterval() {},
-  };
-  return { find, context };
-}
-
 function render(run: any, trace: any[] = []) {
   const { find, context } = page();
-  runInNewContext(`${dashboardScript}\nfillDetails(RUN, TRACE);`, Object.assign(context, { RUN: run, TRACE: trace }));
+  runDashboard(Object.assign(context, { RUN: run, TRACE: trace }), "fillDetails(RUN, TRACE);");
   return find("#detail-main");
-}
-
-const settle = () => new Promise((resolve) => setImmediate(resolve));
-
-/** The whole script with a run's panel open, served by a fake API whose answers the test can change. */
-async function serve(server: { runs: any[]; details: Record<string, any> }) {
-  const { find, context } = page();
-  find("#filter").value = "";
-  const columns = new Map<string, any>();
-  find("#board").querySelector = (selector: string) => {
-    if (!columns.has(selector)) {
-      const column = node("section");
-      const list = node("ul");
-      list.className = "cards";
-      const count = node("span");
-      count.className = "count";
-      column.append(list, count);
-      columns.set(selector, column);
-    }
-    return columns.get(selector);
-  };
-  let tick = () => {};
-  context.setInterval = (callback: () => void) => { tick = callback; };
-  context.location.hash = "#token=t&run=run-1";
-  context.window.fetch = async (path: string) => {
-    const [, , , id, events] = path.split("/");
-    const body = path === "/api/runs" ? server.runs
-      : path === "/api/report" ? {}
-      : events ? [] : server.details[id!];
-    return { ok: body !== undefined, status: body === undefined ? 404 : 200, json: async () => body };
-  };
-  runInNewContext(dashboardScript, context);
-  await settle();
-  const refresh = async () => { tick(); await settle(); };
-  return { find, column: (state: string) => columns.get(`[data-state="${state}"]`), refresh };
 }
 
 const listed = (id: string): any => ({ id, state: "building", request: id, updatedAt: "2026-01-01T00:00:00Z", tasksDone: 0, tasksTotal: 1, calls: 1 });
@@ -124,7 +40,7 @@ describe("rendered run detail panel", () => {
       { seq: 2, type: "gate", gate: "verification", ok: false, taskId: "1.2", costUsd: 0.2, ts: "2026-01-01T00:00:01Z" },
     ];
     const tasks = [task("1.1", "done", "Implement slugify"), task("1.2", "in_progress")];
-    runInNewContext(`${dashboardScript}\nfillDetails(RUN, TRACE);`, Object.assign(context, { RUN: run({ tasks }), TRACE: trace }));
+    runDashboard(Object.assign(context, { RUN: run({ tasks }), TRACE: trace }), "fillDetails(RUN, TRACE);");
     const main = find("#detail-main");
 
     const rows = all(main).filter((n) => n.dataset.status);
@@ -146,7 +62,7 @@ describe("rendered run detail panel", () => {
   // scenario: run-detail-panel/run-disappears
   it("says a run could not be loaded after a 404, and keeps the board working", async () => {
     const server = { runs: [listed("run-1")], details: { "run-1": run() } as Record<string, any> };
-    const { find, column, refresh } = await serve(server);
+    const { find, column, refresh } = await serve(server, "#token=t&run=run-1");
     expect(find("#detail-content").hidden).toBe(false);
 
     delete server.details["run-1"];
@@ -169,7 +85,7 @@ describe("rendered run detail panel", () => {
   // scenario: work-item-rows/long-description
   it("keeps a description expanded across a refresh until it is collapsed", async () => {
     const server = { runs: [listed("run-1")], details: { "run-1": run({ tasks: [task("1.1", "pending", "A long description")] }) } };
-    const { find, refresh } = await serve(server);
+    const { find, refresh } = await serve(server, "#token=t&run=run-1");
     const parts = () => {
       const nodes = all(find("#detail-main"));
       return {

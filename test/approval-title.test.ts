@@ -24,6 +24,7 @@ import { CliChannel } from "../src/approval/channel.js";
 import { planGate } from "../src/approval/plan-gate.js";
 import { changeDir } from "../src/planning/planner.js";
 import { MAX_TITLE } from "../src/planning/title.js";
+import type { RunStore } from "../src/run/store.js";
 import { EventLog } from "../src/trace/log.js";
 import { runFiles } from "../src/trace/paths.js";
 import { planFixture, type Fixture } from "./support/workspace.js";
@@ -33,6 +34,39 @@ const WHEN = new Date("2026-02-03T04:05:06Z");
 const TITLE = "Add a slugify helper";
 const newLog = () => new EventLog(join(mkdtempSync(join(tmpdir(), "alog-")), "e.jsonl"), "run1", { factory: "0.0.0" });
 const count = (text: string, part: string) => text.split(part).length - 1;
+
+interface StoreCall {
+  name: string;
+  args: unknown[];
+}
+
+/** Whether a store call's arguments carry `text` (as JSON, so a state name or a field appears as it is stored). */
+const mentions = (call: StoreCall, text: string): boolean => JSON.stringify(call.args).includes(text);
+
+/**
+ * The run store as the plan gate sees it. Every call is recorded. With `interruptOn`, the first call that matches
+ * throws before it reaches the store, as if the process had stopped at that write.
+ */
+function recordingStore(store: RunStore, interruptOn?: (call: StoreCall) => boolean) {
+  const calls: StoreCall[] = [];
+  const state = { interrupted: false };
+  const proxy = new Proxy(store, {
+    get(target, prop) {
+      const value: unknown = Reflect.get(target, prop, target);
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]) => {
+        const call = { name: String(prop), args };
+        calls.push(call);
+        if (!state.interrupted && interruptOn?.(call)) {
+          state.interrupted = true;
+          throw new Error("interrupted during approval");
+        }
+        return (value as (...a: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  });
+  return { store: proxy, calls, state };
+}
 
 /** Sets the plan's `## Title` section to `title`, adding the section when the plan has none. */
 function retitle(dir: string, title: string): void {
@@ -57,7 +91,7 @@ function snapshot(dir: string): Record<string, string> {
  * answers are not sent until the channel has shown the plan, and `whileWaiting` runs first, as an edit made
  * while the prompt waits.
  */
-async function atGate(f: Fixture, answers: string, whileWaiting?: () => void) {
+async function atGate(f: Fixture, answers: string, whileWaiting?: () => void, store: RunStore = f.store) {
   const input = new PassThrough();
   const output = new PassThrough();
   let shown = "";
@@ -73,7 +107,7 @@ async function atGate(f: Fixture, answers: string, whileWaiting?: () => void) {
   });
   const channel = new CliChannel({ input, output, who: () => "ayesh", clock: () => WHEN });
   const log = newLog();
-  const result = await planGate({ store: f.store, runId: f.runId, workspace: f.ws, change: f.change, channel, log });
+  const result = await planGate({ store, runId: f.runId, workspace: f.ws, change: f.change, channel, log });
   await new Promise((done) => setImmediate(done)); // let the last written output arrive
   return { result, shown, log };
 }
@@ -197,4 +231,70 @@ describe("the approved title is saved with the run", () => {
     expect(f.run()).toMatchObject({ state: "awaiting_plan_approval" });
     expect(f.run()).not.toHaveProperty("title");
   });
+});
+
+describe("the approval is persisted in one write", () => {
+  it("saves the title, the approval and the move to building in one store call", async () => {
+    const f = await planFixture();
+    const rec = recordingStore(f.store);
+    const g = await atGate(f, `y\n${TITLE}\n`, undefined, rec.store);
+    expect(g.result).toMatchObject({ approved: true });
+    const toBuilding = rec.calls.filter((c) => mentions(c, '"building"'));
+    expect(toBuilding).toHaveLength(1);
+    expect(mentions(toBuilding[0]!, TITLE)).toBe(true);
+    expect(mentions(toBuilding[0]!, '"approvedBy":"ayesh"')).toBe(true);
+    expect(f.run()).toMatchObject({ state: "building", approval: { approvedBy: "ayesh" }, title: TITLE });
+  });
+
+  it("leaves the run awaiting approval, with no title and no approval, when the write to building is interrupted", async () => {
+    const f = await planFixture();
+    const rec = recordingStore(f.store, (c) => mentions(c, '"building"'));
+    await atGate(f, `y\n${TITLE}\n`, undefined, rec.store).catch(() => undefined);
+    expect(rec.state.interrupted).toBe(true);
+    expect(f.run()).toMatchObject({ state: "awaiting_plan_approval" });
+    expect(f.run()).not.toHaveProperty("title");
+    expect(f.run()).not.toHaveProperty("approval");
+  });
+
+  it("keeps no title after a rejection that follows an interrupted approval", async () => {
+    const f = await planFixture();
+    const rec = recordingStore(f.store, (c) => mentions(c, '"building"'));
+    await atGate(f, `y\n${TITLE}\n`, undefined, rec.store).catch(() => undefined);
+    expect(rec.state.interrupted).toBe(true);
+    const g = await atGate(f, "n\n\n");
+    expect(g.result).toMatchObject({ approved: false });
+    expect(f.run().state).toBe("planning");
+    expect(f.run()).not.toHaveProperty("title");
+    expect(f.run()).not.toHaveProperty("approval");
+  });
+});
+
+describe("the title prompt uses the same cleanup as the plan", () => {
+  it("treats an answer of only tabs and spaces as blank, so the title is skipped", async () => {
+    const f = await planFixture();
+    const g = await atGate(f, "y\n\t \t\n");
+    expect(g.result).toMatchObject({ approved: true });
+    expect(count(g.shown, PROMPT)).toBe(1);
+    expect(f.run()).toMatchObject({ state: "building", approval: { approvedBy: "ayesh" } });
+    expect(f.run()).not.toHaveProperty("title");
+  });
+
+  it("removes tabs from a typed title before measuring it, so 101 characters with one tab is accepted as 100", async () => {
+    const f = await planFixture();
+    const g = await atGate(f, `y\n${"a".repeat(60)}\t${"b".repeat(40)}\n`);
+    expect(g.result).toMatchObject({ approved: true });
+    expect(count(g.shown, PROMPT)).toBe(1);
+    expect(f.run()).toMatchObject({ state: "building", title: "a".repeat(60) + "b".repeat(40) });
+  });
+
+  for (const [separator, name] of [["\u2028", "line separator (U+2028)"], ["\u2029", "paragraph separator (U+2029)"]] as const) {
+    it(`refuses a typed title with an embedded ${name}, asks again and uses the second title`, async () => {
+      const f = await planFixture();
+      const g = await atGate(f, `y\nAdd a${separator}slugify helper\n${TITLE}\n`);
+      expect(g.result).toMatchObject({ approved: true });
+      expect(count(g.shown, PROMPT)).toBe(2);
+      expect(f.run()).toMatchObject({ state: "building", title: TITLE });
+      expect(f.run().title).not.toContain(separator);
+    });
+  }
 });

@@ -131,3 +131,33 @@ describe("the title is visible at the plan gate", () => {
     expect(firstLine("Add a slugify helper\nand a test")).toBe("Title: none (the title has more than one line)");
   });
 });
+
+describe("title cleanup removes tabs and rejects line and paragraph separators", () => {
+  it("removes embedded tabs before measuring, so 101 characters with one tab is a usable title of 100", () => {
+    const raw = `${"a".repeat(60)}\t${"b".repeat(40)}`;
+    const cleaned = "a".repeat(60) + "b".repeat(40);
+    expect([...raw]).toHaveLength(101);
+    expect(usableTitle(raw)).toEqual({ title: cleaned });
+    const { plan, problems } = parsePlanDir(planWithTitle(raw));
+    expect(problems).toEqual([]);
+    expect(plan).toMatchObject({ title: cleaned });
+  });
+
+  it("carries no title for a section that holds only tabs and spaces", () => {
+    const { plan, problems } = parsePlanDir(planWithTitle("\t \t"));
+    expect(problems).toEqual([]);
+    expect(plan).not.toHaveProperty("title");
+  });
+
+  for (const [separator, name] of [["\u2028", "line separator (U+2028)"], ["\u2029", "paragraph separator (U+2029)"]] as const) {
+    it(`does not use a title with an embedded ${name}, and validates the plan without it`, () => {
+      const title = `Add a slugify${separator}helper`;
+      expect(usableTitle(title)).not.toHaveProperty("title");
+      expect(usableTitle(title)).toMatchObject({ problem: expect.any(String) });
+      const { plan, problems } = parsePlanDir(planWithTitle(title));
+      expect(problems).toEqual([]);
+      expect(plan).not.toHaveProperty("title");
+      expect(summarizePlan(plan!).split("\n")[0]).toMatch(/^Title: none \(/);
+    });
+  }
+});

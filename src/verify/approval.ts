@@ -50,8 +50,8 @@ export async function approvePlan(
   await git(workspace.path, ["commit", "--allow-empty", "-q", "-m", `plan: ${plan.name}`]);
   // The person may have reworded tasks at the plan gate, so the descriptions follow the approved plan.
   const descriptions = new Map(plan.tasks.map((t) => [t.id, t.description]));
-  store.save({
-    ...run,
+  // One write: an interrupted approval leaves no title or approval behind.
+  return store.move(runId, "building", undefined, {
     // The plan's own title wins; a typed one comes from a replaceable channel, so it is judged again.
     title: plan.title ?? usableTitle(options.title).title,
     tasks: run.tasks.map((t) => ({ ...t, description: descriptions.get(t.id) ?? t.description })),
@@ -59,7 +59,6 @@ export async function approvePlan(
     ...(plan.setupCommand ? { pinnedSetup: plan.setupCommand } : {}),
     approval: { change, contentHash: planContentHash(dir), approvedAt: (options.now ?? new Date()).toISOString(), approvedBy: options.approvedBy },
   });
-  return store.move(runId, "building");
 }
 
 export interface ImmutabilityCheck {

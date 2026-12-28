@@ -15,8 +15,7 @@
 import { userInfo } from "node:os";
 import { createInterface } from "node:readline/promises";
 import type { Readable, Writable } from "node:stream";
-import { MAX_TITLE, usableTitle } from "../planning/title.js";
-import { stripControls } from "../terminal/style.js";
+import { cleanTitle, MAX_TITLE, usableTitle } from "../planning/title.js";
 import type { EventLog } from "../trace/log.js";
 
 export type ApprovalKind = "plan";
@@ -114,7 +113,7 @@ export class CliChannel implements ApprovalChannel {
       let title: string | undefined;
       while (approved && title === undefined && r.titleNeeded?.()) {
         const typed = await ask(`Title for this run (up to ${MAX_TITLE} characters, Enter to skip): `);
-        if (!stripControls(typed).trim()) break;
+        if (!cleanTitle(typed)) break;
         const judged = usableTitle(typed);
         title = judged.title;
         if (judged.problem) say(judged.problem);

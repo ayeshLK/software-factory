@@ -20,107 +20,13 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { boardLogic } from "../src/control-plane/board.js";
-import { dashboardScript } from "../src/control-plane/page.js";
+import { all, serve, settle, texts } from "./support/dashboard.js";
 
 const L: any = runInNewContext(`${boardLogic}\n;({ progress, relativeTime, runTitle, matchesFilter })`, {});
 
 const LONG_REQUEST = ("Add a slugify helper for the page links, ".repeat(20)).slice(0, 500);
 const TITLE = "Add a slugify helper";
 const MARKUP = "Add <img src=x onerror=alert(1)> support";
-
-/** Just enough of a DOM element for the script to build, read back and operate the board. */
-function node(tag = "div"): any {
-  const attributes: Record<string, string> = {};
-  const classes = new Set<string>();
-  const listeners: Record<string, (event: any) => void> = {};
-  let text = "";
-  return {
-    tag, children: [] as any[], dataset: {} as Record<string, string>, attributes, className: "", value: "", hidden: false,
-    /** As in a browser, assigning textContent stores a string, so a number becomes its digits and null becomes "". */
-    get textContent(): string { return text; },
-    set textContent(value: unknown) { text = value === null ? "" : String(value); },
-    scrollTop: 0, scrollHeight: 0, clientHeight: 0, isConnected: true,
-    classList: {
-      toggle: (name: string, on: boolean) => (on ? classes.add(name) : classes.delete(name)),
-      contains: (name: string) => classes.has(name),
-    },
-    append(...items: any[]) { this.children.push(...items); },
-    replaceChildren(...items: any[]) { this.children = items; },
-    setAttribute(name: string, value: string) { attributes[name] = value; },
-    getAttribute: (name: string) => attributes[name] ?? null,
-    addEventListener(type: string, listener: (event: any) => void) { listeners[type] = listener; },
-    /** Runs the listener the script registered for an event type, as a user's input would. */
-    fire(type: string) { listeners[type]?.({ type, target: this }); },
-    click() { listeners.click?.({ target: { closest: () => null } }); },
-    /** Finds a descendant by class or tag, which is all the script asks of a built node. */
-    querySelector(selector: string) {
-      return all(this).slice(1).find((n) => (selector.startsWith(".") ? n.className === selector.slice(1) : n.tag === selector)) ?? null;
-    },
-    querySelectorAll: () => [],
-    contains: () => false,
-    focus() {},
-  };
-}
-
-const all = (root: any): any[] => [root, ...root.children.flatMap((child: any) => (typeof child === "object" && child ? all(child) : []))];
-const texts = (root: any): string[] => all(root).map((n) => n.textContent).filter(Boolean);
-const settle = () => new Promise((resolve) => setImmediate(resolve));
-
-/** A document whose elements are made on first use and kept, so a test can read every one the script filled. */
-function page() {
-  const elements = new Map<string, any>();
-  const find = (selector: string) => {
-    if (!elements.has(selector)) elements.set(selector, node());
-    return elements.get(selector);
-  };
-  const context: any = {
-    document: { querySelector: find, createElement: node, createElementNS: (_: string, tag: string) => node(tag), addEventListener() {}, activeElement: null },
-    location: { hash: "", pathname: "/", search: "" },
-    history: { replaceState() {} },
-    window: { addEventListener() {} },
-    setInterval() {},
-  };
-  return { find, elements, context };
-}
-
-/** The whole script on a board that the fake API serves, with columns and cards built as the script builds them. */
-async function serve(server: { runs: any[]; details?: Record<string, any> }) {
-  const { find, elements, context } = page();
-  const columns = new Map<string, any>();
-  find("#board").querySelector = (selector: string) => {
-    if (!columns.has(selector)) {
-      const column = node("section");
-      const list = node("ul");
-      list.className = "cards";
-      const count = node("span");
-      count.className = "count";
-      column.append(list, count);
-      columns.set(selector, column);
-    }
-    return columns.get(selector);
-  };
-  let tick = () => {};
-  context.setInterval = (callback: () => void) => { tick = callback; };
-  context.location.hash = "#token=t";
-  context.window.fetch = async (path: string) => {
-    const [, , , id, events] = path.split("/");
-    const body = path === "/api/runs" ? server.runs
-      : path === "/api/report" ? {}
-      : events ? []
-      : server.details?.[id!];
-    return { ok: body !== undefined, status: body === undefined ? 404 : 200, json: async () => body };
-  };
-  runInNewContext(dashboardScript, context);
-  await settle();
-  return {
-    find,
-    elements,
-    column: (state: string): any => columns.get(`[data-state="${state}"]`),
-    /** The cards in the building column, in the order the script shows them. */
-    cards: (): any[] => columns.get('[data-state="building"]')?.querySelector(".cards").children ?? [],
-    refresh: async () => { tick(); await settle(); },
-  };
-}
 
 /** Types into the keyword filter, then lets the periodic refresh run, as a person would see it. */
 async function typeFilter(s: Awaited<ReturnType<typeof serve>>, text: string) {
