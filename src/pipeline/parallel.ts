@@ -96,9 +96,11 @@ function namesDeclaredFile(missing: string, python: boolean, entries: readonly I
   if (missing.startsWith("/")) {
     // Node's ES module loader names the file by its absolute path, which inside the export is a path from its root.
     // Vitest names a dynamic import by its path from the project root, such as /src/slug.js, so any other absolute path
-    // counts only when the whole of it, less the leading "/", is a declared one. A path under /@fs/ is a file on disk.
+    // counts only when the whole of it, less the leading "/", is a declared one, compared as it was reported: tidying
+    // it first would let a path with a "\\" or ".." stand for a declared one. A path under /@fs/ is a file on disk.
     const inside = [root, root && safeRealpath(root)].filter((r): r is string => !!r).find((r) => missing.startsWith(`${r}/`));
-    if (!root || (!inside && missing.startsWith("/@fs/"))) return false;
+    if (!root) return false;
+    if (!inside && (missing.startsWith("/@fs/") || missing.includes("\\") || posix.normalize(missing) !== missing)) return false;
     const fromRoot = split(inside ? missing.slice(inside.length).replace(/^\/+/, "") : missing.slice(1));
     return entries.some(({ path }) => sameFile(fromRoot, split(path), false));
   }

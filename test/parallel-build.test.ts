@@ -606,6 +606,9 @@ describe("a module reported by its path from the project root", () => {
   it("stops for a person when a path only ends in a declared path", () => {
     expect(kind("/home/me/other/src/slug.js")).toBe("environment");
     expect(kind("//src/slug.js")).toBe("environment");
+    expect(kind("/src\\slug.js")).toBe("environment");
+    expect(kind("/other/../src/slug.js")).toBe("environment");
+    expect(kind("/./src/slug.js")).toBe("environment");
   });
 
   // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/file-served-from-outside-the-project-root
