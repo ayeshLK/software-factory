@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import type { CoderReference } from "../run/coder-report.js";
 import { snapshot } from "../roles/privilege.js";
 import { git } from "../workspace/git.js";
-import type { TestFault } from "./verdict.js";
+import type { TestFault, TestRequest } from "./verdict.js";
 
 /** What a task needs to carry on from where a judgement stopped it. */
 export interface SavedTask {
@@ -24,6 +24,8 @@ export interface SavedTask {
   taskStart: [string, string][];
   testsReturned: boolean;
   judgeRoundUsed?: boolean;
+  /** Tests a review asked for that could not be sent to the tester, for a person who answers that they are wanted. */
+  requests?: TestRequest[];
   parallelBuilt: boolean;
   /** The reference to the coder's last step, when one is on record; its text is in the evidence only. */
   coder?: CoderReference;

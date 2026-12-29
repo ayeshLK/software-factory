@@ -164,7 +164,7 @@ When the verification commands fail after the coder's step, the reviewer is aske
 
 If a test is at fault, the tester corrects it without asking you, once per task, in a private copy that cannot read the implementation. The reviewer has to name the test file and either say it cannot run, or quote both the plan and the test line that contradicts it; the factory checks the quotes and passes nothing else of the reviewer's on. When accepted lines are taken out or replaced, a second model (the planner's, or another one different from the reviewer's) is shown only the plan's words and the two versions, and must prefer the new one. The pull request lists the changed lines and is at least medium risk.
 
-The run stops and keeps the task's work when the reviewer cannot tell, when what it says cannot be checked, when the blind check does not prefer the new version, or when the tester's round is used up. Then you answer:
+The run stops and keeps the task's work when the reviewer cannot tell, when what it says cannot be checked, when the blind check does not prefer the new version, or when the tester's round is used up. It does the same when a review asks for tests a second time; `--fault test` then has the tester add what was asked for. Then you answer:
 
 ```sh
 software-factory approve <run> --fault code --note "what to do"   # the coder carries on
