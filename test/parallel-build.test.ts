@@ -15,7 +15,7 @@
 
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { claudeDenyReadArgs, codexHome, writeCodexProfile } from "../src/harness/boundary.js";
 import { changeDir } from "../src/planning/planner.js";
 import { ClaudeAdapter } from "../src/harness/claude.js";
@@ -577,6 +577,147 @@ describe("telling red from a broken environment", () => {
   });
 });
 
+describe("matching a root-relative missing module to the declared interface", () => {
+  const SLUG = [{ path: "src/slug.ts", exports: ["slugify"] }];
+  const made: string[] = [];
+  // a throwaway exported copy holding the given files; each copy is removed after its test
+  const copyWith = (files: Record<string, string>): string => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "root-relative-")));
+    made.push(root);
+    for (const [rel, text] of Object.entries(files)) write(root, rel, text);
+    return root;
+  };
+  afterEach(() => {
+    for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/dynamic-import-of-a-declared-module
+  it("counts a dynamic import of a declared module, reported from the root, as red", () => {
+    const root = copyWith({ "test/a.test.ts": `await import("./support/global-setup.js");\n` });
+    const iface = [{ path: "test/support/global-setup.ts", exports: ["setup"] }];
+    expect(classifyRed(failedRun(missingModule("/test/support/global-setup.js", `${root}/test/a.test.ts`)), iface, root).kind).toBe("red");
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/static-import-reported-by-its-root-relative-path
+  it("counts a static import of a declared module, reported from the root, as red", () => {
+    const root = copyWith({ "test/a.test.ts": `vi.mock("../src/slug.js", () => ({}));\nimport { slugify } from "../src/slug.js";\n` });
+    expect(classifyRed(failedRun(missingModule("/src/slug.js", `${root}/test/a.test.ts`)), SLUG, root).kind).toBe("red");
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/import-without-an-extension
+  it("counts an import written without an extension, reported from the root, as red", () => {
+    const root = copyWith({ "test/a.test.ts": `await import("../src/slug");\n` });
+    expect(classifyRed(failedRun(missingModule("/src/slug", `${root}/test/a.test.ts`)), SLUG, root).kind).toBe("red");
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/root-relative-path-not-declared
+  it("stops for a person when a root-relative path is not a declared module, though a declared one is red", () => {
+    const root = copyWith({ "test/a.test.ts": `await import("../src/slug.js");\nawait import("../src/other.js");\n` });
+    const importer = `${root}/test/a.test.ts`;
+    expect(classifyRed(failedRun(missingModule("/src/slug.js", importer)), SLUG, root).kind).toBe("red");
+    expect(classifyRed(failedRun(missingModule("/src/other.js", importer)), SLUG, root).kind).toBe("environment");
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/path-on-disk-that-ends-in-a-declared-path
+  it("stops for a person when the reported file is elsewhere on disk and only ends in a declared path", () => {
+    const root = copyWith({ "test/a.test.ts": `await import("../src/slug.js");\n` });
+    const importer = `${root}/test/a.test.ts`;
+    expect(classifyRed(failedRun(missingModule("/src/slug.js", importer)), SLUG, root).kind).toBe("red");
+    expect(classifyRed(failedRun(missingModule("/home/me/other/src/slug.js", importer)), SLUG, root).kind).toBe("environment");
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/path-on-disk-that-equals-a-declared-path
+  it("stops for a person when the only import is an absolute path equal to a declared path", () => {
+    const relative = copyWith({ "test/a.test.ts": `await import("../src/slug.js");\n` });
+    const absolute = copyWith({ "test/a.test.ts": `await import("/src/slug.js");\n` });
+    expect(classifyRed(failedRun(missingModule("/src/slug.js", `${relative}/test/a.test.ts`)), SLUG, relative).kind).toBe("red");
+    expect(classifyRed(failedRun(missingModule("/src/slug.js", `${absolute}/test/a.test.ts`)), SLUG, absolute).kind).toBe("environment");
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/path-on-disk-that-equals-a-declared-path
+  it("does not count a method named import or from as an import, dotted or optional-chained", () => {
+    // the only real module import is the absolute one; the rest are calls on an unrelated object
+    const root = copyWith({
+      "test/a.test.ts": `const loader = { import: (p: string) => p, from: (p: string) => p };\nawait import("/src/slug.js");\nloader.import("../src/slug.js");\nloader?.import("../src/slug.js");\nloader.from("../src/slug.js");\n`,
+    });
+    expect(classifyRed(failedRun(missingModule("/src/slug.js", `${root}/test/a.test.ts`)), SLUG, root).kind).toBe("environment");
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/path-on-disk-that-equals-a-declared-path
+  it("does not count a method named import that has a comment after its dot", () => {
+    for (const call of [`loader./* note */import`, `loader. // note\n  import`, `loader?./* note */ from`]) {
+      const root = copyWith({ "test/a.test.ts": `await import("/src/slug.js");\n${call}("../src/slug.js");\n` });
+      expect(classifyRed(failedRun(missingModule("/src/slug.js", `${root}/test/a.test.ts`)), SLUG, root).kind).toBe("environment");
+    }
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/path-on-disk-that-equals-a-declared-path
+  it("stops for a person when the only real import is absolute and relative syntax appears only in a comment or a string", () => {
+    const root = copyWith({
+      "test/a.test.ts": `// await import("../src/slug.js");\nconst note = "import('../src/slug.js')";\nawait import("/src/slug.js");\n`,
+      "test/b.test.ts": `await import("../src/slug.js");\n`,
+    });
+    expect(classifyRed(failedRun(missingModule("/src/slug.js", `${root}/test/b.test.ts`)), SLUG, root).kind).toBe("red");
+    expect(classifyRed(failedRun(missingModule("/src/slug.js", `${root}/test/a.test.ts`)), SLUG, root).kind).toBe("environment");
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/file-served-from-outside-the-project-root
+  it("stops for a person when the reported path is a file served from outside the project root", () => {
+    const root = copyWith({ "test/a.test.ts": `await import("../src/slug.js");\n` });
+    const importer = `${root}/test/a.test.ts`;
+    expect(classifyRed(failedRun(missingModule("/src/slug.js", importer)), SLUG, root).kind).toBe("red");
+    expect(classifyRed(failedRun(missingModule("/@fs/src/slug.js", importer)), SLUG, root).kind).toBe("environment");
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/test-root-in-a-subfolder
+  it("stops for a person when the test root is a subfolder of the copy", () => {
+    const root = copyWith({
+      "test/a.test.ts": `await import("../src/slug.js");\n`,
+      "packages/app/test/a.test.ts": `await import("../src/slug.js");\n`,
+    });
+    expect(classifyRed(failedRun(missingModule("/src/slug.js", `${root}/test/a.test.ts`)), SLUG, root).kind).toBe("red");
+    expect(classifyRed(failedRun(missingModule("/src/slug.js", `${root}/packages/app/test/a.test.ts`)), SLUG, root).kind).toBe("environment");
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/import-path-built-at-run-time
+  it("stops for a person when the importing file reaches the module only through a variable", () => {
+    const root = copyWith({
+      "test/a.test.ts": `const name = "../src/slug.js";\nawait import(name);\n`,
+      "test/b.test.ts": `await import("../src/slug.js");\n`,
+    });
+    expect(classifyRed(failedRun(missingModule("/src/slug.js", `${root}/test/b.test.ts`)), SLUG, root).kind).toBe("red");
+    expect(classifyRed(failedRun(missingModule("/src/slug.js", `${root}/test/a.test.ts`)), SLUG, root).kind).toBe("environment");
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/import-path-built-at-run-time
+  it("stops for a person when the only dynamic import joins a quoted relative path to a variable", () => {
+    const root = copyWith({
+      "test/a.test.ts": `const tail = "slug.js";\nawait import("../src/" + tail);\n`,
+      "test/b.test.ts": `await import("../src/slug.js");\n`,
+    });
+    expect(classifyRed(failedRun(missingModule("/src/slug.js", `${root}/test/b.test.ts`)), SLUG, root).kind).toBe("red");
+    expect(classifyRed(failedRun(missingModule("/src/slug.js", `${root}/test/a.test.ts`)), SLUG, root).kind).toBe("environment");
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/no-importing-file-in-the-error
+  it("stops for a person when the error does not name the file that imported the module", () => {
+    const root = copyWith({ "test/a.test.ts": `await import("../src/slug.js");\n` });
+    expect(classifyRed(failedRun(missingModule("/src/slug.js", `${root}/test/a.test.ts`)), SLUG, root).kind).toBe("red");
+    expect(classifyRed(failedRun(missingModule("/src/slug.js")), SLUG, root).kind).toBe("environment");
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/importing-file-outside-the-copy-or-unreadable
+  it("stops for a person when the importing file does not exist or links outside the copy", () => {
+    const root = copyWith({ "test/a.test.ts": `await import("../src/slug.js");\n` });
+    const outside = copyWith({ "elsewhere.test.ts": `await import("../src/slug.js");\n` });
+    mkdirSync(join(root, "test"), { recursive: true });
+    symlinkSync(join(outside, "elsewhere.test.ts"), join(root, "test/linked.test.ts"));
+    expect(classifyRed(failedRun(missingModule("/src/slug.js", `${root}/test/a.test.ts`)), SLUG, root).kind).toBe("red");
+    expect(classifyRed(failedRun(missingModule("/src/slug.js", `${root}/test/missing.test.ts`)), SLUG, root).kind).toBe("environment");
+    expect(classifyRed(failedRun(missingModule("/src/slug.js", `${root}/test/linked.test.ts`)), SLUG, root).kind).toBe("environment");
+  });
+});
+
 describe("the read boundary given to each harness", () => {
   it("gives Claude Code a deny rule for its file tools and a sandbox rule for the commands it starts", () => {
     const args = claudeDenyReadArgs(["/data/testers/x"]);
@@ -630,3 +771,12 @@ describe("dependencies linked into the tester's copy", () => {
     removeTree(dest);
   });
 });
+
+// Text a failed run prints when a module cannot be found. Kept at the foot of the file, away from the assertions.
+function missingModule(file: string, importer?: string): string {
+  return `Error: Cannot find module '${file}'${importer === undefined ? "" : ` imported from ${importer}`}`;
+}
+
+function failedRun(output: string) {
+  return [{ ok: false, name: "test", output, exitCode: 1, timedOut: false }];
+}
