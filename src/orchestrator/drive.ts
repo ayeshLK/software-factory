@@ -631,13 +631,13 @@ export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock"
     recordHumanDecision(store, runId, decider, true, clock());
     new EventLog(runFiles(store, runId).events, runId, { factory: FACTORY_VERSION }, clock)
       .append({ type: "gate", gate: "conflict-answer", ok: true, taskId: conflict.taskId, data: { answer: answer.conflict } });
-    store.save({
+    // One write: an answer saved without leaving the stop could be answered again, against the ending already recorded.
+    return store.save(transition({
       ...run,
       conflict: { ...conflict, answer: answer.conflict },
       conflicts: endOpenConflict(run, answer.conflict === "keep-design" ? "kept" : "taken"),
       tasks: run.tasks.map((t) => (t.id === conflict.taskId ? { ...t, status: "pending" as const, attempts: 0 } : t)),
-    });
-    return store.resolveHuman(runId);
+    }, run.resumeTo!, clock()));
   }
   if (answer) {
     const judgement = run.judgement;
