@@ -14,7 +14,7 @@
 
 
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync, statSync } from "node:fs";
 import { basename, dirname, join, posix, sep, isAbsolute, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { isTestFile, snapshot, type PathRules } from "../roles/privilege.js";
@@ -89,6 +89,17 @@ const sameFile = (missing: FilePath, declared: FilePath, suffix: boolean) =>
  */
 const VITEST_REPORT = /^Error: Cannot find module '[^'\r\n]+' imported from (["']?)([^\r\n]+?)\1\r?\n ❯ ([^\r\n]+?):\d+:\d+\r?(?:\n|$)/;
 
+/** Whether nothing at all is at a path: not a broken link there or on the way to it, nor a path that cannot be read. */
+function absent(file: string): boolean {
+  try {
+    lstatSync(file);
+    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
+    return safeRealpath(dirname(file)) ? true : absent(dirname(file));
+  }
+}
+
 /**
  * Whether a match is such a report, with both the importing file and the framed one really in the export. Only there may
  * an absolute path be one from the project root; anywhere else it may be a path on disk. No file's contents are read.
@@ -101,11 +112,13 @@ function reportedByVitest(match: RegExpMatchArray, output: string, root?: string
   if (!importer || !isAbsolute(importer)) return false;
   const realRoot = safeRealpath(root);
   if (!realRoot) return false;
-  const inCopy = (file: string) => !!safeRealpath(file)?.startsWith(`${realRoot}${sep}`);
-  // The frame is a path, or a function's name and a path. The whole of it is read as the path where such a file exists,
-  // so a path with spaces is never cut down to another file. Otherwise one leading name without a separator is dropped.
-  const whole = resolve(realRoot, report[3]!);
-  const path = existsSync(whole) ? report[3]! : /^[^ /\\]+ (.+)$/.exec(report[3]!)?.[1];
+  const inCopy = (file: string) => {
+    const real = safeRealpath(file);
+    return !!real && real.startsWith(`${realRoot}${sep}`) && statSync(real).isFile();
+  };
+  // The frame is a path, or a function's name and a path. The whole of it is read as the path unless nothing is there,
+  // so a path with spaces is never cut down to another file. Only then is one leading name without a separator dropped.
+  const path = absent(resolve(realRoot, report[3]!)) ? /^[^ /\\]+ (.+)$/.exec(report[3]!)?.[1] : report[3]!;
   return inCopy(importer) && !!path && inCopy(resolve(realRoot, path));
 }
 

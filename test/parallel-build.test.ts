@@ -672,6 +672,20 @@ describe("a module reported by its path from the project root", () => {
     }
   });
 
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/importing-file-outside-the-copy
+  it("drops no function name when the whole framed path is a broken link, or is under one, or is not a file", () => {
+    const copy = folder();
+    write(copy, "test/a.ts", "");
+    mkdirSync(join(copy, "old test"), { recursive: true });
+    symlinkSync(join(copy, "gone.ts"), join(copy, "old test/a.ts"));
+    symlinkSync(join(copy, "gone"), join(copy, "older test"));
+    mkdirSync(join(copy, "the test/a.ts"), { recursive: true });
+    for (const frame of ["old test/a.ts", "older test/a.ts", "the test/a.ts"]) {
+      expect(classifyRed(failedRun(report("/src/slug.js", `${copy}/test/a.test.ts`, frame)), ID, copy).kind, frame).toBe("environment");
+    }
+    expect(classifyRed(failedRun(report("/src/slug.js", `${copy}/test`, "test/a.ts")), ID, copy).kind).toBe("environment");
+  });
+
   // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/another-runner-s-message
   // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/node-s-own-report
   it("stops for a person when anything but Vitest's report names the path", () => {
