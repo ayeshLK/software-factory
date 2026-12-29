@@ -15,7 +15,8 @@
 
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, posix, sep } from "node:path";
+import { basename, dirname, join, posix, sep, isAbsolute, relative } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { isTestFile, snapshot, type PathRules } from "../roles/privilege.js";
 import type { InterfaceEntry } from "../planning/tasks.js";
 import type { CommandResult } from "../verify/commands.js";
@@ -82,13 +83,25 @@ const sameFile = (missing: FilePath, declared: FilePath, suffix: boolean) =>
   && (missing.ext === "" || missing.ext === declared.ext || (COMPILED_FROM[declared.ext] ?? []).includes(missing.ext));
 
 /**
- * Whether a match is Vitest's `Cannot find module '<path>' imported from <file>` with the file in the export. Only there
- * may an absolute path be one from the project root; in another runner's or bundler's message it may be a path on disk.
+ * Vitest's report of a failed import: an `Error:` line and, right under it, the code frame's line naming the importing
+ * file from the project root. Node's own report of the same words carries `[ERR_MODULE_NOT_FOUND]` and a stack instead.
  */
-function importedInCopy(match: RegExpMatchArray, output: string, root?: string): boolean {
-  if (!match[0].startsWith("Cannot find module ")) return false;
-  const after = output.slice(match.index! + match[0].length);
-  return [root, root && safeRealpath(root)].some((r) => !!r && ["", "'", '"'].some((quote) => after.startsWith(` imported from ${quote}${r}/`)));
+const VITEST_REPORT = /^Error: Cannot find module '[^'\r\n]+' imported from (["']?)([^\r\n]+?)\1\r?\n ❯ ([^\r\n]+?):\d+:\d+\r?(?:\n|$)/;
+
+/**
+ * Whether a match is such a report, about an importing file whose real path is in the export. Only there may an absolute
+ * path be one from the project root; anywhere else it may be a path on disk. The file's contents are never read.
+ */
+function reportedByVitest(match: RegExpMatchArray, output: string, root?: string): boolean {
+  if (!root || !match[0].startsWith("Cannot find module '")) return false;
+  const from = output.lastIndexOf("\n", match.index!) + 1;
+  const report = VITEST_REPORT.exec(stripVTControlCharacters(output.slice(from, from + 8192)));
+  const importer = report?.[2];
+  if (!importer || !isAbsolute(importer)) return false;
+  const realRoot = safeRealpath(root);
+  const real = safeRealpath(importer);
+  if (!realRoot || !real || !real.startsWith(`${realRoot}${sep}`)) return false;
+  return relative(realRoot, real).split(sep).join("/") === report[3];
 }
 
 /**
@@ -139,7 +152,7 @@ export function classifyRed(results: readonly Pick<CommandResult, "ok" | "output
     for (const { re, python } of MISSING_MODULE) {
       for (const match of result.output.matchAll(re)) {
         const missing = match[1]!;
-        if (!namesDeclaredFile(missing, python === true, entries, root, importedInCopy(match, result.output, root))) {
+        if (!namesDeclaredFile(missing, python === true, entries, root, reportedByVitest(match, result.output, root))) {
           return { kind: "environment", reason: `${result.name} needs ${safeName(missing)}, which the task's interface does not create`, detail: lastLine(result.output) };
         }
       }

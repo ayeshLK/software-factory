@@ -3,11 +3,11 @@
 ## ADDED Requirements
 
 ### Requirement: A root-relative missing module is matched to the declared interface
-The red check SHALL count a missing module reported by an absolute path outside the exported copy as a good red only when it is reported as `Cannot find module '<path>' imported from <file>` with the file inside the exported copy, the whole path without its leading `/` is a declared interface path, under the usual extension rules, and the path does not start with `/@fs/`. Otherwise the run SHALL stop for a person as an environment error.
+The red check SHALL count a missing module reported by an absolute path outside the exported copy as a good red only when Vitest reports it about an importing file in the copy, the whole path without its leading `/` is a declared interface path under the usual extension rules, and it does not start with `/@fs/`. Otherwise the run SHALL stop for a person as an environment error.
 
 #### Scenario: Declared path reported from the root
 - **GIVEN** the interface declares `src/slug.ts`
-- **WHEN** the error reports `/src/slug.js` as missing
+- **WHEN** Vitest prints `Error: Cannot find module '/src/slug.js' imported from <file>` and, under it, the code-frame line naming that file from the project root, where the file's real path is inside the copy
 - **THEN** the failure counts as a good red
 
 #### Scenario: Path without an extension
@@ -33,6 +33,11 @@ The red check SHALL count a missing module reported by an absolute path outside 
 #### Scenario: Another runner's message
 - **GIVEN** the interface declares `src/slug.ts`
 - **WHEN** a bundler reports `Could not resolve "/src/slug.js"`
+- **THEN** the run stops for a person as an environment error
+
+#### Scenario: Node's own report
+- **GIVEN** the interface declares `src/slug.ts`
+- **WHEN** Node reports `Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/src/slug.js' imported from` a file in the copy
 - **THEN** the run stops for a person as an environment error
 
 #### Scenario: Importing file outside the copy
