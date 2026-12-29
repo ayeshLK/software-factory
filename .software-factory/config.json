@@ -10,7 +10,7 @@
     },
     "tester": {
       "harness": "claude",
-      "model": "claude-haiku-5-5"
+      "model": "claude-sonnet-5-6"
     },
     "reviewer": {
       "harness": "codex",
