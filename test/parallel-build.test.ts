@@ -648,6 +648,30 @@ describe("a module reported by its path from the project root", () => {
     }
   });
 
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/declared-path-reported-from-the-root
+  it("reads a frame whose path holds a space, with or without a function's name", () => {
+    const copy = folder();
+    write(copy, "my tests/helper.ts", "");
+    const error = `Error: Cannot find module '/src/slug.js' imported from ${copy}/my tests/helper.ts\n`;
+    for (const frame of ["my tests/helper.ts", "load my tests/helper.ts"]) {
+      expect(classifyRed(failedRun(`${error} \u276f ${frame}:2:3\n`), ID, copy).kind, frame).toBe("red");
+    }
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/importing-file-outside-the-copy
+  it("stops for a person rather than read part of a framed path as another file", () => {
+    const copy = folder();
+    const outside = folder();
+    write(outside, "test/a.test.ts", "");
+    // The whole frame is a file that links out of the copy; its last word alone names a file inside it.
+    mkdirSync(join(copy, "old test"), { recursive: true });
+    symlinkSync(join(outside, "test/a.test.ts"), join(copy, "old test/a.ts"));
+    write(copy, "test/a.ts", "");
+    for (const frame of ["old test/a.ts", "a b test/a.test.ts", "load old test/a.test.ts"]) {
+      expect(classifyRed(failedRun(report("/src/slug.js", `${copy}/test/a.test.ts`, frame)), ID, copy).kind, frame).toBe("environment");
+    }
+  });
+
   // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/another-runner-s-message
   // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/node-s-own-report
   it("stops for a person when anything but Vitest's report names the path", () => {

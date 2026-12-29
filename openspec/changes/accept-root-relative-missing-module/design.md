@@ -22,7 +22,7 @@ Read in the source of Vitest 5.1.2 and Vite 8.4.4:
 
 - **Match the whole path, not its end.** A path on disk such as `/home/me/other/src/slug.js` ends in a declared path but is another file.
 - **Do not read the importing file.** A first version required it to import the same path. Telling an import from a comment, a string or a method call without a parser kept failing on new cases, and a parser is not worth a dependency.
-- **Accept only Vitest's message.** an `Error:` line with those words and, under it, a code-frame line naming a file from the project root, which may be the importer's caller; Node, other runners and bundlers print something else and are handled as before. The whole importer path and the framed one are resolved, without reading either, and both real paths must be in the copy. Colors are stripped first. If Vitest changes its layout, the run stops for a person.
+- **Accept only Vitest's message.** an `Error:` line with those words and, under it, a code-frame line naming a file from the project root, which may be the importer's caller. The whole frame is read as the path where such a file exists, and otherwise one leading function name is dropped; Node, other runners and bundlers print something else and are handled as before. The whole importer path and the framed one are resolved, without reading either, and both real paths must be in the copy. Colors are stripped first. If Vitest changes its layout, the run stops for a person.
 - **Keep `/@fs/` a stop.** Vite uses it for files on disk.
 - **Accept only with an exported copy.** Without one there is no project root to speak of, as before.
 - **Do not check whether the path exists on disk.** The module is missing in every case, and the answer would depend on the machine.

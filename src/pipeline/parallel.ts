@@ -102,8 +102,11 @@ function reportedByVitest(match: RegExpMatchArray, output: string, root?: string
   const realRoot = safeRealpath(root);
   if (!realRoot) return false;
   const inCopy = (file: string) => !!safeRealpath(file)?.startsWith(`${realRoot}${sep}`);
-  // The function's name and the path may both hold spaces, so each ending of the line is tried as the path.
-  return inCopy(importer) && report[3]!.split(" ").some((_, i, words) => inCopy(resolve(realRoot, words.slice(i).join(" "))));
+  // The frame is a path, or a function's name and a path. The whole of it is read as the path where such a file exists,
+  // so a path with spaces is never cut down to another file. Otherwise one leading name without a separator is dropped.
+  const whole = resolve(realRoot, report[3]!);
+  const path = existsSync(whole) ? report[3]! : /^[^ /\\]+ (.+)$/.exec(report[3]!)?.[1];
+  return inCopy(importer) && !!path && inCopy(resolve(realRoot, path));
 }
 
 /**
