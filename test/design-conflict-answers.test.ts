@@ -16,12 +16,16 @@
 
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { COMMANDS, main } from "../src/cli.js";
 import { handle } from "../src/control-plane/server.js";
 import type { StepRequest, StepResult } from "../src/harness/types.js";
+import { runTask } from "../src/pipeline/task.js";
+import { parsePlanDir } from "../src/planning/format.js";
 import { changeDir } from "../src/planning/planner.js";
 import { RunStore } from "../src/run/store.js";
+import { BudgetsSchema } from "../src/schemas/config.js";
+import { EventLog } from "../src/trace/log.js";
 import { runFiles } from "../src/trace/paths.js";
 import { factoryDir } from "../src/workspace/git.js";
 import { CONFIG, world, type World } from "./support/e2e.js";
@@ -607,5 +611,104 @@ describe("a settled conflict stays settled on its task", () => {
       expect(occurrences(step.prompt, LINE)).toBe(occurrences(r.baseline, LINE)); // only the design holds it
       expect(step.prompt).not.toContain("CONTESTED-REQUEST");
     }
+  });
+});
+
+describe("an answer that cannot be recorded or started", () => {
+  // scenario: a-person-settles-a-conflict-with-the-design/design-kept-with-nothing-else-to-change, a-person-settles-a-conflict-with-the-design/review-taken
+  it.each([
+    ["--keep-design", "--take-review", "take-review", "taken"],
+    ["--take-review", "--keep-design", "keep-design", "kept"],
+  ])("leaves the conflict open when %s cannot be written to the trace, so %s can still be chosen", async (first, second, answer, ending) => {
+    const r = await stopped();
+    const before = r.run();
+
+    const append = EventLog.prototype.append;
+    let refused = 0;
+    const spy = vi.spyOn(EventLog.prototype, "append").mockImplementation(function (this: EventLog, event) {
+      if (event.type === "approval" && event.gate === "human") {
+        refused++;
+        throw new Error("no space left on device");
+      }
+      return append.call(this, event);
+    });
+    try {
+      expect(await r.approve(first).catch(() => 1)).not.toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(refused).toBe(1);
+
+    expect(r.run().state).toBe("awaiting_human");
+    expect(r.run().conflict).toEqual(before.conflict);
+    expect(r.run().conflicts).toEqual(before.conflicts);
+    expect(r.seen).toEqual([]);
+
+    expect(await r.approve(second), r.w.stderr()).toBe(0);
+
+    expect(r.run()).toMatchObject({ state: "done" });
+    expect(r.run().conflicts).toEqual([expect.objectContaining({ line: LINE, ending })]);
+    expect(r.events().filter((e) => e.gate === "conflict-answer").at(-1)?.data).toEqual({ answer });
+    // The answer that could not be recorded leaves no trace: only the one that was saved and acted on is there.
+    expect(r.events().filter((e) => e.gate === "conflict-answer").map((e) => e.data)).toEqual([{ answer }]);
+    const told = [...r.of("code"), ...r.of("review")];
+    expect(told.length).toBeGreaterThan(0);
+    for (const step of told) {
+      if (ending === "taken") {
+        expect(step.prompt).toContain("A person accepted a departure from the design line");
+        expect(step.prompt).not.toContain("A person decided that this design line holds");
+      } else {
+        expectKept(step.prompt, step.kind === "review" ? r.baseline : "");
+        expect(step.prompt).not.toContain("A person accepted a departure from the design line");
+      }
+    }
+  });
+
+  // scenario: a-person-settles-a-conflict-with-the-design/design-kept-with-other-changes, a-person-settles-a-conflict-with-the-design/design-kept-with-nothing-else-to-change
+  it.each([
+    ["a coder step", insisted({ comments: OTHER }), "code"],
+    ["a review only", insisted(), "review"],
+  ] as const)("keeps the protected tests and the remaining %s when cancelled before the attempt starts", async (_name, reconsider, next) => {
+    const r = await stopped({ reconsider });
+    const testFile = join(r.worktree(), "test", "t1.test.js");
+    const protectedTest = readFileSync(testFile, "utf8");
+
+    // The state an answered conflict is saved in, before anything has carried the task on. It is written here because
+    // no command stops between saving the answer and starting the attempt.
+    const saved = JSON.parse(r.runJson()) as { state: string; conflict: { answer?: string }; conflicts: { ending?: string }[] };
+    saved.state = "building";
+    saved.conflict.answer = "keep-design";
+    saved.conflicts[0]!.ending = "kept";
+    writeFileSync(runFiles(r.store, r.id).run, JSON.stringify(saved, null, 2));
+    const env = r.env();
+
+    const run = r.run();
+    const plan = parsePlanDir(changeDir(run.workspace!.path, "add-slugify")).plan!;
+    const bindings = {
+      coder: { adapter: env.adapters!.codex!, model: CONFIG.roles.coder.model },
+      reviewer: { adapter: env.adapters!.claude!, model: CONFIG.roles.reviewer.model },
+    };
+    const go = (signal?: AbortSignal) =>
+      runTask({
+        store: r.store, runId: r.id, workspace: run.workspace!, plan, task: plan.tasks[0]!, ...bindings,
+        budgets: BudgetsSchema.parse({ maxCalls: 80 }), log: new EventLog(runFiles(r.store, r.id).events, r.id, { factory: "0.0.0" }),
+        evidenceDir: runFiles(r.store, r.id).evidence, signal,
+      });
+
+    // Cancelled once the task is being picked up again, not before the call.
+    const stop = new AbortController();
+    const cancelled = go(stop.signal).catch(() => undefined);
+    stop.abort();
+    await cancelled;
+    expect(r.seen).toEqual([]);
+
+    expect(await go()).toMatchObject({ status: "done" });
+
+    expect(r.of("verify")).toEqual([]); // the tester is not asked to start the task over
+    expect(r.first().kind).toBe(next);
+    expect(r.of("code")).toHaveLength(next === "code" ? 1 : 0);
+    expect(r.of("review")).toHaveLength(1);
+    if (next === "code") expect(r.first().prompt).toContain(OTHER);
+    expect(readFileSync(testFile, "utf8")).toBe(protectedTest);
   });
 });

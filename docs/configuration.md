@@ -177,7 +177,7 @@ If the run's worktree changed while it waited, `--fault` is refused. The reviewe
 
 #### A conflict with the design
 
-A reviewer can ask for something the plan's `design.md` rules out. In a plan task, a coder that answers review comments can leave the code as it is and reply `CONFLICT: design.md, "<line>"`. The factory checks that the line is a whole line of the approved design, runs the verification commands, and asks the reviewer to reconsider. A reviewer that withdraws lets the run go on. A reviewer that insists, or gives a reply that cannot be used, stops the run and keeps the task's work. The stop message and `status <run>` show the design line and the contested request. Then you answer:
+A reviewer can ask for something the plan's `design.md` rules out. In a plan task, a coder that answers review comments can leave the code as it is and reply `CONFLICT: design.md, "<line>"`. The factory checks that the line is a whole line of the approved design, runs the verification commands, and asks the reviewer to reconsider. A reviewer that withdraws lets the run go on. A reviewer that insists, or gives a reply that cannot be used, stops the run and keeps the task's work. An unusable reply does so only for a line you have not settled: for a line you kept earlier, it counts as a failed attempt under the ordinary retry rules, without another conflict stop. The stop message and `status <run>` show the design line and the contested request. Then you answer:
 
 ```sh
 software-factory approve <run> --keep-design   # drop the contested request; other changes still go to the coder

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -606,6 +606,74 @@ describe("the reviewer reconsiders once", () => {
       expect(shown).toContain("--keep-design");
       expect(shown).toContain("--take-review");
     }
+  });
+});
+
+describe("a report that comes with a commit", () => {
+  // scenario: the-coder-can-report-a-conflict-with-the-design/code-changed-as-well
+  // The commit leaves the uncommitted work as it was, so only the moved HEAD shows that the coder changed code.
+  it.each([
+    ["passes the pinned commands", "extra.js", true],
+    ["fails the pinned commands", "broken.txt", false],
+  ])("is ignored when the coder committed a source change that %s", async (_name, committed, passes) => {
+    const t = await contested({ commands: [{ name: "test", command: "node --test" }, { name: "lint", command: "test ! -e broken.txt" }] });
+    const inner = t.a.coder.adapter.run;
+    let steps = 0;
+    t.a.coder.adapter.run = async (req) => {
+      const result = await inner(req);
+      if (++steps === 2) {
+        write(t.ws.path, committed, "// COMMITTED-EDIT\n");
+        await sh(t.ws.path, ["add", committed]);
+        await sh(t.ws.path, ["commit", "-qm", "coder commit", "--", committed]);
+      } else if (steps > 2) {
+        rmSync(join(t.ws.path, "broken.txt"), { force: true });
+      }
+      return result;
+    };
+
+    expect((await t.go(t.a)).status).toBe("done");
+
+    expectIgnored(t);
+    expect(t.gates("verification").includes(false)).toBe(!passes);
+    expect(t.a.counts.code).toBe(passes ? 2 : 3);
+    // The committed edit is part of what the ordinary review sees.
+    expect(t.a.prompts.review).toHaveLength(2);
+    if (passes) expect(t.a.prompts.review![1]).toContain("+// COMMITTED-EDIT");
+  });
+
+  // scenario: the-coder-can-report-a-conflict-with-the-design/code-changed-as-well
+  it.each([
+    ["detaching HEAD", ["checkout", "-q", "--detach"]],
+    ["switching to another branch", ["checkout", "-q", "-b", "coder-elsewhere"]],
+  ])("is ignored when the coder committed a source change after %s", async (_name, leave) => {
+    // The pinned command notes each run that found the committed file.
+    const seen = join(mkdtempSync(join(tmpdir(), "seen-")), "log");
+    const t = await contested({ commands: [{ name: "test", command: `node --test && { test ! -e extra.js || echo seen >> '${seen}'; }` }] });
+    const branch = await sh(t.ws.path, ["symbolic-ref", "HEAD"]);
+    let committed = "";
+    const inner = t.a.coder.adapter.run;
+    let steps = 0;
+    t.a.coder.adapter.run = async (req) => {
+      const result = await inner(req);
+      if (++steps === 2) {
+        await sh(t.ws.path, leave);
+        write(t.ws.path, "extra.js", "// COMMITTED-EDIT\n");
+        await sh(t.ws.path, ["add", "extra.js"]);
+        await sh(t.ws.path, ["commit", "-qm", "coder commit", "--", "extra.js"]);
+        committed = await sh(t.ws.path, ["rev-parse", "HEAD"]);
+      }
+      return result;
+    };
+
+    expect((await t.go(t.a)).status).toBe("done");
+
+    expectIgnored(t);
+    expect(existsSync(seen)).toBe(true);
+    expect(t.a.prompts.review).toHaveLength(2);
+    expect(t.a.prompts.review![1]).toContain("+// COMMITTED-EDIT");
+    // The task carries on, on its own branch; a branch the coder made is left where the coder put it.
+    expect(await sh(t.ws.path, ["symbolic-ref", "HEAD"])).toBe(branch);
+    if (leave.includes("-b")) expect(await sh(t.ws.path, ["rev-parse", "coder-elsewhere"])).toBe(committed);
   });
 });
 

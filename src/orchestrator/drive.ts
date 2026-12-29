@@ -627,6 +627,8 @@ export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock"
       throw new ApprovalRefusedError(`the worktree of run ${runId} changed while it waited, so the answer was not taken; restore it, or approve without --${answer.conflict} to start the task again`);
     }
     const clock = deps.clock ?? (() => new Date());
+    // First, before the answer is traced or saved: if the decision cannot be recorded, the conflict stays open for another try.
+    recordHumanDecision(store, runId, decider, true, clock());
     new EventLog(runFiles(store, runId).events, runId, { factory: FACTORY_VERSION }, clock)
       .append({ type: "gate", gate: "conflict-answer", ok: true, taskId: conflict.taskId, data: { answer: answer.conflict } });
     store.save({
@@ -635,7 +637,6 @@ export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock"
       conflicts: endOpenConflict(run, answer.conflict === "keep-design" ? "kept" : "taken"),
       tasks: run.tasks.map((t) => (t.id === conflict.taskId ? { ...t, status: "pending" as const, attempts: 0 } : t)),
     });
-    recordHumanDecision(store, runId, decider, true, clock());
     return store.resolveHuman(runId);
   }
   if (answer) {
@@ -655,7 +656,12 @@ export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock"
     return run.followUp?.active ? store.load(runId) : store.resolveHuman(runId);
   }
   if (run.judgement) run = store.save({ ...run, judgement: undefined });
-  if (run.conflict) run = store.save({ ...run, conflict: undefined, conflicts: endOpenConflict(run, "restarted") });
+  // A conflict ends here too, so this decision is also recorded before anything is saved.
+  const settlesConflict = run.conflict !== undefined;
+  if (settlesConflict) {
+    recordHumanDecision(store, runId, decider, true, deps.clock?.() ?? new Date());
+    run = store.save({ ...run, conflict: undefined, conflicts: endOpenConflict(run, "restarted") });
+  }
   if (run.followUp?.active) {
     const clock = deps.clock ?? (() => new Date());
     const next = store.save(approveFollowUp(run, clock()));
@@ -675,7 +681,7 @@ export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock"
     deps.out?.("uncommitted changes in the worktree were stashed (git stash list); commit fixes on the run's branch to keep them");
   }
   store.save({ ...run, tasks: run.tasks.map((t) => (t.status === "done" ? t : { ...t, status: "pending" as const, attempts: 0 })) });
-  recordHumanDecision(store, runId, decider, true, deps.clock?.() ?? new Date());
+  if (!settlesConflict) recordHumanDecision(store, runId, decider, true, deps.clock?.() ?? new Date());
   return store.resolveHuman(runId);
 }
 

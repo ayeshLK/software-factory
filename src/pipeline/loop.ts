@@ -760,8 +760,12 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     }
   }
   if (initialRun.judgement?.taskId === id && initialRun.judgement.answer) store.save({ ...store.load(runId), judgement: undefined });
-  // The answer is taken up, or the task starts again: either way nothing is left to answer.
-  if (initialRun.conflict?.taskId === id) store.save({ ...store.load(runId), conflict: undefined });
+  // The answer is taken up, or the task starts again: either way nothing is left to answer. A run cancelled before
+  // then keeps the answer, so that the next resume still has the protected tests and the rest of the review.
+  if (initialRun.conflict?.taskId === id) {
+    signal?.throwIfAborted();
+    store.save({ ...store.load(runId), conflict: undefined });
+  }
   // A task built again from its last commit has none of the earlier corrections.
   if (!saved && initialRun.testChanges?.some((c) => c.taskId === id)) {
     store.save({ ...store.load(runId), testChanges: initialRun.testChanges.filter((c) => c.taskId !== id) });
@@ -901,7 +905,24 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         const prebuilt = preCoded;
         preCoded = undefined;
         const beforeCode = prebuilt?.before ?? await snapshot(ws.path);
+        // A conflict report counts only if the coder committed nothing, so a step that may carry one notes where HEAD is.
+        const design = !merge && !active && reviewed ? plan.design : undefined;
+        const headNow = async () => ({ sha: await git(ws.path, ["rev-parse", "HEAD"]), branch: await git(ws.path, ["rev-parse", "--symbolic-full-name", "HEAD"]) });
+        const headBefore = design ? await headNow() : undefined;
         const coded = prebuilt?.res ?? await step("coder", "code", input.coder, "coder", item.prompts.code([...acceptance].filter(([, c]) => c !== null).map(([p]) => p), codeFeedback, settled()), "workspace-write", attempt);
+
+        // A report that comes with a commit is ignored. The commit goes back to being uncommitted, so that it is checked
+        // and reviewed like any edit. A coder that left its branch is pointed back at it first, index and files as they
+        // are, so that only the branch the step started on is moved.
+        const line = design ? reportedLine(coded.output, design) : undefined;
+        let head = line ? await headNow() : undefined;
+        let committed = head !== undefined && head.sha !== headBefore!.sha;
+        if (head && head.branch !== headBefore!.branch && headBefore!.branch !== "HEAD") {
+          await git(ws.path, ["symbolic-ref", "HEAD", headBefore!.branch]);
+          head = await headNow();
+          committed ||= head.sha !== headBefore!.sha;
+        }
+        if (committed && head!.branch === headBefore!.branch) await git(ws.path, ["reset", "--soft", "-q", headBefore!.sha]);
 
         const imm = checkPlanImmutable(store.load(runId), ws.path);
         gate("spec-immutable", imm.ok, attempt, "the approved plan was modified");
@@ -951,10 +972,9 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         gate("privilege-coder", true, attempt);
 
         // ── CONFLICT: a plan task's coder may answer review comments by quoting the design instead of changing code ──
-        if (!merge && !active && plan.design && reviewed && changedByCoder.every((p) => added.includes(p))) {
-          const line = reportedLine(coded.output, plan.design);
+        if (line && !committed && changedByCoder.every((p) => added.includes(p))) {
           // A departure a person accepted is not contested again.
-          if (line && !conflictsOfTask().some((c) => c.line === line && c.ending === "taken")) contested = { line, comments: reviewed };
+          if (!conflictsOfTask().some((c) => c.line === line && c.ending === "taken")) contested = { line, comments: reviewed! };
         }
 
         // ── PARALLEL: the declared interface, then the tester's tests, onto what the coder wrote ──
