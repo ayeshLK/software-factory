@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.1](https://github.com/ayeshLK/software-factory/compare/v0.14.0...v0.14.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **pipeline:** recognize root-relative missing modules in the red check ([#112](https://github.com/ayeshLK/software-factory/issues/112)) ([dbfb5d2](https://github.com/ayeshLK/software-factory/commit/dbfb5d27f45b9d7c5d7d012f8b84b009fe2accf2))
+
 ## [0.14.0](https://github.com/ayeshLK/software-factory/compare/v0.13.0...v0.14.0) (2026-12-29)
 
 
