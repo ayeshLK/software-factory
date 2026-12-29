@@ -178,6 +178,23 @@ export const RunSchema = z.object({
     answer: z.enum(["code", "test", "both"]).optional(),
     note: z.string().optional(),
   }).optional(),
+  /** A stop that kept the task's uncommitted work, waiting for a person to settle a conflict with the design. */
+  conflict: z.object({
+    taskId: z.string().min(1),
+    line: z.string().min(1),
+    request: z.string(),
+    /** Where the protected tests and counts are saved, relative to the run directory. */
+    file: z.string().min(1).optional(),
+    /** What the worktree looked like when the run stopped. */
+    tree: z.string().min(1).optional(),
+  }).optional(),
+  /** Each reported conflict the reviewer reconsidered. No ending while a person is asked. */
+  conflicts: z.array(z.object({
+    taskId: z.string().min(1),
+    line: z.string().min(1),
+    request: z.string(),
+    ending: z.literal("withdrawn").optional(),
+  })).optional(),
   /** Present once a person has asked to finish the run, which removes its worktrees and local branches. */
   finished: FinishedSchema.optional(),
   tasks: z.array(TaskRecordSchema),

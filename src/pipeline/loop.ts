@@ -40,7 +40,8 @@ import type { PromptKey } from "../prompts/core.js";
 import { builtInPromptSet, type PromptSet } from "../prompts/load.js";
 import { classifyRed, copyTests, freezeTests, installFile, interfaceProblems, testsChangedSince, unsafeTests, type AcceptedTests } from "./parallel.js";
 import { sessionPaths } from "../harness/boundary.js";
-import { comparePrompt } from "./prompts.js";
+import { parseReconsideration, reportedLine } from "./conflict.js";
+import { comparePrompt, reconsiderPrompt } from "./prompts.js";
 import { parseComparison, parseJudgement, parseVerdict, type Fault, type TestFault, type TestRequest } from "./verdict.js";
 import { describeFaults, grounded, revisionOf, treeHash, type SavedTask } from "./judgement.js";
 
@@ -163,6 +164,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   let needsTests = item.testsFirst || item.editTests;
   let testFeedback: string | undefined;
   let codeFeedback: string | undefined;
+  /** The review comments the coder's current input carries. Gone once a failure's feedback replaces them. */
+  let reviewed: string | undefined;
   let lastFailure = "";
   let lastFailureSeq: number | undefined;
 
@@ -436,23 +439,50 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   /** Tests a review asked for that are still not written, carried from one stop to the next. */
   let pendingRequests: TestRequest[] | undefined;
 
+  /** Save what is needed to carry on with the uncommitted work after a stop. Nothing is saved without a place for it. */
+  async function saveWork(run: Run, kind: "judgement" | "conflict", failure: string, note: string, requests: readonly TestRequest[] | undefined): Promise<{ file: string; tree: string } | undefined> {
+    if (!input.evidenceDir) return undefined;
+    const state: SavedTask = { acceptance: [...acceptance], taskStart: [...taskStart], testsReturned, judgeRoundUsed, parallelBuilt, failure, note, ...(requests ? { requests: [...requests] } : {}), ...(lastCoder ? { coder: "text" in lastCoder ? coderReference(coderReportId(run), lastCoder, input.redaction) : lastCoder } : {}) };
+    // Beside the evidence, not in it: this holds whole test files, which exports and archives must not copy.
+    const dir = join(input.evidenceDir, "..", "state");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${id}-${kind}.json`), JSON.stringify(state), { mode: 0o600 });
+    const saved = { file: `state/${id}-${kind}.json`, tree: await treeHash(ws.path) };
+    keepWork = true;
+    return saved;
+  }
+
+  /** Stop for a person to settle a conflict with the design that the reviewer did not withdraw. */
+  async function stopForConflict(line: string, request: string, attempt: number): Promise<never> {
+    const run = store.load(runId);
+    const reason = `task ${id}: the coder reported that a review request contradicts design.md, and the reviewer did not withdraw it.\nDesign line: ${line}\nContested request: ${request}\nAnswer with \`approve ${runId} --keep-design\` or \`approve ${runId} --take-review\`, or \`approve ${runId}\` to start the task again`;
+    const kept = await saveWork(run, "conflict", "", "", pendingRequests);
+    // The work stays for the person even when there is nowhere to save the state.
+    keepWork = true;
+    store.save({
+      ...transition(run, "awaiting_human", clock(), { reason, resumeTo: "building" }),
+      conflict: { taskId: id, line, request, ...kept },
+      conflicts: [...(run.conflicts ?? []), { taskId: id, line, request }],
+    });
+    log.append({ type: "escalated", ok: false, taskId: id, attempt, parent: lastFailureSeq, data: { reason: "a person must settle a conflict with the design" } });
+    throw new StopRun(reason);
+  }
+
+  /** A concern may repeat a conflict's texts word for word, and those stay out of the trace. */
+  function withoutConflictText(concerns: readonly string[]): string[] {
+    const texts = (store.load(runId).conflicts ?? []).flatMap((c) => [c.line, c.request])
+      .filter(Boolean).sort((a, b) => b.length - a.length);
+    return concerns.map((concern) => texts.reduce((out, text) => out.split(text).join("(text of a design conflict)"), concern));
+  }
+
   /** Stop for a person, keeping the uncommitted work and what is needed to carry on with it. */
   async function stopKeepingWork(why: string, fault: Fault, failure: string, note: string, attempt: number, asked?: readonly TestRequest[]): Promise<never> {
     const requests = asked ?? pendingRequests;
     const run = store.load(runId);
     // The explanation is cut, never the commands after it.
     const reason = `task ${id}: ${why.length > 500 ? `${why.slice(0, 500)}...` : why}. Say who is at fault with \`approve ${runId} --fault code|test|both [--note "..."]\`, or \`approve ${runId}\` to start the task again`;
-    let judgement: typeof run.judgement;
-    if (input.evidenceDir) {
-      const state: SavedTask = { acceptance: [...acceptance], taskStart: [...taskStart], testsReturned, judgeRoundUsed, parallelBuilt, failure, note, ...(requests ? { requests: [...requests] } : {}), ...(lastCoder ? { coder: "text" in lastCoder ? coderReference(coderReportId(run), lastCoder, input.redaction) : lastCoder } : {}) };
-      // Beside the evidence, not in it: this holds whole test files, which exports and archives must not copy.
-      const dir = join(input.evidenceDir, "..", "state");
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, `${id}-judgement.json`), JSON.stringify(state), { mode: 0o600 });
-      judgement = { taskId: id, file: `state/${id}-judgement.json`, tree: await treeHash(ws.path), fault };
-      keepWork = true;
-    }
-    store.save({ ...transition(run, "awaiting_human", clock(), { reason, resumeTo: "building" }), ...(judgement ? { judgement } : {}) });
+    const kept = await saveWork(run, "judgement", failure, note, requests);
+    store.save({ ...transition(run, "awaiting_human", clock(), { reason, resumeTo: "building" }), ...(kept ? { judgement: { taskId: id, ...kept, fault } } : {}) });
     log.append({ type: "escalated", ok: false, taskId: id, attempt, parent: lastFailureSeq, data: { reason: "a person must say who is at fault" } });
     throw new StopRun(reason);
   }
@@ -678,6 +708,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     }
   }
   if (initialRun.judgement?.taskId === id && initialRun.judgement.answer) store.save({ ...store.load(runId), judgement: undefined });
+  // A conflict stop that was approved starts the task again, so nothing is left to answer.
+  if (initialRun.conflict?.taskId === id) store.save({ ...store.load(runId), conflict: undefined });
   // A task built again from its last commit has none of the earlier corrections.
   if (!saved && initialRun.testChanges?.some((c) => c.taskId === id)) {
     store.save({ ...store.load(runId), testChanges: initialRun.testChanges.filter((c) => c.taskId !== id) });
@@ -736,6 +768,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       let testsOnly = false;
       /** A person put the fault on the tests alone, so what still fails goes back to the person, not to the coder. */
       let personsTestsOnly = false;
+      /** A conflict with the design that the coder reported in this attempt, for the reviewer to reconsider. */
+      let contested: { line: string; comments: string } | undefined;
       if (testRequest) {
         const byPerson = fixing?.by === "person";
         if (fixing?.by === "person" && !(await tester.adapter.canDenyRead?.())) await stopForTests("the tester cannot be kept from the implementation: make read isolation available before answering with --fault test or both, or commit the tests yourself and approve without --fault. The tests", testRequest, codeFeedback ?? "", attempt);
@@ -849,18 +883,26 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
             restored.length > 0 ? `The acceptance tests are protected and the plan is read-only. Restored: ${restored.join(", ")}. Make the implementation satisfy the tests instead.` : "",
             editedExisting.length > 0 ? `Existing tests are not yours to edit or delete (restored: ${editedExisting.join(", ")}). If the plan removes or changes the behavior one of them checks, put a line "SUPERSEDED: <path>" in your reply and the reviewer will decide; otherwise make it pass.` : "",
           ].filter(Boolean).join("\n");
+          reviewed = undefined;
           gate("privilege-coder", false, attempt, codeFeedback, { tampered: tampered.length, existingTests: editedExisting.length });
           continue;
         }
         signal?.throwIfAborted();
-        if (!coded.ok && !signal?.aborted) { codeFeedback = `The previous attempt failed: ${coded.error}`; gate("coder-step", false, attempt, "the coder step failed", undefined, coded.error ?? "step failed"); continue; }
+        if (!coded.ok && !signal?.aborted) { codeFeedback = `The previous attempt failed: ${coded.error}`; reviewed = undefined; gate("coder-step", false, attempt, "the coder step failed", undefined, coded.error ?? "step failed"); continue; }
         gate("privilege-coder", true, attempt);
+
+        // ── CONFLICT: a plan task's coder may answer review comments by quoting the design instead of changing code ──
+        if (!merge && !active && plan.design && reviewed && changedByCoder.every((p) => added.includes(p))) {
+          const line = reportedLine(coded.output, plan.design);
+          if (line) contested = { line, comments: reviewed };
+        }
 
         // ── PARALLEL: the declared interface, then the tester's tests, onto what the coder wrote ──
         if (parallelBuilt && item.interface?.length) {
           const missing = interfaceProblems(ws.path, item.interface);
           if (!gate("interface", missing.length === 0, attempt, missing.join("; "))) {
             codeFeedback = `The code does not match the declared interface: ${missing.join("; ")}`;
+            reviewed = undefined;
             continue;
           }
         }
@@ -873,6 +915,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           needsTests = false;
           testFeedback = undefined;
           codeFeedback = undefined;
+          reviewed = undefined;
         }
 
         // ── SUPERSEDE: the coder may name existing tests the plan makes obsolete; the tester decides, never the coder ──
@@ -913,6 +956,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       // Claims only here: when the commands fail, the failing output is the evidence, not a second "unverified" gate.
       const trace = await traceTests(claims);
       codeFeedback = [...evaluation.problems, ...trace.problems, failureFeedback(results)].filter(Boolean).join("\n\n");
+      reviewed = undefined;
       const failingCommands = results.filter((r) => !r.ok).length;
       const verificationReason = `${failingCommands} of ${results.length} pinned commands failed${evaluation.problems.length > 0 ? `, ${evaluation.problems.length} verification problems` : ""}`;
       gate("verification", evaluation.ok, attempt, verificationReason, { failing: failingCommands }, codeFeedback);
@@ -937,11 +981,28 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         throw new StopRun(reason);
       }
       const beforeReview = merge ? await merge.snapshot() : await snapshot(ws.path);
-      const rev = await step("reviewer", "review", input.reviewer, "reviewer.review", item.prompts.review(diff), registry.privilegeFor("reviewer", "review"), attempt);
+      const reviewInput = item.prompts.review(diff);
+      const rev = await step("reviewer", contested ? "reconsider" : "review", input.reviewer, contested ? "reviewer.reconsider" : "reviewer.review",
+        contested ? reconsiderPrompt(reviewInput, contested.line, contested.comments) : reviewInput, registry.privilegeFor("reviewer", "review"), attempt);
       const reviewWrites = findViolations(noWrites, changedBetween(beforeReview, merge ? await merge.snapshot() : await snapshot(ws.path)), rules);
       if (!merge && reviewWrites.length > 0) await revertPaths(ws, reviewWrites.map((v) => v.path), "index"); // back to the state that was reviewed
       signal?.throwIfAborted();
-      const verdict = rev.ok && reviewWrites.length === 0 ? parseVerdict(rev.output) : undefined;
+      const usable = rev.ok && reviewWrites.length === 0;
+      let verdict: ReturnType<typeof parseVerdict> | undefined;
+      if (contested) {
+        const reply = usable ? parseReconsideration(rev.output) : undefined;
+        const answer = reply?.conflict ?? "unusable";
+        const request = reply?.conflict === "insisted" ? reply.request : contested.comments;
+        gate("conflict", true, attempt, "", { answer });
+        if (input.evidenceDir) {
+          mkdirSync(input.evidenceDir, { recursive: true });
+          writeFileSync(join(input.evidenceDir, `${id}-${attempt}-conflict.txt`), `answer: ${answer}\nline: ${contested.line}\nrequest: ${request}\n\nreply:\n${rev.ok ? rev.output : rev.error ?? "step failed"}\n`);
+        }
+        if (reply?.conflict !== "withdrawn") await stopForConflict(contested.line, request, attempt);
+        const current = store.load(runId);
+        store.save({ ...current, conflicts: [...(current.conflicts ?? []), { taskId: id, line: contested.line, request, ending: "withdrawn" }] });
+        verdict = reply;
+      } else if (usable) verdict = parseVerdict(rev.output);
       if (!verdict || typeof verdict === "string") {
         const why = !rev.ok ? rev.error : reviewWrites.length > 0 ? "the review step changed files" : String(verdict);
         codeFeedback = undefined;
@@ -973,6 +1034,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           continue;
         }
         codeFeedback = grounded.length > 0 && !comments ? undefined : `REVIEWER FEEDBACK:\n${comments || "(no comments)"}`;
+        reviewed = codeFeedback && comments.trim() ? comments : undefined; // nothing was asked, so nothing can be contested
         // With no coder step, what is left to fix is the tester's; a request alone is handled by the tester's copy.
         if (item.skipCoder && testRequest && comments.trim()) deferredComments = codeFeedback;
         if (item.skipCoder && !merge && !testRequest) {
@@ -983,7 +1045,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       }
 
       signal?.throwIfAborted();
-      const commit = await item.onSuccess({ attempts: attempt, concerns: [...verdict.concerns, ...ownConcerns] });
+      const commit = await item.onSuccess({ attempts: attempt, concerns: [...withoutConflictText(verdict.concerns), ...ownConcerns] });
       finished = true;
       if (lastCoder) {
         const run = store.load(runId);
