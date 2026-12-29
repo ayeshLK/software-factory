@@ -15,7 +15,7 @@
 
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, posix, sep, isAbsolute, relative } from "node:path";
+import { basename, dirname, join, posix, sep, isAbsolute, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { isTestFile, snapshot, type PathRules } from "../roles/privilege.js";
 import type { InterfaceEntry } from "../planning/tasks.js";
@@ -83,14 +83,15 @@ const sameFile = (missing: FilePath, declared: FilePath, suffix: boolean) =>
   && (missing.ext === "" || missing.ext === declared.ext || (COMPILED_FROM[declared.ext] ?? []).includes(missing.ext));
 
 /**
- * Vitest's report of a failed import: an `Error:` line and, right under it, the code frame's line naming the importing
- * file from the project root. Node's own report of the same words carries `[ERR_MODULE_NOT_FOUND]` and a stack instead.
+ * Vitest's report of a failed import: an `Error:` line and, right under it, a code frame's line naming a file from the
+ * project root, after the function's name where it has one. The file may be the caller of the one that imported.
+ * Node's own report of the same words carries `[ERR_MODULE_NOT_FOUND]` and a stack instead.
  */
 const VITEST_REPORT = /^Error: Cannot find module '[^'\r\n]+' imported from (["']?)([^\r\n]+?)\1\r?\n ❯ ([^\r\n]+?):\d+:\d+\r?(?:\n|$)/;
 
 /**
- * Whether a match is such a report, about an importing file whose real path is in the export. Only there may an absolute
- * path be one from the project root; anywhere else it may be a path on disk. The file's contents are never read.
+ * Whether a match is such a report, with both the importing file and the framed one really in the export. Only there may
+ * an absolute path be one from the project root; anywhere else it may be a path on disk. No file's contents are read.
  */
 function reportedByVitest(match: RegExpMatchArray, output: string, root?: string): boolean {
   if (!root || !match[0].startsWith("Cannot find module '")) return false;
@@ -99,9 +100,10 @@ function reportedByVitest(match: RegExpMatchArray, output: string, root?: string
   const importer = report?.[2];
   if (!importer || !isAbsolute(importer)) return false;
   const realRoot = safeRealpath(root);
-  const real = safeRealpath(importer);
-  if (!realRoot || !real || !real.startsWith(`${realRoot}${sep}`)) return false;
-  return relative(realRoot, real).split(sep).join("/") === report[3];
+  if (!realRoot) return false;
+  const inCopy = (file: string) => !!safeRealpath(file)?.startsWith(`${realRoot}${sep}`);
+  // The function's name and the path may both hold spaces, so each ending of the line is tried as the path.
+  return inCopy(importer) && report[3]!.split(" ").some((_, i, words) => inCopy(resolve(realRoot, words.slice(i).join(" "))));
 }
 
 /**

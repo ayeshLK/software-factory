@@ -638,7 +638,18 @@ describe("a module reported by its path from the project root", () => {
     expect(kind("/@fs/src/slug.js", [{ path: "@fs/src/slug.ts", exports: ["slugify"] }])).toBe("environment");
   });
 
-  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/another-runners-message
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/declared-path-reported-from-the-root
+  it("counts an import made by a helper, framed at the helper or at the test that called it", () => {
+    const copy = folder();
+    writeFileSync(join(copy, "test/helper.ts"), "");
+    const error = `Error: Cannot find module '/src/slug.js' imported from ${copy}/test/helper.ts\n`;
+    for (const frame of [" \u276f load test/helper.ts:2:3", " \u276f test/a.test.ts:3:27", " \u276f Object.load test/helper.ts:2:3"]) {
+      expect(classifyRed(failedRun(`${error}${frame}\n`), ID, copy).kind, frame).toBe("red");
+    }
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/another-runner-s-message
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/node-s-own-report
   it("stops for a person when anything but Vitest's report names the path", () => {
     const copy = folder();
     const from = `${copy}/test/a.test.ts`;
@@ -666,6 +677,7 @@ describe("a module reported by its path from the project root", () => {
       report("/src/slug.js", `${copy}/test/missing.test.ts`, "test/missing.test.ts"),
       report("/src/slug.js", `"${copy}/test/a.test.ts`),
       report("/src/slug.js", `${copy}/test/a.test.ts`, "test/other.test.ts"),
+      report("/src/slug.js", `${copy}/test/a.test.ts`, `${outside}/test/a.test.ts`),
     ]) {
       expect(classifyRed(failedRun(output), ID, copy).kind, output).toBe("environment");
     }

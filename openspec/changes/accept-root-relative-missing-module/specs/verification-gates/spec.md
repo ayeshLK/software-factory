@@ -7,7 +7,7 @@ The red check SHALL count a missing module reported by an absolute path outside 
 
 #### Scenario: Declared path reported from the root
 - **GIVEN** the interface declares `src/slug.ts`
-- **WHEN** Vitest prints `Error: Cannot find module '/src/slug.js' imported from <file>` and, under it, the code-frame line naming that file from the project root, where the file's real path is inside the copy
+- **WHEN** Vitest prints `Error: Cannot find module '/src/slug.js' imported from <file>` and, under it, a code-frame line naming a file from the project root, where the real paths of both files are inside the copy
 - **THEN** the failure counts as a good red
 
 #### Scenario: Path without an extension
