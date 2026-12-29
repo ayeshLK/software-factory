@@ -89,7 +89,7 @@ const IMPORTED_FROM = /^ imported from (["']?)([^\r\n]+?)\1\r?(?:\n|$)/;
  * strings are matched too, without a capture, so that the scan steps over them and import-shaped text inside them is
  * never read as an import.
  */
-const RELATIVE_IMPORT = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|(?<!\.\.)\.(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*(?:from|import)\b|(?<![\w$#])(?<!(?<!\.\.)\.\s*)(?:from|import)\s*(["'])(\.{1,2}\/[^"'\r\n]*)\1|(?<![\w$#])(?<!(?<!\.\.)\.\s*)import\s*\(\s*(["'])(\.{1,2}\/[^"'\r\n]*)\3(?=\s*[,)])|"(?:\\[\s\S]|[^"\\\r\n])*"|'(?:\\[\s\S]|[^'\\\r\n])*'|`(?:\\[\s\S]|[^`\\])*`/g;
+const RELATIVE_IMPORT = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|(?<!\.\.)\.(?:\s|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/|\/\/[^\n]*\n)*(?:from|import)\b|(?<![\w$#])(?<!(?<!\.\.)\.\s*)(?:from|import)\s*(["'])(\.{1,2}\/[^"'\r\n]*)\1|(?<![\w$#])(?<!(?<!\.\.)\.\s*)import\s*\(\s*(["'])(\.{1,2}\/[^"'\r\n]*)\3(?=\s*[,)])|"(?:\\[\s\S]|[^"\\\r\n])*"|'(?:\\[\s\S]|[^'\\\r\n])*'|`(?:\\[\s\S]|[^`\\])*`/g;
 
 /**
  * The files, as paths from the export's root, that the relative imports of the importing file lead to. None when the

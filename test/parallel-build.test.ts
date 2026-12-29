@@ -652,6 +652,15 @@ describe("matching a root-relative missing module to the declared interface", ()
   });
 
   // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/path-on-disk-that-equals-a-declared-path
+  it("reads comment marks repeated after a dot without backtracking", () => {
+    // A pattern that lets one comment run into the next takes exponential time here: minutes, not milliseconds.
+    const root = copyWith({ "test/a.test.ts": `await import("/src/slug.js");\n./*${"*//*".repeat(32)}*/x\n` });
+    const started = Date.now();
+    expect(classifyRed(failedRun(missingModule("/src/slug.js", `${root}/test/a.test.ts`)), SLUG, root).kind).toBe("environment");
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/path-on-disk-that-equals-a-declared-path
   it("stops for a person when the only real import is absolute and relative syntax appears only in a comment or a string", () => {
     const root = copyWith({
       "test/a.test.ts": `// await import("../src/slug.js");\nconst note = "import('../src/slug.js')";\nawait import("/src/slug.js");\n`,
