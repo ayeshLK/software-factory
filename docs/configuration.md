@@ -358,7 +358,7 @@ software-factory prompts show reviewer.review --harness codex
 | User | `~/.software-factory/prompts` (`$SOFTWARE_FACTORY_HOME/prompts` when set) |
 | Project | `.software-factory/prompts` (set with `risk.promptDir`) |
 
-A file is named after the prompt it adds to: `planner.openspec.md`, `planner.builtin.md`, `coder.md`, `tester.verify.md`, `reviewer.review.md`, `reviewer.triage.md`, `publisher.md`. A project that still has `reviewer.verify.md` keeps it working as `tester.verify.md`, unless a file under the new name exists. Add `.claude` or `.codex` before `.md` for a variant that applies only when the role runs on that harness (`coder.codex.md`); with no variant, the plain file applies. A file with any other name is rejected, so a typo is not silently ignored.
+A file is named after the prompt it adds to: `planner.openspec.md`, `planner.builtin.md`, `coder.md`, `tester.verify.md`, `reviewer.review.md`, `reviewer.reconsider.md`, `reviewer.triage.md`, `publisher.md`. A project that still has `reviewer.verify.md` keeps it working as `tester.verify.md`, unless a file under the new name exists. Add `.claude` or `.codex` before `.md` for a variant that applies only when the role runs on that harness (`coder.codex.md`); with no variant, the plain file applies. A file with any other name is rejected, so a typo is not silently ignored.
 
 Files are markdown. By default they are appended to the built-in role guidance, user files first and project files last, so the project has the last word. Changes to project prompt files raise the computed risk to at least high.
 
