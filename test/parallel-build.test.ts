@@ -15,7 +15,7 @@
 
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { claudeDenyReadArgs, codexHome, writeCodexProfile } from "../src/harness/boundary.js";
 import { changeDir } from "../src/planning/planner.js";
 import { ClaudeAdapter } from "../src/harness/claude.js";
@@ -577,6 +577,157 @@ describe("telling red from a broken environment", () => {
   });
 });
 
+describe("a module reported by its path from the project root", () => {
+  const ID = [{ path: "src/slug.ts", exports: ["slugify"] }];
+  const made: string[] = [];
+  const folder = (): string => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "root-relative-")));
+    made.push(dir);
+    mkdirSync(join(dir, "test"), { recursive: true });
+    writeFileSync(join(dir, "test/a.test.ts"), "");
+    return dir;
+  };
+  afterEach(() => {
+    for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+  /** What Vitest 5.1.2 prints for a failed import, as captured from a real run. */
+  const report = (file: string, importer: string, frame = "test/a.test.ts") =>
+    `Error: Cannot find module '${file}' imported from ${importer}\n \u276f ${frame}:2:27\n      1| import { it } from "vitest";\n`;
+  const kind = (file: string, entries = ID) => {
+    const copy = folder();
+    return classifyRed(failedRun(report(file, `${copy}/test/a.test.ts`)), entries, copy).kind;
+  };
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/declared-path-reported-from-the-root
+  it("counts a declared path as red, with .js standing for .ts", () => {
+    expect(kind("/src/slug.js")).toBe("red");
+    expect(kind("/src/slug.ts")).toBe("red");
+    expect(kind("/test/support/global-setup.js", [{ path: "test/support/global-setup.ts", exports: ["setup"] }])).toBe("red");
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/declared-path-reported-from-the-root
+  it("reads the report when it is colored", () => {
+    const copy = folder();
+    const output = `\u001b[31m\u001b[1mError\u001b[22m: Cannot find module '/src/slug.js' imported from ${copy}/test/a.test.ts\u001b[39m\n`
+      + `\u001b[36m \u001b[2m\u276f\u001b[22m test/a.test.ts:\u001b[2m2:27\u001b[22m\u001b[39m\n`;
+    expect(classifyRed(failedRun(output), ID, copy).kind).toBe("red");
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/path-without-an-extension
+  it("counts a declared path written without an extension as red", () => {
+    expect(kind("/src/slug")).toBe("red");
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/path-not-declared
+  it("stops for a person when the path is not a declared one", () => {
+    expect(kind("/src/other.js")).toBe("environment");
+    expect(kind("/src/slug.py")).toBe("environment");
+    expect(kind("/slug.js")).toBe("environment");
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/path-on-disk-that-ends-in-a-declared-path
+  it("stops for a person when a path only ends in a declared path", () => {
+    for (const file of ["/home/me/other/src/slug.js", "//src/slug.js", "/src\\slug.js", "/other/../src/slug.js", "/./src/slug.js"]) {
+      expect(kind(file), file).toBe("environment");
+    }
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/file-served-from-outside-the-project-root
+  it("stops for a person when the path is a file served from outside the project root", () => {
+    expect(kind("/@fs/src/slug.js")).toBe("environment");
+    expect(kind("/@fs/src/slug.js", [{ path: "@fs/src/slug.ts", exports: ["slugify"] }])).toBe("environment");
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/declared-path-reported-from-the-root
+  it("counts an import made by a helper, framed at the helper or at the test that called it", () => {
+    const copy = folder();
+    writeFileSync(join(copy, "test/helper.ts"), "");
+    const error = `Error: Cannot find module '/src/slug.js' imported from ${copy}/test/helper.ts\n`;
+    for (const frame of [" \u276f load test/helper.ts:2:3", " \u276f test/a.test.ts:3:27", " \u276f Object.load test/helper.ts:2:3"]) {
+      expect(classifyRed(failedRun(`${error}${frame}\n`), ID, copy).kind, frame).toBe("red");
+    }
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/declared-path-reported-from-the-root
+  it("reads a frame whose path holds a space, with or without a function's name", () => {
+    const copy = folder();
+    write(copy, "my tests/helper.ts", "");
+    const error = `Error: Cannot find module '/src/slug.js' imported from ${copy}/my tests/helper.ts\n`;
+    for (const frame of ["my tests/helper.ts", "load my tests/helper.ts"]) {
+      expect(classifyRed(failedRun(`${error} \u276f ${frame}:2:3\n`), ID, copy).kind, frame).toBe("red");
+    }
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/importing-file-outside-the-copy
+  it("stops for a person rather than read part of a framed path as another file", () => {
+    const copy = folder();
+    const outside = folder();
+    write(outside, "test/a.test.ts", "");
+    // The whole frame is a file that links out of the copy; its last word alone names a file inside it.
+    mkdirSync(join(copy, "old test"), { recursive: true });
+    symlinkSync(join(outside, "test/a.test.ts"), join(copy, "old test/a.ts"));
+    write(copy, "test/a.ts", "");
+    for (const frame of ["old test/a.ts", "a b test/a.test.ts", "load old test/a.test.ts"]) {
+      expect(classifyRed(failedRun(report("/src/slug.js", `${copy}/test/a.test.ts`, frame)), ID, copy).kind, frame).toBe("environment");
+    }
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/importing-file-outside-the-copy
+  it("drops no function name when the whole framed path is a broken link, or is under one, or is not a file", () => {
+    const copy = folder();
+    write(copy, "test/a.ts", "");
+    mkdirSync(join(copy, "old test"), { recursive: true });
+    symlinkSync(join(copy, "gone.ts"), join(copy, "old test/a.ts"));
+    symlinkSync(join(copy, "gone"), join(copy, "older test"));
+    mkdirSync(join(copy, "the test/a.ts"), { recursive: true });
+    for (const frame of ["old test/a.ts", "older test/a.ts", "the test/a.ts"]) {
+      expect(classifyRed(failedRun(report("/src/slug.js", `${copy}/test/a.test.ts`, frame)), ID, copy).kind, frame).toBe("environment");
+    }
+    expect(classifyRed(failedRun(report("/src/slug.js", `${copy}/test`, "test/a.ts")), ID, copy).kind).toBe("environment");
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/another-runner-s-message
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/node-s-own-report
+  it("stops for a person when anything but Vitest's report names the path", () => {
+    const copy = folder();
+    const from = `${copy}/test/a.test.ts`;
+    for (const output of [
+      `Could not resolve "/src/slug.js"`,
+      `Failed to resolve import "/src/slug.js" from "test/a.test.ts"`,
+      `Cannot find package '/src/slug.js' imported from ${from}`,
+      `Cannot find module '/src/slug.js' from 'test/a.test.js'`,
+      `Error: Cannot find module '/src/slug.js' imported from ${from}`,
+      `Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/src/slug.js' imported from ${from}\n    at finalizeResolution (node:internal/modules/esm/resolve:275:11)\n`,
+    ]) {
+      expect(classifyRed(failedRun(output), ID, copy).kind, output).toBe("environment");
+    }
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/importing-file-outside-the-copy
+  it("stops for a person when the whole importer path does not resolve to the framed file in the copy", () => {
+    const copy = folder();
+    const outside = folder();
+    symlinkSync(join(outside, "test/a.test.ts"), join(copy, "test/linked.test.ts"));
+    for (const output of [
+      report("/src/slug.js", `${outside}/test/a.test.ts`),
+      report("/src/slug.js", `${copy}/../${basename(outside)}/test/a.test.ts`),
+      report("/src/slug.js", `${copy}/test/linked.test.ts`, "test/linked.test.ts"),
+      report("/src/slug.js", `${copy}/test/missing.test.ts`, "test/missing.test.ts"),
+      report("/src/slug.js", `"${copy}/test/a.test.ts`),
+      report("/src/slug.js", `${copy}/test/a.test.ts`, "test/other.test.ts"),
+      report("/src/slug.js", `${copy}/test/a.test.ts`, `${outside}/test/a.test.ts`),
+    ]) {
+      expect(classifyRed(failedRun(output), ID, copy).kind, output).toBe("environment");
+    }
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/no-exported-copy
+  it("stops for a person when there is no exported copy to run in", () => {
+    const copy = folder();
+    expect(classifyRed(failedRun(report("/src/slug.js", `${copy}/test/a.test.ts`)), ID).kind).toBe("environment");
+  });
+});
+
 describe("the read boundary given to each harness", () => {
   it("gives Claude Code a deny rule for its file tools and a sandbox rule for the commands it starts", () => {
     const args = claudeDenyReadArgs(["/data/testers/x"]);
@@ -630,3 +781,7 @@ describe("dependencies linked into the tester's copy", () => {
     removeTree(dest);
   });
 });
+
+function failedRun(output: string) {
+  return [{ ok: false, name: "test", output, exitCode: 1, timedOut: false }];
+}

@@ -14,8 +14,9 @@
 
 
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, posix, sep } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync, statSync } from "node:fs";
+import { basename, dirname, join, posix, sep, isAbsolute, resolve } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { isTestFile, snapshot, type PathRules } from "../roles/privilege.js";
 import type { InterfaceEntry } from "../planning/tasks.js";
 import type { CommandResult } from "../verify/commands.js";
@@ -82,22 +83,65 @@ const sameFile = (missing: FilePath, declared: FilePath, suffix: boolean) =>
   && (missing.ext === "" || missing.ext === declared.ext || (COMPILED_FROM[declared.ext] ?? []).includes(missing.ext));
 
 /**
- * A missing module is expected only when it points at a file the declared interface creates: a relative import that
- * ends in the declared path, an absolute path inside the export that is the declared path, or a Python dotted module
- * that is. A bare package name is never one, so creating the declared file would not make it resolve.
+ * Vitest's report of a failed import: an `Error:` line and, right under it, a code frame's line naming a file from the
+ * project root, after the function's name where it has one. The file may be the caller of the one that imported.
+ * Node's own report of the same words carries `[ERR_MODULE_NOT_FOUND]` and a stack instead.
  */
-function namesDeclaredFile(missing: string, python: boolean, entries: readonly InterfaceEntry[], root?: string): boolean {
+const VITEST_REPORT = /^Error: Cannot find module '[^'\r\n]+' imported from (["']?)([^\r\n]+?)\1\r?\n ❯ ([^\r\n]+?):\d+:\d+\r?(?:\n|$)/;
+
+/** Whether nothing at all is at a path: not a broken link there or on the way to it, nor a path that cannot be read. */
+function absent(file: string): boolean {
+  try {
+    lstatSync(file);
+    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
+    return safeRealpath(dirname(file)) ? true : absent(dirname(file));
+  }
+}
+
+/**
+ * Whether a match is such a report, with both the importing file and the framed one really in the export. Only there may
+ * an absolute path be one from the project root; anywhere else it may be a path on disk. No file's contents are read.
+ */
+function reportedByVitest(match: RegExpMatchArray, output: string, root?: string): boolean {
+  if (!root || !match[0].startsWith("Cannot find module '")) return false;
+  const from = output.lastIndexOf("\n", match.index!) + 1;
+  const report = VITEST_REPORT.exec(stripVTControlCharacters(output.slice(from, from + 8192)));
+  const importer = report?.[2];
+  if (!importer || !isAbsolute(importer)) return false;
+  const realRoot = safeRealpath(root);
+  if (!realRoot) return false;
+  const inCopy = (file: string) => {
+    const real = safeRealpath(file);
+    return !!real && real.startsWith(`${realRoot}${sep}`) && statSync(real).isFile();
+  };
+  // The frame is a path, or a function's name and a path. The whole of it is read as the path unless nothing is there,
+  // so a path with spaces is never cut down to another file. Only then is one leading name without a separator dropped.
+  const path = absent(resolve(realRoot, report[3]!)) ? /^[^ /\\]+ (.+)$/.exec(report[3]!)?.[1] : report[3]!;
+  return inCopy(importer) && !!path && inCopy(resolve(realRoot, path));
+}
+
+/**
+ * A missing module is expected only when it points at a file the declared interface creates: a relative import that
+ * ends in the declared path, an absolute path inside the export or from the project root that is the declared path, or
+ * a Python dotted module that is. A bare package name is never one, so creating the declared file would not make it
+ * resolve.
+ */
+function namesDeclaredFile(missing: string, python: boolean, entries: readonly InterfaceEntry[], root?: string, fromProject = false): boolean {
   if (python) {
     const wanted = split(missing.replace(/\./g, "/"));
     return entries.some(({ path }) => sameFile({ ...wanted, ext: "" }, split(path), true));
   }
   if (!/^(\.{1,2}\/|\/)/.test(missing)) return false;
   if (missing.startsWith("/")) {
-    // Node's ES module loader names the file by its absolute path. Inside the export it is a path from the export's root;
-    // anywhere else it is some other file and says nothing about the declared one.
+    // Node's ES module loader names the file by its absolute path, which inside the export is a path from its root.
+    // Vitest names a dynamic import by its path from the project root, such as /src/slug.js, so in its message another
+    // absolute path counts, but only when the whole of it, less the leading "/", is a declared one, compared as it was reported: tidying
+    // it first would let a path with a "\\" or ".." stand for a declared one. A path under /@fs/ is a file on disk.
     const inside = [root, root && safeRealpath(root)].filter((r): r is string => !!r).find((r) => missing.startsWith(`${r}/`));
-    if (!inside) return false;
-    const fromRoot = split(missing.slice(inside.length).replace(/^\/+/, ""));
+    if (!inside && (!fromProject || missing.startsWith("/@fs/") || missing.includes("\\") || posix.normalize(missing) !== missing)) return false;
+    const fromRoot = split(inside ? missing.slice(inside.length).replace(/^\/+/, "") : missing.slice(1));
     return entries.some(({ path }) => sameFile(fromRoot, split(path), false));
   }
   const wanted = split(missing.replace(/^(\.{1,2}\/)+/, ""));
@@ -126,7 +170,7 @@ export function classifyRed(results: readonly Pick<CommandResult, "ok" | "output
     for (const { re, python } of MISSING_MODULE) {
       for (const match of result.output.matchAll(re)) {
         const missing = match[1]!;
-        if (!namesDeclaredFile(missing, python === true, entries, root)) {
+        if (!namesDeclaredFile(missing, python === true, entries, root, reportedByVitest(match, result.output, root))) {
           return { kind: "environment", reason: `${result.name} needs ${safeName(missing)}, which the task's interface does not create`, detail: lastLine(result.output) };
         }
       }
