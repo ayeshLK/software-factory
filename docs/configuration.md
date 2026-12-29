@@ -189,6 +189,8 @@ Either flag renews the task's retries. With `--keep-design` and no other change 
 
 Your decision holds for the rest of the task, also if it is started again: its coder, reviewer and judge are told the line and the decision, and the accepted change when you took the review. If a reviewer insists on a line you kept, the request is dropped without a stop.
 
+The run's pull request lists each reconsidered conflict under `### Conflicts with the design`: the task, the design line, the contested request (the reviewer's, or else the comments the coder answered) and how it ended (withdrawn by the reviewer, design kept, review taken, or task started again). The line and the request are fenced, so they neither render nor mention anyone, and each is cut to 500 characters. A conflict does not change the risk level by itself.
+
 #### What the coder said last
 
 When a task, a follow-up round or a follow-up base merge stops for you, for any reason but a budget, the factory keeps the reply of its last coder step, or the step's error when it failed. The stop message and `status <run>` show it under a label that says whose words they are and names the file, `evidence/<task>-coder-last.txt` in the run directory (`<task>` is the task id, `follow-up` or `follow-up-merge`). A reply is the coder's own claim: the factory does not check it. The first 1,500 characters are shown; the file holds the rest. A follow-up round also keeps the step when its push then stops for you, and `watch` prints a stop it drives a follow-up into. `resume --no-prompt` names the file but leaves the text out, since its output may be saved.

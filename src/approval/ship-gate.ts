@@ -139,7 +139,7 @@ export async function shipGate(input: {
   const lastPushedCommit = await git(ws.path, ["rev-parse", `refs/heads/${ws.branch}`]);
   const result = await ship(
     ws,
-    { plan, text: { ...drafted.text, note: drafted.note }, tasks: run.tasks.map((t) => ({ id: t.id, description: plan.tasks.find((p) => p.id === t.id)?.description ?? t.id, status: t.status })), verification: results.map((r) => ({ name: r.name, ok: r.ok })), effectiveRisk: effective.level, riskReasons, ...(run.testChanges?.length ? { testChanges: run.testChanges } : {}) },
+    { plan, text: { ...drafted.text, note: drafted.note }, tasks: run.tasks.map((t) => ({ id: t.id, description: plan.tasks.find((p) => p.id === t.id)?.description ?? t.id, status: t.status })), verification: results.map((r) => ({ name: r.name, ok: r.ok })), effectiveRisk: effective.level, riskReasons, ...(run.testChanges?.length ? { testChanges: run.testChanges } : {}), ...(run.conflicts?.length ? { conflicts: run.conflicts } : {}) },
     input.client,
   );
   if (result.status === "pr_opened") {
