@@ -964,7 +964,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         const comments = routed ? verdict.comments : full;
         if (grounded.length > 0) {
           if (testsReturned) await stopForTests("the reviewer asked for tests again after the tester revised them", grounded, comments, attempt);
-          if (!(await tester.adapter.canDenyRead?.())) await stopForTests("the tester cannot be kept from the implementation: make read isolation available before answering with --fault test or both, or commit the tests yourself and approve without --fault. The requested tests", grounded, comments, attempt);
+          if (!(await tester.adapter.canDenyRead?.())) await stopForTests("the tester cannot be kept from the implementation: make read isolation available before answering with --fault test or both. The requested tests", grounded, comments, attempt);
           testRequest = grounded;
           testFeedback = undefined; // the returning tester gets the requests, never the review's comments
         } else if (routed && !comments.trim()) {
