@@ -82,12 +82,22 @@ const sameFile = (missing: FilePath, declared: FilePath, suffix: boolean) =>
   && (missing.ext === "" || missing.ext === declared.ext || (COMPILED_FROM[declared.ext] ?? []).includes(missing.ext));
 
 /**
+ * Whether a match is Vitest's `Cannot find module '<path>' imported from <file>` with the file in the export. Only there
+ * may an absolute path be one from the project root; in another runner's or bundler's message it may be a path on disk.
+ */
+function importedInCopy(match: RegExpMatchArray, output: string, root?: string): boolean {
+  if (!match[0].startsWith("Cannot find module ")) return false;
+  const after = output.slice(match.index! + match[0].length);
+  return [root, root && safeRealpath(root)].some((r) => !!r && ["", "'", '"'].some((quote) => after.startsWith(` imported from ${quote}${r}/`)));
+}
+
+/**
  * A missing module is expected only when it points at a file the declared interface creates: a relative import that
  * ends in the declared path, an absolute path inside the export or from the project root that is the declared path, or
  * a Python dotted module that is. A bare package name is never one, so creating the declared file would not make it
  * resolve.
  */
-function namesDeclaredFile(missing: string, python: boolean, entries: readonly InterfaceEntry[], root?: string): boolean {
+function namesDeclaredFile(missing: string, python: boolean, entries: readonly InterfaceEntry[], root?: string, fromProject = false): boolean {
   if (python) {
     const wanted = split(missing.replace(/\./g, "/"));
     return entries.some(({ path }) => sameFile({ ...wanted, ext: "" }, split(path), true));
@@ -95,12 +105,11 @@ function namesDeclaredFile(missing: string, python: boolean, entries: readonly I
   if (!/^(\.{1,2}\/|\/)/.test(missing)) return false;
   if (missing.startsWith("/")) {
     // Node's ES module loader names the file by its absolute path, which inside the export is a path from its root.
-    // Vitest names a dynamic import by its path from the project root, such as /src/slug.js, so any other absolute path
-    // counts only when the whole of it, less the leading "/", is a declared one, compared as it was reported: tidying
+    // Vitest names a dynamic import by its path from the project root, such as /src/slug.js, so in its message another
+    // absolute path counts, but only when the whole of it, less the leading "/", is a declared one, compared as it was reported: tidying
     // it first would let a path with a "\\" or ".." stand for a declared one. A path under /@fs/ is a file on disk.
     const inside = [root, root && safeRealpath(root)].filter((r): r is string => !!r).find((r) => missing.startsWith(`${r}/`));
-    if (!root) return false;
-    if (!inside && (missing.startsWith("/@fs/") || missing.includes("\\") || posix.normalize(missing) !== missing)) return false;
+    if (!inside && (!fromProject || missing.startsWith("/@fs/") || missing.includes("\\") || posix.normalize(missing) !== missing)) return false;
     const fromRoot = split(inside ? missing.slice(inside.length).replace(/^\/+/, "") : missing.slice(1));
     return entries.some(({ path }) => sameFile(fromRoot, split(path), false));
   }
@@ -130,7 +139,7 @@ export function classifyRed(results: readonly Pick<CommandResult, "ok" | "output
     for (const { re, python } of MISSING_MODULE) {
       for (const match of result.output.matchAll(re)) {
         const missing = match[1]!;
-        if (!namesDeclaredFile(missing, python === true, entries, root)) {
+        if (!namesDeclaredFile(missing, python === true, entries, root, importedInCopy(match, result.output, root))) {
           return { kind: "environment", reason: `${result.name} needs ${safeName(missing)}, which the task's interface does not create`, detail: lastLine(result.output) };
         }
       }

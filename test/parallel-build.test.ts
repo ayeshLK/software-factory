@@ -617,6 +617,25 @@ describe("a module reported by its path from the project root", () => {
     expect(kind("/@fs/src/slug.js", [{ path: "@fs/src/slug.ts", exports: ["slugify"] }])).toBe("environment");
   });
 
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/another-runners-message
+  it("stops for a person when another kind of message reports the path", () => {
+    for (const output of [
+      `Could not resolve "/src/slug.js"`,
+      `Failed to resolve import "/src/slug.js" from "test/a.test.ts"`,
+      `Cannot find package '/src/slug.js' imported from ${copy}/test/a.test.ts`,
+      `Cannot find module '/src/slug.js' from 'test/a.test.js'`,
+      `Cannot find module '/src/slug.js'`,
+    ]) {
+      expect(classifyRed(failedRun(output), ID, copy).kind, output).toBe("environment");
+    }
+  });
+
+  // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/importing-file-outside-the-copy
+  it("stops for a person when the importing file is not in the copy", () => {
+    const output = "Cannot find module '/src/slug.js' imported from /home/me/other/test/a.test.ts";
+    expect(classifyRed(failedRun(output), ID, copy).kind).toBe("environment");
+  });
+
   // scenario: a-root-relative-missing-module-is-matched-to-the-declared-interface/no-exported-copy
   it("stops for a person when there is no exported copy to run in", () => {
     expect(classifyRed(failedRun(missingModule("/src/slug.js")), ID).kind).toBe("environment");

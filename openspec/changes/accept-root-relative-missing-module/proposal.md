@@ -8,7 +8,7 @@ The red check runs a task's new tests before the code exists and expects them to
 
 ## What Changes
 
-- A missing module reported by an absolute path outside the exported copy counts as the expected failure when the whole path, without its leading `/`, is a declared path.
+- A missing module that Vitest reports by an absolute path outside the exported copy, as imported from a file inside it, counts as the expected failure when the whole path, without its leading `/`, is a declared path.
 - Every other absolute path outside the exported copy still stops the run, including one that only ends in a declared path, and one under `/@fs/`.
 
 ## Impact

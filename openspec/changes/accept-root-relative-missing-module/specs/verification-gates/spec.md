@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: A root-relative missing module is matched to the declared interface
-The red check SHALL count a missing module reported by an absolute path outside the exported copy as a good red only when the whole path without its leading `/` is a declared interface path, under the usual extension rules, and the path does not start with `/@fs/`. Otherwise the run SHALL stop for a person as an environment error.
+The red check SHALL count a missing module reported by an absolute path outside the exported copy as a good red only when it is reported as `Cannot find module '<path>' imported from <file>` with the file inside the exported copy, the whole path without its leading `/` is a declared interface path, under the usual extension rules, and the path does not start with `/@fs/`. Otherwise the run SHALL stop for a person as an environment error.
 
 #### Scenario: Declared path reported from the root
 - **GIVEN** the interface declares `src/slug.ts`
@@ -28,6 +28,16 @@ The red check SHALL count a missing module reported by an absolute path outside 
 #### Scenario: File served from outside the project root
 - **GIVEN** the interface declares `src/slug.ts`
 - **WHEN** the error reports `/@fs/src/slug.js` as missing
+- **THEN** the run stops for a person as an environment error
+
+#### Scenario: Another runner's message
+- **GIVEN** the interface declares `src/slug.ts`
+- **WHEN** a bundler reports `Could not resolve "/src/slug.js"`
+- **THEN** the run stops for a person as an environment error
+
+#### Scenario: Importing file outside the copy
+- **GIVEN** the interface declares `src/slug.ts`
+- **WHEN** the error reports `/src/slug.js` as missing, imported from a file outside the exported copy
 - **THEN** the run stops for a person as an environment error
 
 #### Scenario: No exported copy
