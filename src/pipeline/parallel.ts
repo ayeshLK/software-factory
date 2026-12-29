@@ -15,7 +15,7 @@
 
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, posix, relative, sep } from "node:path";
+import { basename, dirname, join, posix, sep } from "node:path";
 import { isTestFile, snapshot, type PathRules } from "../roles/privilege.js";
 import type { InterfaceEntry } from "../planning/tasks.js";
 import type { CommandResult } from "../verify/commands.js";
@@ -81,60 +81,25 @@ const sameFile = (missing: FilePath, declared: FilePath, suffix: boolean) =>
   (missing.base === declared.base || (suffix && declared.base.endsWith(`/${missing.base}`)))
   && (missing.ext === "" || missing.ext === declared.ext || (COMPILED_FROM[declared.ext] ?? []).includes(missing.ext));
 
-/** The error names the importing file right after the missing module, to the end of that line. */
-const IMPORTED_FROM = /^ imported from (["']?)([^\r\n]+?)\1\r?(?:\n|$)/;
-/**
- * A quoted relative path directly after `from` or `import`, or as the whole first argument of `import(`; a computed
- * argument does not count, and neither does a property or method that has one of those names, even with a comment after its dot. Comments and other
- * strings are matched too, without a capture, so that the scan steps over them and import-shaped text inside them is
- * never read as an import.
- */
-const RELATIVE_IMPORT = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|(?<!\.\.)\.(?:\s|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/|\/\/[^\n]*\n)*(?:from|import)\b|(?<![\w$#])(?<!(?<!\.\.)\.\s*)(?:from|import)\s*(["'])(\.{1,2}\/[^"'\r\n]*)\1|(?<![\w$#])(?<!(?<!\.\.)\.\s*)import\s*\(\s*(["'])(\.{1,2}\/[^"'\r\n]*)\3(?=\s*[,)])|"(?:\\[\s\S]|[^"\\\r\n])*"|'(?:\\[\s\S]|[^'\\\r\n])*'|`(?:\\[\s\S]|[^`\\])*`/g;
-
-/**
- * The files, as paths from the export's root, that the relative imports of the importing file lead to. None when the
- * error names no importing file, or one that cannot be read or whose real path is outside the export.
- */
-function relativeImports(after: string, root: string): FilePath[] {
-  const importer = IMPORTED_FROM.exec(after)?.[2];
-  if (!importer || !isAbsolute(importer)) return [];
-  const realRoot = safeRealpath(root);
-  const real = safeRealpath(importer);
-  if (!realRoot || !real || !real.startsWith(`${realRoot}${sep}`)) return [];
-  let text: string;
-  try { text = readFileSync(real, "utf8"); } catch { return []; }
-  const folder = dirname(relative(realRoot, real));
-  return [...text.matchAll(RELATIVE_IMPORT)].flatMap((match) => {
-    const path = match[2] ?? match[4];
-    return path ? [split(posix.join(folder, path))] : [];
-  });
-}
-
 /**
  * A missing module is expected only when it points at a file the declared interface creates: a relative import that
- * ends in the declared path, an absolute path inside the export that is the declared path, a root-relative path that is
- * the declared path and that the importing file also imports relatively, or a Python dotted module that is. A bare
- * package name is never one, so creating the declared file would not make it resolve. `after` is the output that
- * follows the missing module's name.
+ * ends in the declared path, an absolute path inside the export or from the project root that is the declared path, or
+ * a Python dotted module that is. A bare package name is never one, so creating the declared file would not make it
+ * resolve.
  */
-function namesDeclaredFile(missing: string, python: boolean, after: string, entries: readonly InterfaceEntry[], root?: string): boolean {
+function namesDeclaredFile(missing: string, python: boolean, entries: readonly InterfaceEntry[], root?: string): boolean {
   if (python) {
     const wanted = split(missing.replace(/\./g, "/"));
     return entries.some(({ path }) => sameFile({ ...wanted, ext: "" }, split(path), true));
   }
   if (!/^(\.{1,2}\/|\/)/.test(missing)) return false;
   if (missing.startsWith("/")) {
-    // Node's ES module loader names the file by its absolute path. Inside the export it is a path from the export's root.
-    // Vitest names a dynamic import by its path from the project root, which looks like a path on disk, so anywhere else
-    // it counts only when the importing file agrees; otherwise it says nothing about the declared one.
+    // Node's ES module loader names the file by its absolute path, which inside the export is a path from its root.
+    // Vitest names a dynamic import by its path from the project root, such as /src/slug.js, so any other absolute path
+    // counts only when the whole of it, less the leading "/", is a declared one. A path under /@fs/ is a file on disk.
     const inside = [root, root && safeRealpath(root)].filter((r): r is string => !!r).find((r) => missing.startsWith(`${r}/`));
-    if (!inside) {
-      if (!root) return false;
-      const fromProject = split(missing.slice(1));
-      const imported = relativeImports(after, root);
-      return entries.some(({ path }) => sameFile(fromProject, split(path), false) && imported.some((file) => sameFile(file, split(path), false)));
-    }
-    const fromRoot = split(missing.slice(inside.length).replace(/^\/+/, ""));
+    if (!root || (!inside && missing.startsWith("/@fs/"))) return false;
+    const fromRoot = split(inside ? missing.slice(inside.length).replace(/^\/+/, "") : missing.slice(1));
     return entries.some(({ path }) => sameFile(fromRoot, split(path), false));
   }
   const wanted = split(missing.replace(/^(\.{1,2}\/)+/, ""));
@@ -163,8 +128,7 @@ export function classifyRed(results: readonly Pick<CommandResult, "ok" | "output
     for (const { re, python } of MISSING_MODULE) {
       for (const match of result.output.matchAll(re)) {
         const missing = match[1]!;
-        const after = result.output.slice(match.index + match[0].length);
-        if (!namesDeclaredFile(missing, python === true, after, entries, root)) {
+        if (!namesDeclaredFile(missing, python === true, entries, root)) {
           return { kind: "environment", reason: `${result.name} needs ${safeName(missing)}, which the task's interface does not create`, detail: lastLine(result.output) };
         }
       }

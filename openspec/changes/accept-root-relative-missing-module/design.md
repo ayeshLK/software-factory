@@ -14,27 +14,21 @@ Read in the source of Vitest 5.1.2 and Vite 8.4.4:
 
 ## Goals / Non-Goals
 
-**Goals:** accept the expected failure in its root-relative form, and stop the run whenever the evidence is unclear.
+**Goals:** accept the expected failure in its root-relative form.
 
-**Non-Goals:** a Vitest root in a subfolder, import paths built at run time, other error formats, new settings.
+**Non-Goals:** a Vitest root in a subfolder, other error formats, new settings.
 
 ## Decisions
 
 - **Match the whole path, not its end.** A path on disk such as `/home/me/other/src/slug.js` ends in a declared path but is another file.
-- **Also require the importing file to agree.** The path alone cannot tell the project root from the disk root or from a subfolder root; the import text and its folder can.
-- **Take the importing file from the text right after the missing module, up to the end of that line, with optional quotes.** Each reported module is then checked against its own importer, and paths with spaces work.
-- **Compare real paths to decide that the importing file is inside the copy.** A linked `node_modules` or other link must not count as the copy.
-- **Look only for a quoted relative path directly after `from`, `import` or `import(`.** A path in any other string is not an import, and a full parser is not worth a dependency.
-- **Resolve the import from the importing file's folder and compare it with the same declared entry, using the existing extension rules.** Both conditions must name one file.
-- **Stop the run when the importing file is missing from the error, outside the copy or unreadable.** This is what happens today, so doubt never loosens the gate.
-- **Leave the reason and evidence text as they are.** The importing file's contents must never reach the trace.
-- **Do not read the root from Vitest's `RUN` line.** The factory keeps only the end of long output, so the line can be missing.
+- **Do not read the importing file.** A first version required it to import the same path. Telling an import from a comment, a string or a method call without a parser kept failing on new cases, and a parser is not worth a dependency.
+- **Keep `/@fs/` a stop.** Vite uses it for files on disk.
+- **Accept only with an exported copy.** Without one there is no project root to speak of, as before.
 - **Do not check whether the path exists on disk.** The module is missing in every case, and the answer would depend on the machine.
 
 ## Risks / Trade-offs
 
-- An importing file could hold both a matching relative import and an unrelated absolute one → the red check could pass wrongly, but the task still needs its tests to pass on the finished code.
-- An import form the text search does not know stops the run → the same result as today.
+- A real file path at the root of the disk that equals a declared path would count as red → unlikely, and the task still needs its tests to pass on the finished code.
 
 ## Verification
 

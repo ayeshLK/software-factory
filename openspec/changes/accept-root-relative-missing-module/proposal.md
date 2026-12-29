@@ -8,8 +8,8 @@ The red check runs a task's new tests before the code exists and expects them to
 
 ## What Changes
 
-- A missing module reported by a root-relative path counts as the expected failure when the path is exactly a declared path and the importing file named in the error has a relative import that leads to the same file.
-- Every other absolute path outside the exported copy still stops the run, including a real path on disk that looks the same as a declared path.
+- A missing module reported by an absolute path outside the exported copy counts as the expected failure when the whole path, without its leading `/`, is a declared path.
+- Every other absolute path outside the exported copy still stops the run, including one that only ends in a declared path, and one under `/@fs/`.
 
 ## Impact
 
@@ -26,20 +26,12 @@ The red check runs a task's new tests before the code exists and expects them to
 
 **Outcome:** The run continues when the missing file is one the interface declares, and still stops for a person in every other case it stops for today.
 
-**Expected behaviour:** An absolute path outside the exported copy counts as the expected failure only when both of these hold:
+**Expected behaviour:** An absolute path outside the exported copy counts as the expected failure only when, without its leading `/`, it is exactly a declared path. The current extension rules apply: `.js` can stand for `.ts`, and the extension can be left out.
 
-1. Without its leading `/`, it is exactly a declared path. The current extension rules apply: `.js` can stand for `.ts`, and the extension can be left out.
-2. The error names an importing file inside the exported copy, and that file contains a relative import that leads to the same declared file.
+The run still stops for a person when the path is not a declared one, only ends in one, or starts with `/@fs/`.
 
-The run still stops for a person when:
-
-- the interface does not declare the root-relative path
-- the path is a real one on disk outside the copy, even if it ends in a declared path or is exactly `/src/slug.js`
-- the path starts with `/@fs/`
-- Vitest's root is a subfolder, so the import leads to a different file
-- the import path is built at run time, such as `import(name)`
-- the error names no importing file, or one that is outside the copy or cannot be read
+**Accepted limit:** a file at the root of the disk whose path equals a declared one, such as a real `/src/slug.js`, would be read as the project's. An earlier version of this change also read the importing test file to rule that out. Reading imports from source text kept producing new ways to mislead or slow the check, so it was removed.
 
 Paths inside the exported copy, relative paths, bare packages, Python modules, missing tools and timeouts are handled as they are today.
 
-**Not included:** support for a Vitest root in a subfolder, imports built at run time, new settings, and changes to other error formats.
+**Not included:** support for a Vitest root in a subfolder, new settings, and changes to other error formats.
