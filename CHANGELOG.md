@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.14.0](https://github.com/ayeshLK/software-factory/compare/v0.13.0...v0.14.0) (2026-12-29)
+
+
+### Features
+
+* add short run titles to the dashboard and CLI status ([#107](https://github.com/ayeshLK/software-factory/issues/107)) ([3f5cb99](https://github.com/ayeshLK/software-factory/commit/3f5cb992138c0a6cd88e38c326d873d86a1380b7))
+* show the coder's last reply when a task gets stuck ([#102](https://github.com/ayeshLK/software-factory/issues/102)) ([025a62e](https://github.com/ayeshLK/software-factory/commit/025a62ea50207c7b2bac9081a13b2413601671b8))
+
+
+### Bug Fixes
+
+* keep the coder's text out of a saved resume log ([#105](https://github.com/ayeshLK/software-factory/issues/105)) ([ad4da4a](https://github.com/ayeshLK/software-factory/commit/ad4da4aa17bcc3579974ecec9a815f444931b57d))
+* keep the work when a run stops over a second test request ([#103](https://github.com/ayeshLK/software-factory/issues/103)) ([8d67a3c](https://github.com/ayeshLK/software-factory/commit/8d67a3cd68fcd42f3fde84f02eeb4e34ec06d9a5))
+* reject a task id that contains a path separator ([#108](https://github.com/ayeshLK/software-factory/issues/108)) ([67cd57e](https://github.com/ayeshLK/software-factory/commit/67cd57efcee618340b12966eba9f610878acac81))
+
 ## [0.13.0](https://github.com/ayeshLK/software-factory/compare/v0.12.0...v0.13.0) (2026-12-28)
 
 
