@@ -591,20 +591,53 @@ function ownPublisher(config: DriveDeps["config"], adapters: DriveDeps["adapters
   return bound ? { adapter: adapters[bound.harness], model: bound.model } : undefined;
 }
 
+/** The run's reported conflicts, with the one a person was asked about ended as said. */
+function endOpenConflict(run: Run, ending: "kept" | "taken" | "restarted"): Run["conflicts"] {
+  return run.conflicts?.map((c) => (c.ending ? c : { ...c, ending }));
+}
+
 /** A person's answer to "who is at fault". */
 export interface FaultAnswer {
   fault: "code" | "test" | "both";
   note?: string;
 }
 
+/** A person's answer to a conflict between a review and the design. */
+export interface ConflictAnswer {
+  conflict: "keep-design" | "take-review";
+}
+
 /**
  * A person has looked at a run that stopped for them and wants it to go on. Tasks that ran out of retries get a
  * fresh allowance, because the decision to continue is theirs. The caller holds the driver lock.
  */
-export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock">, runId: string, decider: HumanDecider, answer?: FaultAnswer): Promise<Run> {
+export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock">, runId: string, decider: HumanDecider, answer?: FaultAnswer | ConflictAnswer): Promise<Run> {
   const { store } = deps;
   let run = store.load(runId);
-  if (run.state !== "awaiting_human" || !run.resumeTo) throw new ApprovalRefusedError(`run ${runId} is ${run.state}; nothing is waiting for a person`);
+  const waiting = run.state === "awaiting_human" && run.resumeTo;
+  // An answer that does not fit says so, whatever state the run is in.
+  if (answer && "conflict" in answer && !run.conflict) {
+    throw new ApprovalRefusedError(`run ${runId} did not stop on a conflict with the design; ${waiting ? `approve it without --${answer.conflict}` : `it is ${run.state} and nothing is waiting for a person`}`);
+  }
+  if (!waiting) throw new ApprovalRefusedError(`run ${runId} is ${run.state}; nothing is waiting for a person`);
+  if (answer && "conflict" in answer) {
+    const { conflict } = run;
+    if (!conflict || !run.workspace) throw new ApprovalRefusedError(`run ${runId} did not stop on a conflict with the design; approve it without --${answer.conflict}`);
+    if ((await treeHash(run.workspace.path)) !== conflict.tree) {
+      throw new ApprovalRefusedError(`the worktree of run ${runId} changed while it waited, so the answer was not taken; restore it, or approve without --${answer.conflict} to start the task again`);
+    }
+    const clock = deps.clock ?? (() => new Date());
+    new EventLog(runFiles(store, runId).events, runId, { factory: FACTORY_VERSION }, clock)
+      .append({ type: "gate", gate: "conflict-answer", ok: true, taskId: conflict.taskId, data: { answer: answer.conflict } });
+    store.save({
+      ...run,
+      conflict: { ...conflict, answer: answer.conflict },
+      conflicts: endOpenConflict(run, answer.conflict === "keep-design" ? "kept" : "taken"),
+      tasks: run.tasks.map((t) => (t.id === conflict.taskId ? { ...t, status: "pending" as const, attempts: 0 } : t)),
+    });
+    recordHumanDecision(store, runId, decider, true, clock());
+    return store.resolveHuman(runId);
+  }
   if (answer) {
     const judgement = run.judgement;
     if (!judgement || !run.workspace) throw new ApprovalRefusedError(`run ${runId} did not stop to ask who is at fault; approve it without --fault`);
@@ -622,6 +655,7 @@ export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock"
     return run.followUp?.active ? store.load(runId) : store.resolveHuman(runId);
   }
   if (run.judgement) run = store.save({ ...run, judgement: undefined });
+  if (run.conflict) run = store.save({ ...run, conflict: undefined, conflicts: endOpenConflict(run, "restarted") });
   if (run.followUp?.active) {
     const clock = deps.clock ?? (() => new Date());
     const next = store.save(approveFollowUp(run, clock()));
@@ -645,7 +679,7 @@ export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock"
   return store.resolveHuman(runId);
 }
 
-export async function approveAndContinue(deps: DriveDeps, runId: string, decider: HumanDecider, answer?: FaultAnswer): Promise<Run> {
+export async function approveAndContinue(deps: DriveDeps, runId: string, decider: HumanDecider, answer?: FaultAnswer | ConflictAnswer): Promise<Run> {
   const lock = lockRun(deps.store, runId);
   try {
     await approveRun(deps, runId, decider, answer);

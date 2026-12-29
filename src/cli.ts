@@ -67,7 +67,7 @@ export const COMMANDS: Command[] = [
   { name: "resume", usage: "resume <run> [--no-prompt]", summary: "Continue an interrupted run. Use --no-prompt for headless planning and to leave plan and ship approvals pending.", example: "resume <run>" },
   { name: "watch", usage: "watch [--once]", summary: "Check enrolled pull requests across repositories for follow-up work.", example: "watch --once" },
   { name: "status", usage: "status [<run>]", summary: "Show one run, or list all runs.", example: "status" },
-  { name: "approve", usage: "approve <run> [--fault code|test|both] [--note <text>]", summary: "Let a run that stopped for a person continue (retries are renewed). --fault answers who is at fault and keeps the task's work.", example: "approve <run>" },
+  { name: "approve", usage: "approve <run> [--fault code|test|both] [--note <text>] [--keep-design | --take-review]", summary: "Let a run that stopped for a person continue (retries are renewed). --fault answers who is at fault, and --keep-design or --take-review settles a conflict with the design; each keeps the task's work.", example: "approve <run>" },
   { name: "reopen", usage: "reopen <run>", summary: "Let a run that a call or time budget stopped continue, with a fresh budget (then approve it).", example: "reopen <run>" },
   { name: "reject", usage: "reject <run> [--reason <text>]", summary: "Give up on a run that stopped for a person. The branch and trace stay.", example: "reject <run> --reason \"not needed\"" },
   { name: "finish", usage: "finish <run> [--yes] [--discard]", summary: "Remove a done or failed run's worktrees and local branches, after you confirm. Its history and commits are kept. --discard also deletes uncommitted changes.", example: "finish <run>" },
@@ -166,6 +166,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         "planning-ui": { type: "string" },
         probe: { type: "boolean" },
         fault: { type: "string" },
+        ...(command === "approve" ? { "keep-design": { type: "boolean" } as const, "take-review": { type: "boolean" } as const } : {}),
         note: { type: "string" }, "no-probe": { type: "boolean" }, reason: { type: "string" }, out: { type: "string" }, "include-sessions": { type: "boolean" }, all: { type: "boolean" },
         ...(command === "report" ? { suggest: { type: "boolean" } as const } : {}),
         ...(command === "resume" ? { "no-prompt": { type: "boolean" } as const } : {}),
@@ -250,8 +251,13 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       case "approve": {
         const { fault, note } = values;
         if (fault !== undefined && fault !== "code" && fault !== "test" && fault !== "both") throw new UsageError("--fault must be code, test or both");
+        const keep = values["keep-design"] === true;
+        const take = values["take-review"] === true;
+        if ([fault !== undefined, keep, take].filter(Boolean).length > 1) throw new UsageError("use only one of --keep-design, --take-review and --fault");
         if (note !== undefined && fault === undefined) throw new UsageError("--note goes with --fault");
-        const answer = fault ? { fault: fault as "code" | "test" | "both", ...(note ? { note } : {}) } : undefined;
+        const answer = fault ? { fault: fault as "code" | "test" | "both", ...(note ? { note } : {}) }
+          : keep || take ? { conflict: keep ? "keep-design" as const : "take-review" as const }
+          : undefined;
         return summarize(await approveAndContinue(deps(), needRun(), { by: userInfo().username, via: "cli" }, answer), store, out);
       }
       case "reopen": {

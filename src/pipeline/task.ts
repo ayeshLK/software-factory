@@ -60,12 +60,12 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
       specText: specText(plan, task, coveredScenarios(plan, task)),
       testRefs: [...coveredScenarios(plan, task), ...task.testerNotes],
       prompts: {
-        judge: (diff, failure) => judgePrompt(plan, task, diff, failure),
+        judge: (diff, failure, settled) => judgePrompt(plan, task, diff, failure, settled),
         fixTests: (note, files, by) => fixTestsPrompt(verifyPrompt(plan, task), note, files, by),
         addTests: (requests, files, feedback) => testRequestPrompt(verifyPrompt(plan, task, feedback), requests, files),
         verify: (feedback) => verifyPrompt(plan, task, feedback),
-        code: (files, feedback) => codePrompt(plan, task, files, pinned, feedback),
-        review: (diff) => reviewPrompt(plan, task, diff),
+        code: (files, feedback, settled) => codePrompt(plan, task, files, pinned, feedback, settled),
+        review: (diff, settled) => reviewPrompt(plan, task, diff, settled),
         supersede: (paths) => supersedePrompt(plan, task, paths),
       },
       onSuccess: async ({ attempts, concerns }) => {

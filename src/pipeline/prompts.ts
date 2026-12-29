@@ -37,6 +37,16 @@ export function designSection(plan: Plan): string {
   return plan.design ? `\n\nDESIGN (the plan's design.md):\n${plan.design.trim()}` : "";
 }
 
+/** What a person decided about lines of the design that a task's review contradicted. */
+export function settledSection(conflicts: readonly { line: string; request: string; ending?: string }[]): string {
+  const notes = conflicts.flatMap(({ line, request, ending }) => {
+    if (ending === "kept") return [`- A person decided that this design line holds: "${line}"`];
+    if (ending === "taken") return [`- A person accepted a departure from the design line "${line}". The accepted change is to be made, and is no reason to reject:\n${request}`];
+    return [];
+  });
+  return section("DECISIONS A PERSON MADE ABOUT design.md", [...new Set(notes)].join("\n"));
+}
+
 export function planContext(plan: Plan, task?: PlanTask, audience: Audience = "reviewer"): string {
   const reqs = plan.requirements
     .map((r) => `### ${r.name}\n${r.text}\n${r.scenarios.map((s) => `- scenario id \`${s.id}\`: ${s.name}\n    WHEN ${s.when}\n    THEN ${s.then}`).join("\n")}`)
@@ -63,8 +73,8 @@ export function testRequestPrompt(base: string, requests: readonly { for: string
   return `${base}\n\nYOUR ACCEPTED TESTS ARE IN THIS COPY: ${testFiles.join(", ") || "none"}\nA review found tests missing or weak. Add or strengthen the tests below, and keep every scenario claim and assertion the tests already have:\n${asked}`;
 }
 
-export function judgePrompt(plan: Plan, task: PlanTask | undefined, diff: string, failure: string): string {
-  return `PHASE: JUDGE\n${planContext(plan, task)}${designSection(plan)}\n\nDIFF:\n${diff}\n\nFAILING CHECKS:\n${failure}`;
+export function judgePrompt(plan: Plan, task: PlanTask | undefined, diff: string, failure: string, settled = ""): string {
+  return `PHASE: JUDGE\n${planContext(plan, task)}${designSection(plan)}${settled}\n\nDIFF:\n${diff}\n\nFAILING CHECKS:\n${failure}`;
 }
 
 /** The tester's input when a person said its tests are at fault. The output comes from its own copy, never from the run's worktree. */
@@ -88,16 +98,17 @@ export function supersedePrompt(plan: Plan, task: PlanTask, paths: readonly stri
   return `PHASE: SUPERSEDE\n${planContext(plan, task, "tester")}\n\nThe implementation for this task now exists. The coder says these existing tests check behavior this plan removes or changes: ${paths.join(", ")}.\nFor each one decide: if the plan removes or changes the behavior it checks, update the test to the new behavior or delete it, and remove the claims of the scenarios the plan removes or replaces, keeping every other scenario claim the file already has. If it still describes behavior the plan keeps, leave it exactly as it is. Change nothing else.`;
 }
 
-export function codePrompt(plan: Plan, task: PlanTask, acceptanceFiles: readonly string[], commands: readonly { name: string; command: string }[], feedback?: string): string {
+export function codePrompt(plan: Plan, task: PlanTask, acceptanceFiles: readonly string[], commands: readonly { name: string; command: string }[], feedback?: string, settled = ""): string {
   const tests = acceptanceFiles.length > 0
     ? `PROTECTED ACCEPTANCE TESTS (do not modify): ${acceptanceFiles.join(", ")}`
     : "ACCEPTANCE TESTS: another agent writes them from the plan at the same time, and you cannot see them. Follow the INTERFACE exactly, so they find the paths and names they expect.";
   // A review comment may quote the tester's directions, which the coder is not given.
-  const own = task.testerNotes.reduce((text, note) => text?.split(note).join("(a direction for the tester)"), feedback);
-  return `PHASE: CODE\n${planContext(plan, task, "coder")}\n\n${tests}\nVERIFICATION COMMANDS: ${commands.map((c) => `${c.name}: ${c.command}`).join("; ")}${section("FEEDBACK FROM THE LAST ATTEMPT", own)}`;
+  const withoutDirections = (text: string) => task.testerNotes.reduce((out, note) => out.split(note).join("(a direction for the tester)"), text);
+  const own = feedback === undefined ? undefined : withoutDirections(feedback);
+  return `PHASE: CODE\n${planContext(plan, task, "coder")}\n\n${tests}\nVERIFICATION COMMANDS: ${commands.map((c) => `${c.name}: ${c.command}`).join("; ")}${withoutDirections(settled)}${section("FEEDBACK FROM THE LAST ATTEMPT", own)}`;
 }
 
-export function reviewPrompt(plan: Plan, task: PlanTask, diff: string): string {
+export function reviewPrompt(plan: Plan, task: PlanTask, diff: string, settled = ""): string {
   const covered = coveredScenarios(plan, task);
-  return `PHASE: REVIEW\n${planContext(plan, task)}${section("SCENARIOS THIS TASK COVERS", covered.map((id) => `- ${id}`).join("\n"))}${designSection(plan)}\n\nDIFF:\n${diff}`;
+  return `PHASE: REVIEW\n${planContext(plan, task)}${section("SCENARIOS THIS TASK COVERS", covered.map((id) => `- ${id}`).join("\n"))}${designSection(plan)}${settled}\n\nDIFF:\n${diff}`;
 }

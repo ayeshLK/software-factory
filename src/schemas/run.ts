@@ -187,13 +187,14 @@ export const RunSchema = z.object({
     file: z.string().min(1).optional(),
     /** What the worktree looked like when the run stopped. */
     tree: z.string().min(1).optional(),
+    answer: z.enum(["keep-design", "take-review"]).optional(),
   }).optional(),
   /** Each reported conflict the reviewer reconsidered. No ending while a person is asked. */
   conflicts: z.array(z.object({
     taskId: z.string().min(1),
     line: z.string().min(1),
     request: z.string(),
-    ending: z.literal("withdrawn").optional(),
+    ending: z.enum(["withdrawn", "kept", "taken", "restarted"]).optional(),
   })).optional(),
   /** Present once a person has asked to finish the run, which removes its worktrees and local branches. */
   finished: FinishedSchema.optional(),
