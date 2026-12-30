@@ -124,6 +124,7 @@ export const dashboardPage = `<!doctype html>
       align-items: center; gap: .35rem .5rem; padding: .85rem; overflow-wrap: anywhere;
       border-radius: .7rem .7rem 0 0; background: var(--surface); border-bottom: 1px solid var(--border);
     }
+    .column[data-empty] .column-heading { padding-inline: .5rem; }
     .column-heading svg { color: var(--accent); }
     .column-heading p { flex-basis: 100%; color: var(--muted); font-size: .8rem; }
     .column[data-state="awaiting_human"], .column[data-state="awaiting_human"] .column-heading {

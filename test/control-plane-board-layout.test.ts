@@ -50,7 +50,13 @@ function parse(html: string): El[] {
   const root: El = { tag: "#root", attrs: {}, parent: null, children: [] };
   const found: El[] = [];
   let current = root;
-  const markup = html.replace(/<!--[\s\S]*?-->/g, "").replace(/(<style[^>]*>)[\s\S]*?<\/style>/g, "$1</style>");
+  // Repeated until nothing changes, so that removing one comment cannot leave another behind.
+  let uncommented = html;
+  for (let before = ""; before !== uncommented;) {
+    before = uncommented;
+    uncommented = uncommented.replace(/<!--[\s\S]*?-->/g, "");
+  }
+  const markup = uncommented.replace(/(<style[^>]*>)[\s\S]*?<\/style>/g, "$1</style>");
   for (const [, closing, name, rest] of markup.matchAll(/<(\/?)([a-zA-Z][\w-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/g)) {
     const tag = name!.toLowerCase();
     if (closing) {
