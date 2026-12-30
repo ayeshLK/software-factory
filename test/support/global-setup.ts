@@ -19,13 +19,16 @@ import { join } from "node:path";
 let root: string | undefined;
 let previous: [string, string | undefined][] = [];
 
-/** Gives the run one temp folder, holding the tests' temporary files and their throwaway user data directory. */
+/** Gives the run one temp folder, holding the tests' temporary files and their throwaway home and user data directories. */
 export function setup(): void {
-  previous = ["TMPDIR", "XDG_DATA_HOME"].map((key) => [key, process.env[key]]);
+  previous = ["TMPDIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "HOME"].map((key) => [key, process.env[key]]);
   root = mkdtempSync(join(tmpdir(), "software-factory-tests-"));
   // Workers, and the processes they start, inherit these.
   process.env.TMPDIR = root;
   process.env.XDG_DATA_HOME = mkdtempSync(join(root, "factory-data-"));
+  // No test reads the real home: a developer's Git or factory settings must not change a result.
+  process.env.HOME = mkdtempSync(join(root, "home-"));
+  process.env.XDG_CONFIG_HOME = join(process.env.HOME, ".config");
 }
 
 export function teardown(): void {
