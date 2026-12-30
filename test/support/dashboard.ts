@@ -31,6 +31,8 @@ export function node(tag = "div"): any {
     /** As in a browser, assigning textContent stores a string, so a number becomes its digits and null becomes "". */
     get textContent(): string { return text; },
     set textContent(value: unknown) { text = value === null ? "" : String(value); },
+    /** As in a browser, the number of element children, which the script reads to decide whether a group is empty. */
+    get childElementCount(): number { return this.children.length; },
     // A paragraph is taller than its box, as a description cut to two lines is.
     scrollTop: 0, scrollHeight: tag === "p" ? 60 : 0, clientHeight: tag === "p" ? 40 : 0, isConnected: true,
     classList: {
