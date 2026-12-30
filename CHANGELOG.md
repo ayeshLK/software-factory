@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.15.0](https://github.com/ayeshLK/software-factory/compare/v0.14.1...v0.15.0) (2026-12-30)
+
+
+### Features
+
+* report and resolve review requests that conflict with the design ([#116](https://github.com/ayeshLK/software-factory/issues/116)) ([ca1ee2c](https://github.com/ayeshLK/software-factory/commit/ca1ee2ceb5a2213b32054faf26d0f3acb75c458b))
+* run only the new test files in the red check ([#119](https://github.com/ayeshLK/software-factory/issues/119)) ([561fd42](https://github.com/ayeshLK/software-factory/commit/561fd4222d080166f283398a3ab0dfa41d375c13))
+
+
+### Bug Fixes
+
+* **dashboard:** narrow empty columns and make run states easier to spot ([#118](https://github.com/ayeshLK/software-factory/issues/118)) ([2d69575](https://github.com/ayeshLK/software-factory/commit/2d69575282729fa4dff725d29bc344e8245789ed))
+
 ## [0.14.1](https://github.com/ayeshLK/software-factory/compare/v0.14.0...v0.14.1) (2026-12-29)
 
 
