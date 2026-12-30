@@ -198,6 +198,24 @@ export const RunSchema = z.object({
     request: z.string(),
     ending: z.enum(["withdrawn", "kept", "taken", "restarted"]).optional(),
   })).optional(),
+  /** Uncommitted work of tasks, saved as patch files before a stop discarded it. */
+  snapshots: z.array(z.object({
+    taskId: z.string().min(1),
+    file: z.string().min(1),
+    /** The commit the patch applies to. */
+    commit: z.string().min(1),
+    files: z.number().int().nonnegative(),
+    at: z.string(),
+  })).optional(),
+  /** Work that could not be saved, and so was left where it is. */
+  unsavedWork: z.object({
+    taskId: z.string().min(1),
+    reason: z.string(),
+    worktree: z.string().min(1),
+    /** The tester's folder, kept when it holds accepted tests that were not merged: `tests` names them. */
+    testsDir: z.string().min(1).optional(),
+    tests: z.array(z.string()).optional(),
+  }).optional(),
   /** Present once a person has asked to finish the run, which removes its worktrees and local branches. */
   finished: FinishedSchema.optional(),
   tasks: z.array(TaskRecordSchema),

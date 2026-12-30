@@ -171,7 +171,7 @@ export function classifyRed(results: readonly Pick<CommandResult, "ok" | "output
       for (const match of result.output.matchAll(re)) {
         const missing = match[1]!;
         if (!namesDeclaredFile(missing, python === true, entries, root, reportedByVitest(match, result.output, root))) {
-          return { kind: "environment", reason: `${result.name} needs ${safeName(missing)}, which the task's interface does not create`, detail: lastLine(result.output) };
+          return { kind: "environment", reason: `${result.name} needs the module ${safeName(missing)}, which the task's interface does not create`, detail: lastLine(result.output) };
         }
       }
     }
@@ -260,4 +260,30 @@ export function copyTests(to: string, accepted: AcceptedTests): string[] {
     written.push(path);
   }
   return written;
+}
+
+/**
+ * Put the accepted tests back into the tester's own folder. Nothing is deleted to make room, and nothing is written
+ * through a link: whatever stands where a test or one of its folders belongs is moved aside, and a file is only
+ * replaced once its replacement is written. Returns the tests that could not be restored.
+ */
+export function restoreTests(to: string, accepted: AcceptedTests): string[] {
+  return [...accepted].filter(([path, entry]) => {
+    try {
+      if (lstatSync(to, { throwIfNoEntry: false })?.isDirectory() === false) return true;
+      const parts = path.split("/");
+      for (let i = 1; i <= parts.length; i++) {
+        const at = join(to, ...parts.slice(0, i));
+        const stat = lstatSync(at, { throwIfNoEntry: false });
+        if (!stat) break;
+        if (i < parts.length ? stat.isDirectory() : !stat.isDirectory()) continue;
+        renameSync(at, `${at}.${randomBytes(4).toString("hex")}.aside`);
+        break;
+      }
+      copyTests(to, new Map([[path, entry]]));
+      return false;
+    } catch {
+      return true;
+    }
+  }).map(([path]) => path);
 }

@@ -35,12 +35,12 @@ import { evaluateVerification, failureFeedback } from "../verify/evaluate.js";
 import { checkTraceability, listTestFiles, planScenarioIds, readClaims, withoutExistingClaims } from "../verify/traceability.js";
 import { exportTree, removeTree } from "../workspace/export.js";
 import { diffForReview, discardUncommitted, git, revertPaths, testerRoot, worktreeRoot } from "../workspace/git.js";
-import { snapshotRoot } from "../workspace/snapshot.js";
+import { saveFailure, saveSnapshot, snapshotRoot, type Snapshot } from "../workspace/snapshot.js";
 import type { InterfaceEntry } from "../planning/tasks.js";
 import { assemble } from "../prompts/assemble.js";
 import type { PromptKey } from "../prompts/core.js";
 import { builtInPromptSet, type PromptSet } from "../prompts/load.js";
-import { classifyRed, copyTests, freezeTests, installFile, interfaceProblems, testsChangedSince, unsafeTests, type AcceptedTests } from "./parallel.js";
+import { classifyRed, copyTests, restoreTests, freezeTests, installFile, interfaceProblems, testsChangedSince, unsafeTests, type AcceptedTests } from "./parallel.js";
 import { sessionPaths } from "../harness/boundary.js";
 import { parseReconsideration, reportedLine } from "./conflict.js";
 import { comparePrompt, reconsiderPrompt, settledSection } from "./prompts.js";
@@ -409,6 +409,13 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     targeted.clear();
   }
 
+  /** Each test merged from a tester's folder, with the exact bytes and mode it was accepted with. */
+  const installed: AcceptedTests = new Map();
+  function install(tests: AcceptedTests): void {
+    copyTests(ws.path, tests);
+    for (const [path, entry] of tests) installed.set(path, entry);
+  }
+
   /**
    * The accepted tests as files. The protected contents, not the worktree's files: a command may have rewritten one from
    * the implementation. Where the worktree still reads as accepted, its own bytes are used, so a file that is not text
@@ -417,6 +424,9 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   function acceptedTests(): AcceptedTests {
     return new Map([...acceptance].map(([p, content]) => {
       if (content === null) return [p, null];
+      // The bytes a tester's test was merged with, while the protected text is still theirs.
+      const merged = installed.get(p);
+      if (merged && merged.bytes.toString("utf8") === content) return [p, merged];
       const bytes = readOrNull(ws.path, p) === content ? readFileSync(join(ws.path, p)) : Buffer.from(content);
       return [p, { bytes, mode: (lstatSync(join(ws.path, p), { throwIfNoEntry: false })?.mode ?? 0o644) & 0o777 }];
     }));
@@ -484,7 +494,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         for (const file of red.files) targeted.add(file);
       }
       if (fixing) await acceptFix(attempt, baseline, frozen, deny);
-      copyTests(ws.path, frozen);
+      install(frozen);
       for (const p of paths) acceptance.set(p, readOrNull(ws.path, p));
       if (!fixing) testsReturned = true;
       fixing = undefined;
@@ -700,11 +710,50 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     return boundary;
   }
 
-  /** Stop both roles' work: the run's worktree goes back to the task's starting commit and the tester's folder is deleted. */
+  /** Set when work could not be saved: none of it is discarded after that. */
+  let unsaved = false;
+
+  /**
+   * Stop both roles' work: save it as a snapshot, then put the run's worktree back to its last commit and delete the
+   * tester's folder. When it cannot be saved, the worktree stays, and so does a folder with unmerged accepted tests.
+   */
   async function abandonBuild(): Promise<void> {
+    if (unsaved) return;
+    const pending = build?.accepted;
+    let made: Snapshot | undefined;
+    try {
+      made = await saveSnapshot(ws, runId, id, new Map([...acceptedTests(), ...pending ?? []]));
+    } catch (error) {
+      unsaved = true;
+      keepUnsaved(saveFailure(error));
+      return;
+    }
+    const run = store.load(runId);
+    store.save({
+      ...run,
+      ...(made ? { snapshots: [...(run.snapshots ?? []).filter((s) => s.file !== made.file), { taskId: id, ...made, at: clock().toISOString() }] } : {}),
+      unsavedWork: run.unsavedWork?.taskId === id ? undefined : run.unsavedWork,
+    });
+    if (made) log.append({ type: "snapshot", ok: true, taskId: id, data: { files: made.files } });
     await discardUncommitted(ws);
     if (build) removeTree(build.dir);
     build = undefined;
+  }
+
+  /** Record that the work was not saved, and why. The reason may hold paths, so it stays out of the trace. */
+  function keepUnsaved(reason: string): void {
+    let testsDir: string | undefined;
+    let tests: string[] | undefined;
+    if (build?.accepted?.size) {
+      testsDir = build.dir;
+      // A command may have rewritten one in the folder; what is kept is what was accepted.
+      const lost = restoreTests(build.dir, build.accepted);
+      tests = [...build.accepted.keys()].filter((path) => !lost.includes(path));
+      if (lost.length) reason += `; these accepted tests could not be restored in the tester's folder: ${lost.join(", ")}`;
+    } else if (build) removeTree(build.dir);
+    build = undefined;
+    store.save({ ...store.load(runId), unsavedWork: { taskId: id, reason, worktree: ws.path, ...(testsDir ? { testsDir, tests } : {}) } });
+    log.append({ type: "snapshot", ok: false, taskId: id });
   }
 
   async function buildInParallel(attempt: number): Promise<"ready" | "continue"> {
@@ -814,6 +863,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     const coderPart = coderRun().catch((e: unknown) => { if (!current.accepted) ctl.abort(); throw e; });
     const [t, c] = await Promise.allSettled([testerPart, coderPart]);
     signal?.removeEventListener("abort", forward);
+    // Taken from the tester's own result, so that accepted tests are saved however the coder's step ended.
+    if (t.status === "fulfilled" && t.value.ok) current.accepted = t.value.accepted;
 
     if (signal?.aborted || t.status === "rejected" || c.status === "rejected") {
       await abandonBuild();
@@ -832,7 +883,6 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       }
       return "continue"; // the retry limit is reached, so the top of the loop escalates
     }
-    current.accepted = tested.accepted;
     // Everything the coder did is checked in the code path below, as it is for any coder step, before a test is merged.
     const { res, before } = (c as PromiseFulfilledResult<{ res: StepResult; before: Awaited<ReturnType<typeof snapshot>> }>).value;
     const changed = changedBetween(before, await snapshot(ws.path));
@@ -1140,7 +1190,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           }
         }
         if (prebuilt && build?.accepted) {
-          copyTests(ws.path, build.accepted);
+          install(build.accepted);
           for (const p of build.accepted.keys()) acceptance.set(p, readOrNull(ws.path, p));
           gate("parallel-merge", true, attempt, "", { tests: build.accepted.size, overwritten: prebuilt.overwritten.join(", ").slice(0, 300) });
           removeTree(build.dir);
@@ -1156,8 +1206,12 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         if (nominated.length > 0) {
           await git(ws.path, ["add", "-A"]); // so that undoing a non-test change by the tester restores the coder's version, not the last commit's
           const beforeSupersede = await snapshot(ws.path);
-          const sup = await step("tester", "supersede", tester, "tester.verify", item.prompts.supersede(nominated), registry.privilegeFor("tester", "verify"), attempt);
+          // What a step that did not finish left is nobody's decision: it is undone, and never saved as the task's work.
+          const undoSupersede = async () => revertPaths(ws, changedBetween(beforeSupersede, await snapshot(ws.path)), "index");
+          const sup = await step("tester", "supersede", tester, "tester.verify", item.prompts.supersede(nominated), registry.privilegeFor("tester", "verify"), attempt)
+            .catch(async (error: unknown) => { await undoSupersede(); throw error; });
           if (!sup.ok && !signal?.aborted) {
+            await undoSupersede();
             gate("supersede", false, attempt, `the tester step failed: ${sup.error ?? "no reason given"}`, { nominated: nominated.length });
           } else {
             const changedBySupersede = changedBetween(beforeSupersede, await snapshot(ws.path));
@@ -1264,6 +1318,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       signal?.throwIfAborted();
       const commit = await item.onSuccess({ attempts: attempt, concerns: [...withoutConflictText(verdict.concerns), ...ownConcerns] });
       finished = true;
+      if (store.load(runId).unsavedWork?.taskId === id) store.save({ ...store.load(runId), unsavedWork: undefined });
       if (lastCoder) {
         const run = store.load(runId);
         if (run.followUp?.active) retainCoderStep(store, runId, coderReportId(run), lastCoder, input.redaction);
@@ -1277,7 +1332,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   } finally {
     await merge?.abort();
     // A parallel task that did not finish leaves nothing behind: not the tester's folder, and not the coder's files.
-    if (parallelBuilt && !finished && !keepWork) await discardUncommitted(ws).catch(() => undefined);
+    if (parallelBuilt && !finished && !keepWork) await abandonBuild().catch(() => undefined);
     if (build) removeTree(build.dir);
   }
 }

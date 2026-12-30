@@ -31,7 +31,7 @@ import { startBackground } from "./platform/index.js";
 import { HARNESS_VARIANTS } from "./prompts/core.js";
 import { loadPromptSet, PromptError, type Harness } from "./prompts/load.js";
 import { showPrompt } from "./prompts/show.js";
-import { showCoderReport, showRunState } from "./run/coder-report.js";
+import { showCoderReport, showRunState, showSavedWork } from "./run/coder-report.js";
 import { acquireRunLock, RunBusyError } from "./run/lock.js";
 import { reopenRun, budgetStopKind } from "./run/reopen.js";
 import { RunStore } from "./run/store.js";
@@ -441,6 +441,7 @@ function describe(store: RunStore, id: string, watched: boolean, out: (s: string
   const r = store.load(id);
   out(`run ${r.id}: ${r.state}${r.reason ? ` (${r.reason})` : ""}`);
   showCoderReport(store, r, out);
+  showSavedWork(r, out);
   if (r.title) out(`title: ${r.title}`);
   if (r.idea) out(`request: ${r.idea}`);
   if (r.workspace) out(`branch: ${r.workspace.branch} (from ${r.workspace.baseBranch}), worktree ${r.workspace.path}`);

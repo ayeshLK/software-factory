@@ -28,6 +28,17 @@ export interface Snapshot {
   files: number;
 }
 
+/**
+ * Why a save failed, for the run record, which is exported. Git's own output can quote a file (a failing filter's, say),
+ * so only the git command is named.
+ */
+export function saveFailure(error: unknown): string {
+  if (!(error instanceof GitError)) return error instanceof Error ? error.message : String(error);
+  const args = /^git (.*?) failed in /.exec(error.message)?.[1]?.split(" ") ?? [];
+  const command = args.find((arg, i) => !arg.startsWith("-") && args[i - 1] !== "-c");
+  return `git ${command ?? "command"} failed`;
+}
+
 /** The one folder that holds the snapshots of every run of the repository. */
 export async function snapshotRoot(repo: string): Promise<string> {
   return join(await factoryDir(repo), "snapshots");
