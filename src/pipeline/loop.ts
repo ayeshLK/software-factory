@@ -791,7 +791,10 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     const [t, c] = await Promise.allSettled([testerPart, coderPart]);
     signal?.removeEventListener("abort", forward);
 
-    if (signal?.aborted || t.status === "rejected" || c.status === "rejected") {
+    // A tester that gave up cancels the coder. A coder that had not started its step then fails with that cancel, which
+    // must not replace the tester's result.
+    const cancelled = c.status === "rejected" && ctl.signal.aborted && c.reason === ctl.signal.reason;
+    if (signal?.aborted || t.status === "rejected" || (c.status === "rejected" && !cancelled)) {
       await abandonBuild();
       signal?.throwIfAborted();
       // A side that stops the run aborts the other, whose abort error must not replace the stop.
