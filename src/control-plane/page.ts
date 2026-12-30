@@ -150,12 +150,16 @@ export const dashboardPage = `<!doctype html>
       padding: 0; border: 0; background: transparent; text-align: start;
       overflow-wrap: anywhere; font-weight: 650; width: 100%;
     }
+    .card-reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
     .card-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; }
     .progress { display: grid; gap: .2rem; color: var(--muted); font-size: .85rem; }
     progress { display: block; width: 100%; height: .45rem; accent-color: var(--accent); }
     .commands { display: grid; gap: .35rem; }
     .command { display: flex; align-items: start; justify-content: space-between; gap: .5rem; }
     code { font-family: ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .card .commands { gap: .2rem; }
+    .card .command { gap: .35rem; }
+    .card code { font-size: .75rem; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; }
     .action { font-size: .8rem; flex: none; }
     .decision-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
     .decision-dialog {
@@ -502,8 +506,8 @@ function card(run) {
   title.type = "button";
   title.setAttribute("aria-haspopup", "dialog");
   title.setAttribute("tabindex", "0");
-  item.append(element("p", run.id, "muted"), title, progressBar(run.tasksDone, run.tasksTotal));
-  if (run.reason) item.append(element("p", run.reason));
+  item.append(title, element("p", run.id, "muted"), progressBar(run.tasksDone, run.tasksTotal));
+  if (run.reason) item.append(element("p", run.reason, "card-reason"));
 
   const footer = element("div", "", "card-footer");
   const updated = element("time", relativeTime(run.updatedAt), "muted");

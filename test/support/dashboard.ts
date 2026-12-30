@@ -43,7 +43,7 @@ export function node(tag = "div"): any {
     getAttribute: (name: string) => attributes[name] ?? null,
     addEventListener(type: string, listener: (event: any) => void) { listeners[type] = listener; },
     /** Runs the listener the script registered for an event type, as a user's input would. */
-    fire(type: string) { listeners[type]?.({ type, target: this }); },
+    fire(type: string) { listeners[type]?.({ type, target: this, stopPropagation() {}, preventDefault() {} }); },
     click() { listeners.click?.({ target: { closest: () => null } }); },
     /** Finds a descendant by class or tag, which is all the script asks of a built node. */
     querySelector(selector: string) {
@@ -127,6 +127,8 @@ export async function serve(server: ServedBoard, hash = "#token=t") {
   return {
     find,
     elements,
+    /** The script's globals, for a test that has to give it one more, such as a clipboard. */
+    context,
     column: (state: string): any => columns.get(`[data-state="${state}"]`),
     /** The cards in the building column, in the order the script shows them. */
     cards: (): any[] => columns.get('[data-state="building"]')?.querySelector(".cards").children ?? [],
