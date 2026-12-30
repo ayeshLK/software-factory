@@ -32,7 +32,7 @@ export const dashboardCsp = [
 ].join("; ");
 
 function column(state: string, name: string, subtitle: string, icon: string): string {
-  return `<section class="column" data-state="${state}" aria-labelledby="heading-${state}">
+  return `<section class="column" data-state="${state}" data-empty="true" aria-labelledby="heading-${state}">
     <header class="column-heading">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"/></svg>
       <h2 id="heading-${state}">${name}</h2>
@@ -88,7 +88,7 @@ export const dashboardPage = `<!doctype html>
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--background); color: var(--text); line-height: 1.5; }
     h1, h2, h3, p, dl, dd { margin: 0; }
-    h1 { font-size: clamp(1.4rem, 4vw, 2rem); }
+    h1 { font-size: clamp(1.2rem, 3vw, 1.4rem); }
     h2 { font-size: 1rem; }
     h3 { font-size: .95rem; }
     a { color: var(--accent); }
@@ -97,25 +97,34 @@ export const dashboardPage = `<!doctype html>
     :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     svg { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.7; flex: none; }
     [hidden] { display: none !important; }
-    .page-header { display: grid; gap: 1rem; padding: 1.5rem clamp(1rem, 4vw, 2.5rem); border-bottom: 1px solid var(--border); }
-    .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .75rem; max-width: 50rem; }
+    #dashboard { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+    .page-header {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 1rem;
+      padding: .75rem clamp(1rem, 4vw, 2.5rem); border-bottom: 1px solid var(--border);
+    }
+    .summary { display: flex; flex-wrap: wrap; gap: .75rem; }
     .summary > div { padding: .65rem .85rem; background: var(--surface); border: 1px solid var(--border); border-radius: .6rem; }
     .summary dt, .metadata dt, .muted { color: var(--muted); font-size: .85rem; }
     .summary dd { font-size: 1.25rem; font-weight: 650; font-variant-numeric: tabular-nums; }
-    .filter { display: grid; gap: .3rem; width: min(100%, 24rem); font-size: .875rem; }
+    .filter { display: grid; gap: .3rem; flex: 1 1 14rem; max-width: 24rem; font-size: .875rem; }
     .filter input, .action { padding: .35rem .65rem; background: var(--card); border: 1px solid var(--border); border-radius: .4rem; }
     .status { padding: 0 clamp(1rem, 4vw, 2.5rem); }
     .status:not(:empty) { padding-top: .75rem; }
     .board {
-      display: grid; grid-template-columns: repeat(7, minmax(18rem, 1fr)); gap: 1rem;
-      overflow: auto; height: 65vh; min-height: 18rem; padding: 1rem clamp(1rem, 4vw, 2.5rem);
+      display: flex; align-items: flex-start; gap: 1rem;
+      overflow: auto; flex: 1 1 auto; min-height: 18rem; padding: 1rem clamp(1rem, 4vw, 2.5rem);
     }
-    .column { min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: .7rem; }
+    .column {
+      flex: 1 0 18rem; min-width: 18rem; min-height: 100%;
+      background: var(--surface); border: 1px solid var(--border); border-radius: .7rem;
+    }
+    .column[data-empty] { flex: 0 0 7rem; min-width: 0; max-width: 7rem; }
     .column-heading {
       position: sticky; top: -1rem; z-index: 1; display: flex; flex-wrap: wrap;
-      align-items: center; gap: .35rem .5rem; padding: .85rem;
+      align-items: center; gap: .35rem .5rem; padding: .85rem; overflow-wrap: anywhere;
       border-radius: .7rem .7rem 0 0; background: var(--surface); border-bottom: 1px solid var(--border);
     }
+    .column[data-empty] .column-heading { padding-inline: .5rem; }
     .column-heading svg { color: var(--accent); }
     .column-heading p { flex-basis: 100%; color: var(--muted); font-size: .8rem; }
     .column[data-state="awaiting_human"], .column[data-state="awaiting_human"] .column-heading {
@@ -124,7 +133,7 @@ export const dashboardPage = `<!doctype html>
     .column[data-state="awaiting_human"] svg, .column[data-state="awaiting_human"] h2 { color: var(--attention); }
     .column[data-state="done"] svg, .passed { color: var(--success); }
     .column[data-state="failed"] svg, .failed { color: var(--failure); }
-    .count, .chip {
+    .count, .chip, .card-state {
       border: 1px solid var(--border); border-radius: 1rem; padding: 0 .5rem;
       font-size: .78rem; font-variant-numeric: tabular-nums;
     }
@@ -138,16 +147,26 @@ export const dashboardPage = `<!doctype html>
     .card[data-finished] { color: var(--muted); background: var(--surface); border: 1px dashed var(--border); }
     .card[data-finished] a { color: var(--muted); }
     .card:hover, .card:focus-within { border-color: var(--accent); }
+    .card[data-card-state] { border-inline-start-width: .3rem; border-inline-start-style: solid; }
+    .card[data-card-state="running"] { border-inline-start-color: var(--progress); }
+    .card[data-card-state="waiting"] { border-inline-start-color: var(--attention); }
+    .card[data-card-state="failed"] { border-inline-start-color: var(--failure); }
+    .card[data-card-state="finished"] { border-inline-start-color: var(--muted); }
     .card-title {
       padding: 0; border: 0; background: transparent; text-align: start;
       overflow-wrap: anywhere; font-weight: 650; width: 100%;
     }
+    .card-run { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; }
+    .card-reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
     .card-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; }
     .progress { display: grid; gap: .2rem; color: var(--muted); font-size: .85rem; }
     progress { display: block; width: 100%; height: .45rem; accent-color: var(--accent); }
     .commands { display: grid; gap: .35rem; }
     .command { display: flex; align-items: start; justify-content: space-between; gap: .5rem; }
     code { font-family: ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .card .commands { gap: .2rem; }
+    .card .command { gap: .35rem; }
+    .card code { font-size: .75rem; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; }
     .action { font-size: .8rem; flex: none; }
     .decision-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
     .decision-dialog {
@@ -406,10 +425,10 @@ function commands(entries) {
   return list;
 }
 
-function decisionActions(run) {
+function decisionActions(run, onCard) {
   const actions = cardActions(run);
   const group = element("div", "", "decision-actions");
-  if (actions.running) group.append(element("span", "Running…", "chip"));
+  if (actions.running && !onCard) group.append(element("span", "Running…", "chip"));
   for (const [action, label] of [["approve", "Approve"], ["reject", "Reject"], ["finish", "Finish"]]) {
     if (!actions[action]) continue;
     const button = element("button", label, "action");
@@ -494,19 +513,25 @@ function card(run) {
   title.type = "button";
   title.setAttribute("aria-haspopup", "dialog");
   title.setAttribute("tabindex", "0");
-  item.append(element("p", run.id, "muted"), title, progressBar(run.tasksDone, run.tasksTotal));
-  if (run.reason) item.append(element("p", run.reason));
+  const runLine = element("div", "", "card-run");
+  runLine.append(element("p", run.id, "muted"));
+  const state = cardState(run);
+  if (state) {
+    item.dataset.cardState = state.key;
+    runLine.append(element("span", state.label, "card-state"));
+  }
+  item.append(title, runLine, progressBar(run.tasksDone, run.tasksTotal));
+  if (run.reason) item.append(element("p", run.reason, "card-reason"));
 
   const footer = element("div", "", "card-footer");
   const updated = element("time", relativeTime(run.updatedAt), "muted");
   updated.dateTime = run.updatedAt;
   updated.title = run.updatedAt;
   footer.append(element("span", run.calls + " calls", "chip"), updated);
-  if (run.finishedAt) footer.append(element("span", "Finished", "chip"));
   const link = pullRequest(run.pullRequestUrl);
   if (link) footer.append(link);
   item.append(footer);
-  const actions = decisionActions(run);
+  const actions = decisionActions(run, true);
   if (actions.childElementCount) item.append(actions);
   if (run.state === "awaiting_human") item.append(commands(decisionCommands(run.id)));
   const planCommands = planApprovalCommands(run);
@@ -541,6 +566,8 @@ function renderBoard() {
     const list = section.querySelector(".cards");
     const count = section.querySelector(".count");
     const columnRuns = groups[key];
+    if (columnRuns.length) delete section.dataset.empty;
+    else section.dataset.empty = "true";
     visible += columnRuns.length;
     count.textContent = columnRuns.length;
     count.setAttribute("aria-label", columnRuns.length + " runs");
