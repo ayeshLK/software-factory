@@ -86,6 +86,14 @@ function cardActions(run) {
   return { approve: canDecide, reject: canDecide, finish, running };
 }
 
+function cardState(run) {
+  if (run.finishedAt) return { key: "finished", label: "Finished" };
+  if (run.driving) return { key: "running", label: "Running…" };
+  if (run.state === "awaiting_human" || run.state === "awaiting_plan_approval") return { key: "waiting", label: "Waiting" };
+  if (run.state === "failed") return { key: "failed", label: "Failed" };
+  return null;
+}
+
 function finishWarning(run, events) {
   const unarchived = run.state === "done" && Boolean(run.pullRequestUrl) && (run.plannerKind ?? run.planner) === "openspec"
     && !events.some((event) => event.type === "archive.pr");

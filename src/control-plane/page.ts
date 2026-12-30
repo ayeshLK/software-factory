@@ -132,7 +132,7 @@ export const dashboardPage = `<!doctype html>
     .column[data-state="awaiting_human"] svg, .column[data-state="awaiting_human"] h2 { color: var(--attention); }
     .column[data-state="done"] svg, .passed { color: var(--success); }
     .column[data-state="failed"] svg, .failed { color: var(--failure); }
-    .count, .chip {
+    .count, .chip, .card-state {
       border: 1px solid var(--border); border-radius: 1rem; padding: 0 .5rem;
       font-size: .78rem; font-variant-numeric: tabular-nums;
     }
@@ -146,10 +146,16 @@ export const dashboardPage = `<!doctype html>
     .card[data-finished] { color: var(--muted); background: var(--surface); border: 1px dashed var(--border); }
     .card[data-finished] a { color: var(--muted); }
     .card:hover, .card:focus-within { border-color: var(--accent); }
+    .card[data-card-state] { border-inline-start-width: .3rem; border-inline-start-style: solid; }
+    .card[data-card-state="running"] { border-inline-start-color: var(--progress); }
+    .card[data-card-state="waiting"] { border-inline-start-color: var(--attention); }
+    .card[data-card-state="failed"] { border-inline-start-color: var(--failure); }
+    .card[data-card-state="finished"] { border-inline-start-color: var(--muted); }
     .card-title {
       padding: 0; border: 0; background: transparent; text-align: start;
       overflow-wrap: anywhere; font-weight: 650; width: 100%;
     }
+    .card-run { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; }
     .card-reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
     .card-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; }
     .progress { display: grid; gap: .2rem; color: var(--muted); font-size: .85rem; }
@@ -418,10 +424,10 @@ function commands(entries) {
   return list;
 }
 
-function decisionActions(run) {
+function decisionActions(run, onCard) {
   const actions = cardActions(run);
   const group = element("div", "", "decision-actions");
-  if (actions.running) group.append(element("span", "Running…", "chip"));
+  if (actions.running && !onCard) group.append(element("span", "Running…", "chip"));
   for (const [action, label] of [["approve", "Approve"], ["reject", "Reject"], ["finish", "Finish"]]) {
     if (!actions[action]) continue;
     const button = element("button", label, "action");
@@ -506,7 +512,14 @@ function card(run) {
   title.type = "button";
   title.setAttribute("aria-haspopup", "dialog");
   title.setAttribute("tabindex", "0");
-  item.append(title, element("p", run.id, "muted"), progressBar(run.tasksDone, run.tasksTotal));
+  const runLine = element("div", "", "card-run");
+  runLine.append(element("p", run.id, "muted"));
+  const state = cardState(run);
+  if (state) {
+    item.dataset.cardState = state.key;
+    runLine.append(element("span", state.label, "card-state"));
+  }
+  item.append(title, runLine, progressBar(run.tasksDone, run.tasksTotal));
   if (run.reason) item.append(element("p", run.reason, "card-reason"));
 
   const footer = element("div", "", "card-footer");
@@ -514,11 +527,10 @@ function card(run) {
   updated.dateTime = run.updatedAt;
   updated.title = run.updatedAt;
   footer.append(element("span", run.calls + " calls", "chip"), updated);
-  if (run.finishedAt) footer.append(element("span", "Finished", "chip"));
   const link = pullRequest(run.pullRequestUrl);
   if (link) footer.append(link);
   item.append(footer);
-  const actions = decisionActions(run);
+  const actions = decisionActions(run, true);
   if (actions.childElementCount) item.append(actions);
   if (run.state === "awaiting_human") item.append(commands(decisionCommands(run.id)));
   const planCommands = planApprovalCommands(run);
