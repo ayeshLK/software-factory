@@ -15,7 +15,7 @@
 import { z } from "zod";
 import { runCommand } from "../platform/index.js";
 import type { Plan } from "../schemas/plan.js";
-import type { Workspace } from "../schemas/run.js";
+import type { Run, Workspace } from "../schemas/run.js";
 import { git } from "./git.js";
 
 export interface PullRequestRequest {
@@ -293,6 +293,12 @@ export interface ShipSummary {
   effectiveRisk: string;
   riskReasons?: string[];
   testChanges?: { taskId: string; file: string; by: "person" | "judge"; for?: string[]; sameModel?: true; removed: string[]; added: string[] }[];
+  conflicts?: NonNullable<Run["conflicts"]>;
+}
+
+/** Longer than any run of tildes inside, so no line can close the fence. */
+function fenceFor(lines: string[]): string {
+  return "~".repeat(Math.max(3, ...lines.flatMap((line) => line.match(/~+/g) ?? []).map((run) => run.length + 1)));
 }
 
 /** The lines taken out of and put into accepted tests, fenced so that they can neither render nor mention anyone. */
@@ -305,8 +311,7 @@ export function changedTests(changes: NonNullable<ShipSummary["testChanges"]>): 
   let left = 0;
   const shown = ["### Changed tests", "These accepted test lines were changed after a judgement. Read them before merging.", ...changes.flatMap((c) => {
     const body = [...clip(c.removed, "-"), ...clip(c.added, "+")];
-    // Longer than any run of tildes inside, so no line can close the fence.
-    const fence = "~".repeat(Math.max(3, ...body.flatMap((line) => line.match(/~+/g) ?? []).map((run) => run.length + 1)));
+    const fence = fenceFor(body);
     const who = c.by === "person" ? "asked for by a person" : `asked for by the judge, passed a blind check${c.sameModel ? " by the same model" : ""}`;
     const about = c.for?.length ? `, about ${c.for.join(", ").replace(/[`@]/g, "").slice(0, 200)}` : "";
     const entry = ["", `Task ${c.taskId}, \`${c.file.replace(/`/g, "")}\` (${who}${about}):`, `${fence}diff`, ...body, fence];
@@ -319,6 +324,34 @@ export function changedTests(changes: NonNullable<ShipSummary["testChanges"]>): 
     return entry;
   })];
   return [...shown, ...(left ? ["", `${left} more changed file(s) are not shown here. Compare them in the branch's commits before merging.`] : []), ""];
+}
+
+const conflictEndings = {
+  withdrawn: "the reviewer withdrew the request",
+  kept: "the design was kept",
+  taken: "this change departs from the design line, and a person accepted it",
+  restarted: "the task was started again",
+};
+
+/** The reported conflicts with the design, their texts fenced so that they can neither render nor mention anyone. */
+function designConflicts(conflicts: NonNullable<ShipSummary["conflicts"]>): string[] {
+  const fenced = (text: string) => {
+    const body = text.length > 500 ? `${text.slice(0, 500)}...` : text;
+    const fence = fenceFor([body]);
+    return [`${fence}text`, body, fence];
+  };
+  return [
+    "### Conflicts with the design",
+    ...conflicts.flatMap(({ taskId, line, request, ending }) => [
+      "",
+      `Task ${taskId}${ending ? `: ${conflictEndings[ending]}` : ""}.`,
+      "Design line:",
+      ...fenced(line),
+      "Contested request:",
+      ...fenced(request),
+    ]),
+    "",
+  ];
 }
 
 export function buildPullRequestBody(s: ShipSummary): string {
@@ -342,6 +375,7 @@ export function buildPullRequestBody(s: ShipSummary): string {
     ...s.tasks.map((t) => `- [${t.status === "done" ? "x" : " "}] ${t.id}: ${t.description}`),
     "",
     ...(s.testChanges?.length ? changedTests(s.testChanges) : []),
+    ...(s.conflicts?.length ? designConflicts(s.conflicts) : []),
     "### Verification",
     ...s.verification.map((v) => `- ${v.ok ? "PASS" : "FAIL"} ${v.name}`),
     "",

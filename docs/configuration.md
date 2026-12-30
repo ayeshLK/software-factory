@@ -175,6 +175,22 @@ software-factory approve <run>                                    # start the ta
 
 If the run's worktree changed while it waited, `--fault` is refused. The reviewer's reasons are in the run's evidence folder, and `report --all` counts judgements and how often you overruled them. Each failed check costs one extra reviewer call. A merge of the base branch is not judged.
 
+#### A conflict with the design
+
+A reviewer can ask for something the plan's `design.md` rules out. In a plan task, a coder that answers review comments can leave the code as it is and reply `CONFLICT: design.md, "<line>"`. The factory checks that the line is a whole line of the approved design, runs the verification commands, and asks the reviewer to reconsider. A reviewer that withdraws lets the run go on. A reviewer that insists, or gives a reply that cannot be used, stops the run and keeps the task's work. An unusable reply does so only for a line you have not settled: for a line you kept earlier, it counts as a failed attempt under the ordinary retry rules, without another conflict stop. The stop message and `status <run>` show the design line and the contested request. Then you answer:
+
+```sh
+software-factory approve <run> --keep-design   # drop the contested request; other changes still go to the coder
+software-factory approve <run> --take-review   # the coder makes the change, although it departs from the design
+software-factory approve <run>                 # start the task again from its last commit
+```
+
+Either flag renews the task's retries. With `--keep-design` and no other change asked for, the work is checked and reviewed again without a coder step. A change you take is checked like any other, and the coder still cannot change a protected test. The flags are refused if the run's worktree changed while it waited, and cannot be combined with each other or with `--fault`. The dashboard's approve button starts the task again.
+
+Your decision holds for the rest of the task, also if it is started again: its coder, reviewer and judge are told the line and the decision, and the accepted change when you took the review. If a reviewer insists on a line you kept, the request is dropped without a stop.
+
+The run's pull request lists each reconsidered conflict under `### Conflicts with the design`: the task, the design line, the contested request (the reviewer's, or else the comments the coder answered) and how it ended (withdrawn by the reviewer, design kept, review taken, or task started again). The line and the request are fenced, so they neither render nor mention anyone, and each is cut to 500 characters. A conflict does not change the risk level by itself.
+
 #### What the coder said last
 
 When a task, a follow-up round or a follow-up base merge stops for you, for any reason but a budget, the factory keeps the reply of its last coder step, or the step's error when it failed. The stop message and `status <run>` show it under a label that says whose words they are and names the file, `evidence/<task>-coder-last.txt` in the run directory (`<task>` is the task id, `follow-up` or `follow-up-merge`). A reply is the coder's own claim: the factory does not check it. The first 1,500 characters are shown; the file holds the rest. A follow-up round also keeps the step when its push then stops for you, and `watch` prints a stop it drives a follow-up into. `resume --no-prompt` names the file but leaves the text out, since its output may be saved.
@@ -358,7 +374,7 @@ software-factory prompts show reviewer.review --harness codex
 | User | `~/.software-factory/prompts` (`$SOFTWARE_FACTORY_HOME/prompts` when set) |
 | Project | `.software-factory/prompts` (set with `risk.promptDir`) |
 
-A file is named after the prompt it adds to: `planner.openspec.md`, `planner.builtin.md`, `coder.md`, `tester.verify.md`, `reviewer.review.md`, `reviewer.triage.md`, `publisher.md`. A project that still has `reviewer.verify.md` keeps it working as `tester.verify.md`, unless a file under the new name exists. Add `.claude` or `.codex` before `.md` for a variant that applies only when the role runs on that harness (`coder.codex.md`); with no variant, the plain file applies. A file with any other name is rejected, so a typo is not silently ignored.
+A file is named after the prompt it adds to: `planner.openspec.md`, `planner.builtin.md`, `coder.md`, `tester.verify.md`, `reviewer.review.md`, `reviewer.reconsider.md`, `reviewer.triage.md`, `publisher.md`. A project that still has `reviewer.verify.md` keeps it working as `tester.verify.md`, unless a file under the new name exists. Add `.claude` or `.codex` before `.md` for a variant that applies only when the role runs on that harness (`coder.codex.md`); with no variant, the plain file applies. A file with any other name is rejected, so a typo is not silently ignored.
 
 Files are markdown. By default they are appended to the built-in role guidance, user files first and project files last, so the project has the last word. Changes to project prompt files raise the computed risk to at least high.
 
