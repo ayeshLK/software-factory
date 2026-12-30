@@ -113,8 +113,8 @@ describe("a run with a red check command", () => {
     const w = await world({ redCheck: `echo {testFiles} >> ${record} && node --test {testFiles}` });
     expect(await run(w)).toBe(0);
     expect((await lastRun(w)).state).toBe("done");
-    expect(readFileSync(record, "utf8").trim().split("\n")).toEqual([1, 2, 3].flatMap((n) => [`test/t${n}.test.js`, `test/t${n}.test.js`]));
-    expect((await reds(w)).map((e) => e.data?.["targeted"])).toEqual([1, 1, 1]);
+    expect(readFileSync(record, "utf8").trim().split("\n")).toEqual([1, 2].flatMap((n) => [`test/t${n}.test.js`, `test/t${n}.test.js`]));
+    expect((await reds(w)).map((e) => e.data?.["targeted"])).toEqual([1, 1, undefined]);
   });
 
   // scenario: the-red-check-runs-the-tasks-test-files-when-the-plan-says-how/one-file-passes
@@ -126,14 +126,21 @@ describe("a run with a red check command", () => {
   });
 
   // scenario: a-targeted-red-is-confirmed-by-a-green/green-confirms
-  it("keeps what the green run writes out of the review and the commit", async () => {
-    const marker = join(mkdtempSync(join(tmpdir(), "ran-")), "n");
-    const w = await world({ redCheck: `node --test {testFiles} && echo left > leftover.txt && echo >> lib.js; echo >> ${marker}; node --test {testFiles}` });
+  it("keeps what the command writes or stages out of the worktree and the commit", async () => {
+    const w = await world({ redCheck: "echo left > leftover.txt; echo '// changed' >> lib.js; git add -A; node --test {testFiles}" });
     expect(await run(w)).toBe(0);
     const done = await lastRun(w);
     expect(done.state).toBe("done");
-    expect(readFileSync(marker, "utf8").length).toBeGreaterThan(0);
     expect(await sh(done.workspace!.path, ["ls-files", "leftover.txt"])).toBe("");
+    expect(readFileSync(join(done.workspace!.path, "lib.js"), "utf8")).not.toContain("// changed");
+  });
+
+  // scenario: the-red-check-runs-the-tasks-test-files-when-the-plan-says-how/helper-file
+  it("takes no file for a task that owns no scenario", () => {
+    const dir = mkdtempSync(join(tmpdir(), "red-"));
+    put(dir, "test/a.test.js", "// scenario: a/one\n");
+    expect(targetedTests(dir, ["test/a.test.js"], [])).toEqual([]);
+    expect(targetedTests(dir, ["test/a.test.js"], undefined)).toEqual([]);
   });
 
   // scenario: the-red-check-runs-the-tasks-test-files-when-the-plan-says-how/broken-environment

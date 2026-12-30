@@ -34,7 +34,7 @@ const PLAIN_PATH = /^[A-Za-z0-9_][A-Za-z0-9._/@+-]*$/;
 export function targetedTests(root: string, tests: readonly string[], covered: readonly string[] | undefined): string[] {
   const wanted = new Set(covered);
   const claiming = tests.filter((path) => existsSync(join(root, path))
-    && [...readClaims(root, [path]).keys()].some((claim) => wanted.size === 0 || wanted.has(claim)));
+    && [...readClaims(root, [path]).keys()].some((claim) => wanted.has(claim)));
   return claiming.every((path) => PLAIN_PATH.test(path)) ? claiming.sort() : [];
 }
 

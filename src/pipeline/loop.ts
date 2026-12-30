@@ -165,6 +165,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   /** What a person has decided, for every later input of this task but the tester's. */
   const settled = () => settledSection(conflictsOfTask());
   const taskStart = saved ? new Map(saved.taskStart) : merge ? new Map<string, string>() : await snapshot(ws.path);
+  // Kept through a stop: a coder may commit, and the full red check must not run with its work.
+  const startCommit = saved?.startCommit ?? (await git(ws.path, ["rev-parse", "HEAD"])).trim();
   // Protected tests and their content. A null value means the tester deleted the file.
   const acceptance = new Map<string, string | null>();
   let needsTests = item.testsFirst || item.editTests;
@@ -317,6 +319,17 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     return { results, red, files, passing: passed.length > 0 ? ` These test files pass without it: ${passed.join(", ")}.` : "" };
   }
 
+  /** Run in a throwaway copy, so that nothing a command writes, stages or removes reaches the run's worktree. */
+  async function inCopy<T>(from: Parameters<typeof exportTree>[2], use: (dir: string) => Promise<T>): Promise<T> {
+    const dir = join(await testerRoot(ws.repo), `${runId}-${id.replace(/[^A-Za-z0-9._-]/g, "_")}-${randomBytes(3).toString("hex")}`);
+    try {
+      await exportTree(ws.path, dir, from);
+      return await use(dir);
+    } finally {
+      removeTree(dir);
+    }
+  }
+
   /**
    * A red check command that finds no test in a file fails too, so each file it showed as red has to pass with the code.
    * When one does not, the command proves nothing here, and the full red check of the task's starting commit decides.
@@ -324,33 +337,31 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   async function confirmRed(attempt: number): Promise<void> {
     const files = [...targeted].filter((p) => acceptance.get(p) != null).sort();
     if (files.length === 0) return;
-    // What passed verification is staged, so that whatever the command changes can be put back before the review.
-    await git(ws.path, ["add", "-A"]);
-    const verified = await snapshot(ws.path);
-    const green = await runCommands(ws.path, targetedCommands(redCommand!, files), verifyOptions);
-    await revertPaths(ws, changedBetween(verified, await snapshot(ws.path)), "index");
+    const green = await inCopy({ uncommitted: true }, (dir) => runCommands(dir, targetedCommands(redCommand!, files), verifyOptions));
     signal?.throwIfAborted();
     if (green.every((r) => r.ok)) return;
-    const dir = join(await testerRoot(ws.repo), `${runId}-${id.replace(/[^A-Za-z0-9._-]/g, "_")}-${randomBytes(3).toString("hex")}`);
-    try {
-      await exportTree(ws.path, dir);
-      copyTests(dir, acceptedTests());
+    const problem = await inCopy({ revision: startCommit }, async (dir) => {
+      const accepted = acceptedTests();
+      copyTests(dir, accepted);
+      const every = [...new Set([...accepted.keys(), ...await listTestFiles(dir, rules)])];
+      const unsafe = new Set(unsafeTests(dir, every));
+      const frozen = freezeTests(dir, every.filter((p) => !unsafe.has(p)));
       const full = await runCommands(dir, pinned!, verifyOptions);
       signal?.throwIfAborted();
-      const kind = item.interface?.length && !full.every((r) => r.ok) ? classifyRed(full, item.interface, dir) : undefined;
-      if (full.every((r) => r.ok) || kind?.kind === "environment") {
-        const reason = kind?.kind === "environment"
-          ? `the red check could not tell a missing implementation from a broken environment: ${kind.reason}`
-          : "the new tests pass without any implementation, although the red check command failed for them; correct that command in the plan";
-        gate("red", false, attempt, reason, { fallback: files.length }, kind?.kind === "environment" ? kind.detail : undefined);
-        store.save(transition(store.load(runId), "awaiting_human", clock(), { reason, resumeTo: "building" }));
-        throw new StopRun(reason);
-      }
-      gate("red", true, attempt, "", { fallback: files.length });
-      targeted.clear();
-    } finally {
-      removeTree(dir);
+      if ((await testsChangedSince(dir, frozen, rules)).length > 0) return { reason: "the pinned commands changed the test files in the red check" };
+      if (full.every((r) => r.ok)) return { reason: "the new tests pass without any implementation, although the red check command failed for them; correct that command in the plan" };
+      const missing = full.find((r) => r.exitCode === 126 || r.exitCode === 127);
+      if (missing) return { reason: `the red check could not tell a missing implementation from a broken environment: ${missing.name} could not run`, detail: missing.output };
+      const kind = item.interface?.length ? classifyRed(full, item.interface, dir) : undefined;
+      return kind?.kind === "environment" ? { reason: `the red check could not tell a missing implementation from a broken environment: ${kind.reason}`, detail: kind.detail } : undefined;
+    });
+    if (problem) {
+      gate("red", false, attempt, problem.reason, { fallback: files.length }, problem.detail);
+      store.save(transition(store.load(runId), "awaiting_human", clock(), { reason: problem.reason, resumeTo: "building" }));
+      throw new StopRun(problem.reason);
     }
+    gate("red", true, attempt, "", { fallback: files.length });
+    targeted.clear();
   }
 
   /**
@@ -509,7 +520,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   /** Save what is needed to carry on with the uncommitted work after a stop. Nothing is saved without a place for it. */
   async function saveWork(run: Run, kind: "judgement" | "conflict", failure: string, note: string, requests: readonly TestRequest[] | undefined, rest?: SavedTask["rest"]): Promise<{ file: string; tree: string } | undefined> {
     if (!input.evidenceDir) return undefined;
-    const state: SavedTask = { targeted: [...targeted], acceptance: [...acceptance], taskStart: [...taskStart], testsReturned, judgeRoundUsed, parallelBuilt, failure, note, ...(requests ? { requests: [...requests] } : {}), ...(rest ? { rest } : {}), ...(lastCoder ? { coder: "text" in lastCoder ? coderReference(coderReportId(run), lastCoder, input.redaction) : lastCoder } : {}) };
+    const state: SavedTask = { startCommit, targeted: [...targeted], acceptance: [...acceptance], taskStart: [...taskStart], testsReturned, judgeRoundUsed, parallelBuilt, failure, note, ...(requests ? { requests: [...requests] } : {}), ...(rest ? { rest } : {}), ...(lastCoder ? { coder: "text" in lastCoder ? coderReference(coderReportId(run), lastCoder, input.redaction) : lastCoder } : {}) };
     // Beside the evidence, not in it: this holds whole test files, which exports and archives must not copy.
     const dir = join(input.evidenceDir, "..", "state");
     mkdirSync(dir, { recursive: true });
@@ -959,22 +970,25 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
             gate("acceptance-tests-valid", false, attempt, testFeedback);
             continue;
           }
-          // Every test file, so that one the command adds or rewrites is noticed, whoever wrote it.
-          let frozen: AcceptedTests | undefined;
-          if (redCommand) {
-            const every = [...new Set([...tests, ...await listTestFiles(ws.path, rules)])];
-            const unsafe = new Set(unsafeTests(ws.path, every));
-            frozen = freezeTests(ws.path, every.filter((p) => !unsafe.has(p)));
-          }
-          const red = await redCheck(ws.path, tests, verifyOptions);
-          const rewritten = frozen ? await testsChangedSince(ws.path, frozen, rules) : [];
+          // With files for the plan's command, the check runs in a copy, so its writes never reach the worktree.
+          const check = async (dir: string) => {
+            const every = [...new Set([...tests, ...await listTestFiles(dir, rules)])];
+            const unsafe = new Set(unsafeTests(dir, every));
+            const frozen = freezeTests(dir, every.filter((p) => !unsafe.has(p)));
+            const red = await redCheck(dir, tests, verifyOptions);
+            const rewritten = await testsChangedSince(dir, frozen, rules);
+            const kind = item.interface?.length && !red.results.every((r) => r.ok) ? classifyRed(red.results, item.interface, dir) : undefined;
+            return { red, rewritten, kind };
+          };
+          const copied = redCommand && targetedTests(ws.path, tests, item.covered).length > 0;
+          const { red, rewritten, kind } = copied
+            ? await inCopy({ uncommitted: true }, check)
+            : { red: await redCheck(ws.path, tests, verifyOptions), rewritten: [] as string[], kind: undefined };
           if (rewritten.length > 0) {
-            copyTests(ws.path, frozen!);
             testFeedback = "The red check command changed your test files. Tests must not be changed by running them.";
             gate("red", false, attempt, testFeedback, { changed: rewritten.length });
             continue;
           }
-          const kind = red.files.length && item.interface?.length && !red.results.every((r) => r.ok) ? classifyRed(red.results, item.interface, ws.path) : undefined;
           if (kind?.kind === "environment") {
             const reason = `the red check could not tell a missing implementation from a broken environment: ${kind.reason}`;
             gate("red", false, attempt, reason, undefined, kind.detail);

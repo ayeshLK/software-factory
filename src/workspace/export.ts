@@ -19,18 +19,18 @@ import { runCommand } from "../platform/index.js";
 import { git } from "./git.js";
 
 /**
- * Copy HEAD's files into a folder of their own and make it a repository of its own, so the privilege checks that
+ * Copy HEAD's files, or those of `revision`, or with `uncommitted` the worktree's files as they are, into a folder of their own and make it a repository of its own, so the privilege checks that
  * need git work there. It has no link to the run's repository: `git worktree list` in the run does not show it and
  * no object or ref is shared. Untracked dependency folders cannot be exported, so `node_modules` is linked in; the
  * link is kept out of the new repository.
  */
-export async function exportTree(source: string, dest: string): Promise<string> {
+export async function exportTree(source: string, dest: string, { revision = "HEAD", uncommitted = false } = {}): Promise<string> {
   mkdirSync(dest, { recursive: true, mode: 0o700 });
   // The commit's files, written with a throwaway index so whatever the run has staged is not exported.
   const index = join(dirname(dest), `${dest.split("/").pop()}.index`);
   const env = { ...process.env, GIT_INDEX_FILE: index };
   try {
-    for (const args of [["read-tree", "HEAD"], ["checkout-index", "-a", "-f", `--prefix=${dest}/`]]) {
+    for (const args of [["read-tree", revision], ...(uncommitted ? [["add", "-A"]] : []), ["checkout-index", "-a", "-f", `--prefix=${dest}/`]]) {
       const r = await runCommand("git", args, { cwd: source, env });
       if (r.code !== 0) throw new Error(`could not export ${source}: ${r.stderr.trim()}`);
     }

@@ -29,6 +29,8 @@ export interface SavedTask {
   parallelBuilt: boolean;
   /** Test files still to be shown to pass with the red check command. */
   targeted?: string[];
+  /** The commit the task started from. */
+  startCommit?: string;
   /** At a conflict stop: what the reviewer asked for apart from the contested request. */
   rest?: { comments: string; tests: TestRequest[] };
   /** The reference to the coder's last step, when one is on record; its text is in the evidence only. */
