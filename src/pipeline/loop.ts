@@ -319,6 +319,18 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     return { results, red, files, passing: passed.length > 0 ? ` These test files pass without it: ${passed.join(", ")}.` : "" };
   }
 
+  /**
+   * Whether a failed red check says nothing because something it needs is broken. The plan's command that cannot start
+   * stops the run for any task; the rest of the classification needs a declared interface.
+   */
+  function brokenRed(red: { results: CommandResult[]; files: string[] }, entries: Parameters<typeof classifyRed>[1] | undefined, dir: string): Extract<ReturnType<typeof classifyRed>, { kind: "environment" }> | undefined {
+    if (red.results.every((r) => r.ok)) return undefined;
+    const unstarted = red.files.length ? red.results.find((r) => r.exitCode === 126 || r.exitCode === 127) : undefined;
+    if (unstarted) return { kind: "environment", reason: `${unstarted.name} could not run`, detail: unstarted.output };
+    const kind = entries?.length ? classifyRed(red.results, entries, dir) : undefined;
+    return kind?.kind === "environment" ? kind : undefined;
+  }
+
   /** Run in a throwaway copy, so that nothing a command writes, stages or removes reaches the run's worktree. */
   async function inCopy<T>(from: Parameters<typeof exportTree>[2], use: (dir: string) => Promise<T>): Promise<T> {
     const dir = join(await testerRoot(ws.repo), `${runId}-${id.replace(/[^A-Za-z0-9._-]/g, "_")}-${randomBytes(3).toString("hex")}`);
@@ -338,6 +350,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     const files = [...targeted].filter((p) => acceptance.get(p) != null).sort();
     if (files.length === 0) return;
     const green = await inCopy({ uncommitted: true }, async (dir) => {
+      // The accepted tests, not what an earlier command may have left in the worktree.
+      copyTests(dir, acceptedTests());
       const tests = await listTestFiles(dir, rules);
       const unsafe = new Set(unsafeTests(dir, tests));
       const frozen = freezeTests(dir, tests.filter((p) => !unsafe.has(p)));
@@ -356,7 +370,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       const full = await runCommands(dir, pinned!, verifyOptions);
       signal?.throwIfAborted();
       if ((await testsChangedSince(dir, frozen, rules)).length > 0) return { reason: "the pinned commands changed the test files in the red check" };
-      if (full.every((r) => r.ok)) return { reason: "the new tests pass without any implementation, although the red check command failed for them; correct that command in the plan" };
+      if (full.every((r) => r.ok)) return { reason: "the new tests pass without any implementation, although the red check command failed for them. Approving builds the task again with new tests; the red check command stays as approved, so if the command is at fault, reject this run and start a new one" };
       const missing = full.find((r) => r.exitCode === 126 || r.exitCode === 127);
       if (missing) return { reason: `the red check could not tell a missing implementation from a broken environment: ${missing.name} could not run`, detail: missing.output };
       const kind = item.interface?.length ? classifyRed(full, item.interface, dir) : undefined;
@@ -433,8 +447,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       if (item.testsFirst) {
         const red = await redCheck(dir, paths, verifyOptions);
         if ((await testsChangedSince(dir, frozen, rules)).length > 0) return fail("red", "The pinned commands changed your test files. Tests must not be changed by running them.");
-        const kind = item.interface?.length && !red.results.every((r) => r.ok) ? classifyRed(red.results, item.interface, dir) : undefined;
-        if (kind?.kind === "environment") {
+        const kind = brokenRed(red, item.interface, dir);
+        if (kind) {
           const reason = `the red check could not tell a missing implementation from a broken environment: ${kind.reason}`;
           gate("red", false, attempt, reason, undefined, kind.detail);
           if (fixing) await stopKeepingWork(reason, lastJudged.fault, lastJudged.failure, lastJudged.note, attempt);
@@ -738,8 +752,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
               log.append({ type: "attempt", taskId: id, attempt: n, parent: lastFailureSeq });
               continue;
             }
-            const kind = red.results.every((r) => r.ok) ? undefined : classifyRed(red.results, interfaceEntries, dir);
-            if (kind?.kind === "environment") {
+            const kind = brokenRed(red, interfaceEntries, dir);
+            if (kind) {
               gate("red", false, n, kind.reason, undefined, kind.detail);
               return { ok: false, reason: `the red check could not tell a missing implementation from a broken environment: ${kind.reason}`, environment: true };
             }
@@ -984,7 +998,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
             const frozen = freezeTests(dir, every.filter((p) => !unsafe.has(p)));
             const red = await redCheck(dir, tests, verifyOptions);
             const rewritten = await testsChangedSince(dir, frozen, rules);
-            const kind = item.interface?.length && !red.results.every((r) => r.ok) ? classifyRed(red.results, item.interface, dir) : undefined;
+            const kind = brokenRed(red, item.interface, dir);
             return { red, rewritten, kind };
           };
           const copied = redCommand && targetedTests(ws.path, tests, item.covered).length > 0;
@@ -996,7 +1010,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
             gate("red", false, attempt, testFeedback, { changed: rewritten.length });
             continue;
           }
-          if (kind?.kind === "environment") {
+          if (kind) {
             const reason = `the red check could not tell a missing implementation from a broken environment: ${kind.reason}`;
             gate("red", false, attempt, reason, undefined, kind.detail);
             store.save(transition(store.load(runId), "awaiting_human", clock(), { reason, resumeTo: "building" }));

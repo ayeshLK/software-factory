@@ -151,13 +151,13 @@ describe("a run with a red check command", () => {
     expect(targetedTests(dir, ["test/a.test.js"], undefined)).toEqual([]);
   });
 
-  // scenario: the-red-check-runs-the-tasks-test-files-when-the-plan-says-how/broken-environment
+  // scenario: the-red-check-runs-the-tasks-test-files-when-the-plan-says-how/command-cannot-start
   it("stops for a person when the command cannot run, though another file passes", async () => {
-    const w = await world({ redCheck: "no-such-runner {testFiles}", tasks: (text) => text.replace("(covers: slugify-text)", "(covers: slugify-text) (interface: lib.js exports f1)") });
+    const w = await world({ redCheck: "no-such-runner {testFiles}" });
     await run(w);
     const stopped = await lastRun(w);
     expect(stopped.state).toBe("awaiting_human");
-    expect(stopped.reason).toContain("a tool it needs is missing");
+    expect(stopped.reason).toContain("could not run");
   });
 
   // scenario: a-targeted-red-is-confirmed-by-a-green/fallback-agrees
@@ -176,6 +176,7 @@ describe("a run with a red check command", () => {
     const stopped = await lastRun(w);
     expect(stopped.state).toBe("awaiting_human");
     expect(stopped.reason).toContain("pass without any implementation");
+    expect(stopped.reason).toContain("start a new one");
     expect(existsSync(join(stopped.workspace!.path, "lib.js"))).toBe(true);
   });
 });

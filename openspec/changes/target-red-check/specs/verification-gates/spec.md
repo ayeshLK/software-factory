@@ -26,6 +26,11 @@ When the run has a pinned red check command, the red check SHALL run it, instead
 - **WHEN** a run of the command fails because a tool is missing
 - **THEN** the run stops for a person, as it does for a verification command
 
+#### Scenario: Command cannot start
+- **GIVEN** a task with or without a declared interface
+- **WHEN** a run of the command exits with status 126 or 127
+- **THEN** the run stops for a person
+
 ### Requirement: Only plain file names go into the red check command
 Test file paths SHALL be put into the red check command only when each holds nothing but letters, digits and `._/@+-` and starts with a letter, digit or `_`. Otherwise the red check SHALL run the verification commands.
 
