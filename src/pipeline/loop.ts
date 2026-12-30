@@ -35,6 +35,7 @@ import { evaluateVerification, failureFeedback } from "../verify/evaluate.js";
 import { checkTraceability, listTestFiles, planScenarioIds, readClaims, withoutExistingClaims } from "../verify/traceability.js";
 import { exportTree, removeTree } from "../workspace/export.js";
 import { diffForReview, discardUncommitted, git, revertPaths, testerRoot, worktreeRoot } from "../workspace/git.js";
+import { snapshotRoot } from "../workspace/snapshot.js";
 import type { InterfaceEntry } from "../planning/tasks.js";
 import { assemble } from "../prompts/assemble.js";
 import type { PromptKey } from "../prompts/core.js";
@@ -237,8 +238,30 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     throw new StopRun(reason);
   }
 
+  // Found once, so that a step awaits nothing for it while the repository has no snapshots.
+  const snapshots = await snapshotRoot(ws.repo);
+
+  /** Saved work is kept from every agent: the folder a step must be denied, if its harness can deny it. */
+  async function snapshotsToDeny(role: "coder" | "tester" | "reviewer", agent: RoleAgent, attempt: number): Promise<string | undefined> {
+    // Sandboxes match real paths. Resolved before the await: another run's finish may remove the folder during it.
+    let real: string;
+    try {
+      real = realpathSync(snapshots);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+    if (await agent.adapter.canDenyRead?.()) return real;
+    const recorded = log.read().some((e) => e.type === "gate" && e.gate === "snapshot-boundary" && e.taskId === id && e.role === role);
+    if (!recorded) log.append({ type: "gate", gate: "snapshot-boundary", ok: true, taskId: id, attempt, role, data: { mode: "unavailable" } });
+    return undefined;
+  }
+
   async function step(role: "coder" | "tester" | "reviewer", phase: string, agent: RoleAgent, key: PromptKey, runInput: string, privilege: Privilege, attempt: number, where: { cwd?: string; denyRead?: string[]; signal?: AbortSignal } = {}): Promise<StepResult> {
     const stepSignal = where.signal ?? signal;
+    const hasSnapshots = existsSync(snapshots);
+    const snapshotDeny = hasSnapshots ? await snapshotsToDeny(role, agent, attempt) : undefined;
+    if (snapshotDeny) where = { ...where, denyRead: [...(where.denyRead ?? []), snapshotDeny] };
     stepSignal?.throwIfAborted();
     const run = recordCall(store.load(runId));
     store.save(run);
@@ -250,8 +273,9 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       values: { base_branch: ws.baseBranch, verification_commands: pinnedForPrompt },
     });
     const sessionKey = `${role}:${phase}`;
-    // A step with a read boundary starts a new session: a resumed one would not keep the boundary.
-    const resumeSessionId = input.retrySession?.[role] === "resume" && !where.denyRead ? lastSession.get(sessionKey) : undefined;
+    // A step with a read boundary starts a new session: a resumed one would not keep the boundary. So does every step
+    // once there are snapshots, whether or not the harness can deny them.
+    const resumeSessionId = input.retrySession?.[role] === "resume" && !where.denyRead && !hasSnapshots ? lastSession.get(sessionKey) : undefined;
     const allowance = stepAllowance(run, budgets, clock());
     if ("breach" in allowance) stopForBudget(allowance.breach);
     const { timeoutMs } = allowance;
