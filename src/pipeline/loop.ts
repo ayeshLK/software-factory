@@ -324,14 +324,17 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   async function confirmRed(attempt: number): Promise<void> {
     const files = [...targeted].filter((p) => acceptance.get(p) != null).sort();
     if (files.length === 0) return;
+    // What passed verification is staged, so that whatever the command changes can be put back before the review.
+    await git(ws.path, ["add", "-A"]);
+    const verified = await snapshot(ws.path);
     const green = await runCommands(ws.path, targetedCommands(redCommand!, files), verifyOptions);
-    restoreProtected();
+    await revertPaths(ws, changedBetween(verified, await snapshot(ws.path)), "index");
     signal?.throwIfAborted();
     if (green.every((r) => r.ok)) return;
     const dir = join(await testerRoot(ws.repo), `${runId}-${id.replace(/[^A-Za-z0-9._-]/g, "_")}-${randomBytes(3).toString("hex")}`);
     try {
       await exportTree(ws.path, dir);
-      copyTests(dir, new Map([...acceptance].map(([p, content]) => [p, content === null ? null : { bytes: Buffer.from(content), mode: 0o644 }])));
+      copyTests(dir, acceptedTests());
       const full = await runCommands(dir, pinned!, verifyOptions);
       signal?.throwIfAborted();
       const kind = item.interface?.length && !full.every((r) => r.ok) ? classifyRed(full, item.interface, dir) : undefined;
@@ -351,19 +354,26 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   }
 
   /**
+   * The accepted tests as files. The protected contents, not the worktree's files: a command may have rewritten one from
+   * the implementation. Where the worktree still reads as accepted, its own bytes are used, so a file that is not text
+   * stays exact.
+   */
+  function acceptedTests(): AcceptedTests {
+    return new Map([...acceptance].map(([p, content]) => {
+      if (content === null) return [p, null];
+      const bytes = readOrNull(ws.path, p) === content ? readFileSync(join(ws.path, p)) : Buffer.from(content);
+      return [p, { bytes, mode: (lstatSync(join(ws.path, p), { throwIfNoEntry: false })?.mode ?? 0o644) & 0o777 }];
+    }));
+  }
+
+  /**
    * Have the tester add the requested tests in a copy of the task's starting commit that holds the accepted tests, with
    * the run's worktree denied to it. True once they pass the checks and are the protected tests.
    */
   async function addRequestedTests(attempt: number): Promise<boolean> {
     const dir = join(await testerRoot(ws.repo), `${runId}-${id.replace(/[^A-Za-z0-9._-]/g, "_")}-${randomBytes(3).toString("hex")}`);
     try {
-      // The protected contents, not the worktree's files: a command may have rewritten one from the implementation.
-      // Where the worktree still reads as accepted, its own bytes are used, so a file that is not text stays exact.
-      const before: AcceptedTests = new Map([...acceptance].map(([p, content]) => {
-        if (content === null) return [p, null];
-        const bytes = readOrNull(ws.path, p) === content ? readFileSync(join(ws.path, p)) : Buffer.from(content);
-        return [p, { bytes, mode: (lstatSync(join(ws.path, p), { throwIfNoEntry: false })?.mode ?? 0o644) & 0o777 }];
-      }));
+      const before = acceptedTests();
       const copy = async () => { await exportTree(ws.path, dir); copyTests(dir, before); };
       await copy();
       const real = (path: string) => { try { return realpathSync(path); } catch { return path; } };
@@ -405,8 +415,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       if (item.testsFirst) {
         const red = await redCheck(dir, paths, verifyOptions);
         if ((await testsChangedSince(dir, frozen, rules)).length > 0) return fail("red", "The pinned commands changed your test files. Tests must not be changed by running them.");
-        if (!red.red) return fail("red", `Your tests pass without any implementation. Write tests that fail until the behavior exists.${red.passing}`);
-        const kind = item.interface?.length ? classifyRed(red.results, item.interface, dir) : undefined;
+        const kind = item.interface?.length && !red.results.every((r) => r.ok) ? classifyRed(red.results, item.interface, dir) : undefined;
         if (kind?.kind === "environment") {
           const reason = `the red check could not tell a missing implementation from a broken environment: ${kind.reason}`;
           gate("red", false, attempt, reason, undefined, kind.detail);
@@ -414,6 +423,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           store.save(transition(store.load(runId), "awaiting_human", clock(), { reason, resumeTo: "building" }));
           throw new StopRun(reason);
         }
+        if (!red.red) return fail("red", `Your tests pass without any implementation. Write tests that fail until the behavior exists.${red.passing}`);
         gate("red", true, attempt, "", { tests: paths.length, ...(red.files.length ? { targeted: red.files.length } : {}) });
         for (const file of red.files) targeted.add(file);
       }
@@ -710,12 +720,12 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
               log.append({ type: "attempt", taskId: id, attempt: n, parent: lastFailureSeq });
               continue;
             }
-            const kind = red.red ? classifyRed(red.results, interfaceEntries, dir) : undefined;
+            const kind = red.results.every((r) => r.ok) ? undefined : classifyRed(red.results, interfaceEntries, dir);
             if (kind?.kind === "environment") {
               gate("red", false, n, kind.reason, undefined, kind.detail);
               return { ok: false, reason: `the red check could not tell a missing implementation from a broken environment: ${kind.reason}`, environment: true };
             }
-            if (!kind) {
+            if (!red.red) {
               problem = `Your tests pass without any implementation, so they do not test anything yet. Write tests that fail until the behavior exists.${red.passing}`;
               gate("red", false, n, problem);
             } else {
@@ -942,7 +952,35 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         testFeedback = problems.join("\n");
         if (!gate("acceptance-tests-valid", problems.length === 0, attempt, testFeedback)) continue;
         if (item.testsFirst) {
+          // Only the plan's command is held to this here; without one the check is as it always was.
+          const linked = redCommand ? unsafeTests(ws.path, tests) : [];
+          if (linked.length > 0) {
+            testFeedback = `test files must be regular files, not links: ${linked.join(", ")}`;
+            gate("acceptance-tests-valid", false, attempt, testFeedback);
+            continue;
+          }
+          // Every test file, so that one the command adds or rewrites is noticed, whoever wrote it.
+          let frozen: AcceptedTests | undefined;
+          if (redCommand) {
+            const every = [...new Set([...tests, ...await listTestFiles(ws.path, rules)])];
+            const unsafe = new Set(unsafeTests(ws.path, every));
+            frozen = freezeTests(ws.path, every.filter((p) => !unsafe.has(p)));
+          }
           const red = await redCheck(ws.path, tests, verifyOptions);
+          const rewritten = frozen ? await testsChangedSince(ws.path, frozen, rules) : [];
+          if (rewritten.length > 0) {
+            copyTests(ws.path, frozen!);
+            testFeedback = "The red check command changed your test files. Tests must not be changed by running them.";
+            gate("red", false, attempt, testFeedback, { changed: rewritten.length });
+            continue;
+          }
+          const kind = red.files.length && item.interface?.length && !red.results.every((r) => r.ok) ? classifyRed(red.results, item.interface, ws.path) : undefined;
+          if (kind?.kind === "environment") {
+            const reason = `the red check could not tell a missing implementation from a broken environment: ${kind.reason}`;
+            gate("red", false, attempt, reason, undefined, kind.detail);
+            store.save(transition(store.load(runId), "awaiting_human", clock(), { reason, resumeTo: "building" }));
+            throw new StopRun(reason);
+          }
           if (!red.red) {
             testFeedback = `Your tests pass without any implementation, so they do not test anything yet. Write tests that fail until the behavior exists.${red.passing}`;
             gate("red", false, attempt, testFeedback);

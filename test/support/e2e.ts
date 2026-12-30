@@ -61,7 +61,7 @@ export interface World {
 
 /** A repository with a remote, a config, and stub harnesses that behave like a simple, competent agent team. */
 /** `setup` and `redCheck`: commands the fake planner declares in the plan's `## Setup` and `## Red check` sections. */
-export async function world(options: { config?: unknown; withConfig?: boolean; setup?: string; redCheck?: string } = {}): Promise<World> {
+export async function world(options: { config?: unknown; withConfig?: boolean; setup?: string; redCheck?: string; tasks?: (text: string) => string } = {}): Promise<World> {
   const repo = await initRepo();
   const bare = await addBareRemote(repo);
   const home = mkdtempSync(join(tmpdir(), "sf-home-"));
@@ -93,6 +93,7 @@ export async function world(options: { config?: unknown; withConfig?: boolean; s
           options.redCheck ? `\n## Red check\n\n- test: \`${options.redCheck}\`\n` : "",
         ];
         writeFileSync(join(dest, "design.md"), design + sections.join(""));
+        if (options.tasks) writeFileSync(join(dest, "tasks.md"), options.tasks(readFileSync(join(dest, "tasks.md"), "utf8")));
         return result("claude", '{"change": "add-slugify"}', `planner${calls.planner.length}`);
       }
       if (req.prompt.startsWith("PHASE: VERIFY")) {

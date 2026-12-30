@@ -24,7 +24,7 @@ import { RunStore } from "../src/run/store.js";
 import { targetedCommands, targetedTests } from "../src/verify/red-check.js";
 import { factoryDir } from "../src/workspace/git.js";
 import { SCENARIOS, world, type World } from "./support/e2e.js";
-import { put } from "./support/git.js";
+import { put, sh } from "./support/git.js";
 
 const OPENSPEC = "test/fixtures/plans/openspec-style/add-slugify";
 const SECTION = (command: string) => `\n## Red check\n\n- test: \`${command}\`\n`;
@@ -123,6 +123,26 @@ describe("a run with a red check command", () => {
     w.script.testSource = (call) => (call === 1 ? PASSES_ANYWAY : undefined);
     expect(await run(w)).toBe(0);
     expect((await reds(w))[0]!.ok).toBe(false);
+  });
+
+  // scenario: a-targeted-red-is-confirmed-by-a-green/green-confirms
+  it("keeps what the green run writes out of the review and the commit", async () => {
+    const marker = join(mkdtempSync(join(tmpdir(), "ran-")), "n");
+    const w = await world({ redCheck: `node --test {testFiles} && echo left > leftover.txt && echo >> lib.js; echo >> ${marker}; node --test {testFiles}` });
+    expect(await run(w)).toBe(0);
+    const done = await lastRun(w);
+    expect(done.state).toBe("done");
+    expect(readFileSync(marker, "utf8").length).toBeGreaterThan(0);
+    expect(await sh(done.workspace!.path, ["ls-files", "leftover.txt"])).toBe("");
+  });
+
+  // scenario: the-red-check-runs-the-tasks-test-files-when-the-plan-says-how/broken-environment
+  it("stops for a person when the command cannot run, though another file passes", async () => {
+    const w = await world({ redCheck: "no-such-runner {testFiles}", tasks: (text) => text.replace("(covers: slugify-text)", "(covers: slugify-text) (interface: lib.js exports f1)") });
+    await run(w);
+    const stopped = await lastRun(w);
+    expect(stopped.state).toBe("awaiting_human");
+    expect(stopped.reason).toContain("a tool it needs is missing");
   });
 
   // scenario: a-targeted-red-is-confirmed-by-a-green/fallback-agrees
