@@ -26,6 +26,8 @@
 - A task with many test files repeats the build once per file → still far below a full suite for the usual one to three files. To be measured before release.
 - A file that only gained tests still holds passing ones, so it fails as long as one new test fails → same as today's level for that file.
 
+- Targeted runs and the fallback use the same throwaway copy as the parallel red check, with its limits: `node_modules` is linked from the worktree, so a runner that writes there writes to the live one, and other ignored setup outputs, such as `.venv`, are not in the copy. A command that cannot start stops the run; a missing library in a task without an interface could still read as red in the fallback. Fixing this belongs to the copy itself.
+
 ## Open Questions
 
 None. Measured here: one test file takes 1.4s (13s for a heavy one) against 292s for the suite, and tests need no build first.

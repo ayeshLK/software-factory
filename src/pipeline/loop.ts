@@ -337,9 +337,16 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   async function confirmRed(attempt: number): Promise<void> {
     const files = [...targeted].filter((p) => acceptance.get(p) != null).sort();
     if (files.length === 0) return;
-    const green = await inCopy({ uncommitted: true }, (dir) => runCommands(dir, targetedCommands(redCommand!, files), verifyOptions));
+    const green = await inCopy({ uncommitted: true }, async (dir) => {
+      const tests = await listTestFiles(dir, rules);
+      const unsafe = new Set(unsafeTests(dir, tests));
+      const frozen = freezeTests(dir, tests.filter((p) => !unsafe.has(p)));
+      const results = await runCommands(dir, targetedCommands(redCommand!, files), verifyOptions);
+      // A run that passes by rewriting a test has shown nothing about the accepted ones.
+      return results.every((r) => r.ok) && (await testsChangedSince(dir, frozen, rules)).length === 0;
+    });
     signal?.throwIfAborted();
-    if (green.every((r) => r.ok)) return;
+    if (green) return;
     const problem = await inCopy({ revision: startCommit }, async (dir) => {
       const accepted = acceptedTests();
       copyTests(dir, accepted);

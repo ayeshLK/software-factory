@@ -45,6 +45,10 @@ When the red check used the red check command, the factory SHALL run it again fo
 - **WHEN** the green run fails
 - **THEN** the full red check runs, and the tests are rejected if it passes
 
+#### Scenario: Green rewrites a test
+- **WHEN** a green run exits successfully after changing a test file
+- **THEN** it does not confirm the red, and the full red check decides
+
 #### Scenario: Fallback agrees
 - **WHEN** a green run fails and the full red check is red
 - **THEN** the tests are accepted and the trace records the fallback

@@ -135,6 +135,14 @@ describe("a run with a red check command", () => {
     expect(readFileSync(join(done.workspace!.path, "lib.js"), "utf8")).not.toContain("// changed");
   });
 
+  // scenario: a-targeted-red-is-confirmed-by-a-green/green-rewrites-a-test
+  it("does not take a pass that rewrote the test as confirmation", async () => {
+    // Fails while the code is missing; once it is there, "updates" the test and passes.
+    const w = await world({ redCheck: "node --test {testFiles} && echo '// updated' >> {testFiles}" });
+    expect(await run(w)).toBe(0);
+    expect((await reds(w)).some((e) => e.data?.["fallback"] === 1)).toBe(true);
+  });
+
   // scenario: the-red-check-runs-the-tasks-test-files-when-the-plan-says-how/helper-file
   it("takes no file for a task that owns no scenario", () => {
     const dir = mkdtempSync(join(tmpdir(), "red-"));
