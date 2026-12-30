@@ -1,6 +1,6 @@
 ## 1. Board and page layout
 
-- [ ] 1.1 Narrow the columns without cards, marked with `data-empty="true"` on `.column` in the served markup and by `renderBoard`, and lay the page out as a wrapping header row above a board that fills the rest of the window, following the markup and style contract in design.md. Verified by tests that render boards with and without a filter and check the served markup and styles. Not in this task: card contents, jump links, connection status, new header figures or saved column widths. (depends: none) (covers: narrow-empty-columns, page-layout) (interface: src/control-plane/page.ts exports dashboardPage, dashboardScript)
+- [x] 1.1 Narrow the columns without cards, marked with `data-empty="true"` on `.column` in the served markup and by `renderBoard`, and lay the page out as a wrapping header row above a board that fills the rest of the window, following the markup and style contract in design.md. Verified by tests that render boards with and without a filter and check the served markup and styles. Not in this task: card contents, jump links, connection status, new header figures or saved column widths. (depends: none) (covers: narrow-empty-columns, page-layout) (interface: src/control-plane/page.ts exports dashboardPage, dashboardScript)
 
 ## 2. Cards
 
