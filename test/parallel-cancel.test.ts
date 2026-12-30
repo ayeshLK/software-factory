@@ -76,6 +76,8 @@ describe("a tester that gives up before the coder's step has started", () => {
 
   it("stops for a person when the red check finds a broken environment", async () => {
     const r = await giveUpBeforeTheCoderStarts(GOOD_TEST.replace(`require("../slug.js")`, `require("left-pad-that-does-not-exist")`));
+    expect(r.error).toBeUndefined();
+    expect(r.status).toBe("stopped");
     expect(r.coderSteps).toBe(0);
     expect(r.run.state).toBe("awaiting_human");
     expect(r.run.reason).toContain("broken environment");
