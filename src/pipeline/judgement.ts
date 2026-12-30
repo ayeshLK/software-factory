@@ -27,6 +27,8 @@ export interface SavedTask {
   /** Tests a review asked for that could not be sent to the tester, for a person who answers that they are wanted. */
   requests?: TestRequest[];
   parallelBuilt: boolean;
+  /** Test files still to be shown to pass with the red check command. */
+  targeted?: string[];
   /** At a conflict stop: what the reviewer asked for apart from the contested request. */
   rest?: { comments: string; tests: TestRequest[] };
   /** The reference to the coder's last step, when one is on record; its text is in the evidence only. */

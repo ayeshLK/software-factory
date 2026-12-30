@@ -29,7 +29,8 @@ import type { Run, Workspace } from "../schemas/run.js";
 import type { EventLog } from "../trace/log.js";
 import type { RedactionOptions } from "../trace/redact.js";
 import { checkPlanImmutable, restoreApprovedPlan } from "../verify/approval.js";
-import { runCommands } from "../verify/commands.js";
+import { runCommands, type CommandResult } from "../verify/commands.js";
+import { targetedCommands, targetedTests } from "../verify/red-check.js";
 import { evaluateVerification, failureFeedback } from "../verify/evaluate.js";
 import { checkTraceability, listTestFiles, planScenarioIds, readClaims, withoutExistingClaims } from "../verify/traceability.js";
 import { exportTree, removeTree } from "../workspace/export.js";
@@ -299,6 +300,56 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   /** Concerns the factory adds to the reviewer's: requests it would not pass on. */
   const ownConcerns: string[] = [];
 
+  const redCommand = initialRun.pinnedRedCheck;
+  /** Test files the red check command showed to fail, which it must show to pass once the code is there. */
+  const targeted = new Set<string>();
+
+  /**
+   * The red check of the tests in `dir`, which holds no implementation: the plan's red check command once for each test
+   * file of the task, or else the verification commands. `red` says the tests failed; `passing` names the files that did
+   * not, when they were run one by one.
+   */
+  async function redCheck(dir: string, tests: readonly string[], options: typeof verifyOptions): Promise<{ results: CommandResult[]; red: boolean; files: string[]; passing: string }> {
+    const files = redCommand ? targetedTests(dir, tests, item.covered) : [];
+    const results = await runCommands(dir, files.length > 0 ? targetedCommands(redCommand!, files) : pinned!, options);
+    const passed = files.filter((_, i) => results[i]!.ok);
+    const red = files.length > 0 ? passed.length === 0 : !results.every((r) => r.ok);
+    return { results, red, files, passing: passed.length > 0 ? ` These test files pass without it: ${passed.join(", ")}.` : "" };
+  }
+
+  /**
+   * A red check command that finds no test in a file fails too, so each file it showed as red has to pass with the code.
+   * When one does not, the command proves nothing here, and the full red check of the task's starting commit decides.
+   */
+  async function confirmRed(attempt: number): Promise<void> {
+    const files = [...targeted].filter((p) => acceptance.get(p) != null).sort();
+    if (files.length === 0) return;
+    const green = await runCommands(ws.path, targetedCommands(redCommand!, files), verifyOptions);
+    restoreProtected();
+    signal?.throwIfAborted();
+    if (green.every((r) => r.ok)) return;
+    const dir = join(await testerRoot(ws.repo), `${runId}-${id.replace(/[^A-Za-z0-9._-]/g, "_")}-${randomBytes(3).toString("hex")}`);
+    try {
+      await exportTree(ws.path, dir);
+      copyTests(dir, new Map([...acceptance].map(([p, content]) => [p, content === null ? null : { bytes: Buffer.from(content), mode: 0o644 }])));
+      const full = await runCommands(dir, pinned!, verifyOptions);
+      signal?.throwIfAborted();
+      const kind = item.interface?.length && !full.every((r) => r.ok) ? classifyRed(full, item.interface, dir) : undefined;
+      if (full.every((r) => r.ok) || kind?.kind === "environment") {
+        const reason = kind?.kind === "environment"
+          ? `the red check could not tell a missing implementation from a broken environment: ${kind.reason}`
+          : "the new tests pass without any implementation, although the red check command failed for them; correct that command in the plan";
+        gate("red", false, attempt, reason, { fallback: files.length }, kind?.kind === "environment" ? kind.detail : undefined);
+        store.save(transition(store.load(runId), "awaiting_human", clock(), { reason, resumeTo: "building" }));
+        throw new StopRun(reason);
+      }
+      gate("red", true, attempt, "", { fallback: files.length });
+      targeted.clear();
+    } finally {
+      removeTree(dir);
+    }
+  }
+
   /**
    * Have the tester add the requested tests in a copy of the task's starting commit that holds the accepted tests, with
    * the run's worktree denied to it. True once they pass the checks and are the protected tests.
@@ -352,10 +403,10 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       if (!gate("acceptance-tests-valid", problems.length === 0, attempt, problems.join("\n"))) { testFeedback = problems.join("\n"); return false; }
       const frozen = freezeTests(dir, paths);
       if (item.testsFirst) {
-        const red = await runCommands(dir, pinned!, verifyOptions);
+        const red = await redCheck(dir, paths, verifyOptions);
         if ((await testsChangedSince(dir, frozen, rules)).length > 0) return fail("red", "The pinned commands changed your test files. Tests must not be changed by running them.");
-        if (red.every((r) => r.ok)) return fail("red", "Your tests pass without any implementation. Write tests that fail until the behavior exists.");
-        const kind = item.interface?.length ? classifyRed(red, item.interface, dir) : undefined;
+        if (!red.red) return fail("red", `Your tests pass without any implementation. Write tests that fail until the behavior exists.${red.passing}`);
+        const kind = item.interface?.length ? classifyRed(red.results, item.interface, dir) : undefined;
         if (kind?.kind === "environment") {
           const reason = `the red check could not tell a missing implementation from a broken environment: ${kind.reason}`;
           gate("red", false, attempt, reason, undefined, kind.detail);
@@ -363,7 +414,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           store.save(transition(store.load(runId), "awaiting_human", clock(), { reason, resumeTo: "building" }));
           throw new StopRun(reason);
         }
-        gate("red", true, attempt, "", { tests: paths.length });
+        gate("red", true, attempt, "", { tests: paths.length, ...(red.files.length ? { targeted: red.files.length } : {}) });
+        for (const file of red.files) targeted.add(file);
       }
       if (fixing) await acceptFix(attempt, baseline, frozen, deny);
       copyTests(ws.path, frozen);
@@ -447,7 +499,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   /** Save what is needed to carry on with the uncommitted work after a stop. Nothing is saved without a place for it. */
   async function saveWork(run: Run, kind: "judgement" | "conflict", failure: string, note: string, requests: readonly TestRequest[] | undefined, rest?: SavedTask["rest"]): Promise<{ file: string; tree: string } | undefined> {
     if (!input.evidenceDir) return undefined;
-    const state: SavedTask = { acceptance: [...acceptance], taskStart: [...taskStart], testsReturned, judgeRoundUsed, parallelBuilt, failure, note, ...(requests ? { requests: [...requests] } : {}), ...(rest ? { rest } : {}), ...(lastCoder ? { coder: "text" in lastCoder ? coderReference(coderReportId(run), lastCoder, input.redaction) : lastCoder } : {}) };
+    const state: SavedTask = { targeted: [...targeted], acceptance: [...acceptance], taskStart: [...taskStart], testsReturned, judgeRoundUsed, parallelBuilt, failure, note, ...(requests ? { requests: [...requests] } : {}), ...(rest ? { rest } : {}), ...(lastCoder ? { coder: "text" in lastCoder ? coderReference(coderReportId(run), lastCoder, input.redaction) : lastCoder } : {}) };
     // Beside the evidence, not in it: this holds whole test files, which exports and archives must not copy.
     const dir = join(input.evidenceDir, "..", "state");
     mkdirSync(dir, { recursive: true });
@@ -644,7 +696,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           else {
             // What was validated is what is merged: the bytes are taken now, before any pinned command runs in the export.
             const frozen = freezeTests(dir, tests);
-            const red = await runCommands(dir, pinned!, redOptions);
+            const red = await redCheck(dir, changedBetween(taskStart, await snapshot(dir)).filter((p) => isTestFile(p, rules)), redOptions);
             const changedByRed = await testsChangedSince(dir, frozen, rules);
             if (changedByRed.length > 0) {
               problem = `The pinned commands changed your test files (${changedByRed.join(", ")}). Tests must not be changed by running them.`;
@@ -658,16 +710,17 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
               log.append({ type: "attempt", taskId: id, attempt: n, parent: lastFailureSeq });
               continue;
             }
-            const kind = red.every((r) => r.ok) ? undefined : classifyRed(red, interfaceEntries, dir);
+            const kind = red.red ? classifyRed(red.results, interfaceEntries, dir) : undefined;
             if (kind?.kind === "environment") {
               gate("red", false, n, kind.reason, undefined, kind.detail);
               return { ok: false, reason: `the red check could not tell a missing implementation from a broken environment: ${kind.reason}`, environment: true };
             }
             if (!kind) {
-              problem = "Your tests pass without any implementation, so they do not test anything yet. Write tests that fail until the behavior exists.";
+              problem = `Your tests pass without any implementation, so they do not test anything yet. Write tests that fail until the behavior exists.${red.passing}`;
               gate("red", false, n, problem);
             } else {
-              gate("red", true, n, "", { tests: tests.length });
+              gate("red", true, n, "", { tests: tests.length, ...(red.files.length ? { targeted: red.files.length } : {}) });
+              for (const file of red.files) targeted.add(file);
               return { ok: true, accepted: frozen };
             }
           }
@@ -726,6 +779,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   let answered: { comments: string; tests: TestRequest[] } | undefined;
   if (saved && settling) {
     for (const [path, content] of saved.acceptance) acceptance.set(path, content);
+    for (const path of saved.targeted ?? []) targeted.add(path);
     needsTests = false;
     testsReturned = saved.testsReturned;
     parallelBuilt = saved.parallelBuilt;
@@ -736,6 +790,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   }
   if (saved && waiting) {
     for (const [path, content] of saved.acceptance) acceptance.set(path, content);
+    for (const path of saved.targeted ?? []) targeted.add(path);
     needsTests = false;
     testsReturned = saved.testsReturned;
     parallelBuilt = saved.parallelBuilt;
@@ -887,13 +942,14 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         testFeedback = problems.join("\n");
         if (!gate("acceptance-tests-valid", problems.length === 0, attempt, testFeedback)) continue;
         if (item.testsFirst) {
-          const red = await runCommands(ws.path, pinned, verifyOptions);
-          if (red.every((r) => r.ok)) {
-            testFeedback = "Your tests pass without any implementation, so they do not test anything yet. Write tests that fail until the behavior exists.";
+          const red = await redCheck(ws.path, tests, verifyOptions);
+          if (!red.red) {
+            testFeedback = `Your tests pass without any implementation, so they do not test anything yet. Write tests that fail until the behavior exists.${red.passing}`;
             gate("red", false, attempt, testFeedback);
             continue;
           }
-          gate("red", true, attempt, "", { tests: tests.length });
+          gate("red", true, attempt, "", { tests: tests.length, ...(red.files.length ? { targeted: red.files.length } : {}) });
+          for (const file of red.files) targeted.add(file);
         }
         for (const p of tests) acceptance.set(p, readOrNull(ws.path, p));
         needsTests = false;
@@ -1051,6 +1107,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         continue;
       }
       codeFeedback = undefined;
+      await confirmRed(attempt);
 
       // ── REVIEW: read-only judgment of the diff ──
       const diff = merge ? await merge.reviewDiff() : await diffForReview(ws);

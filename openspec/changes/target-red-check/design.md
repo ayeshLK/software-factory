@@ -15,7 +15,7 @@
 - **One run per file.** One run over all files gives one exit status, so a single failing file would cover for the rest.
 - **Red and green with the same command.** A runner that finds no tests in a file often exits with an error, which would look red. Such a file also fails once the code is there, so requiring a pass afterwards exposes it. A control run on an older test file was considered; it shows the command works, but not that it selects the new file.
 - **Fall back, do not stop.** When the green run fails for a file, the factory runs today's red check (full commands, task's starting commit plus the tests) and takes its answer. The result is never weaker than today's.
-- **Paths are quoted** for the shell, one path per run.
+- **Only plain file names reach the shell.** Quoting cannot be made safe for every template, because a command may already quote the placeholder. So a task with a test file named with anything outside letters, digits and `._/@+-`, or starting with another character than a letter, digit or `_`, runs the full check.
 - **Failures are read as today.** Each failing run goes through `classifyRed` when the task declares an interface, so a missing tool or unrelated missing module still stops the run.
 
 ## Risks / Trade-offs
@@ -27,4 +27,4 @@
 
 ## Open Questions
 
-- Do any of this repository's tests need `npm run build` first? If so, the command documented in `AGENTS.md` includes it.
+None. Measured here: one test file takes 1.4s (13s for a heavy one) against 292s for the suite, and tests need no build first.
