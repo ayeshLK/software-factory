@@ -20,15 +20,15 @@ import { BudgetsSchema } from "../src/schemas/config.js";
 import { runFiles } from "../src/trace/paths.js";
 import { APPROVE, GOOD_TEST, setup, write } from "./support/pipeline.js";
 
-// The coder reads its worktree before its step starts. Holding that back lets the tester give up first, which on a
-// loaded machine happens by chance.
-const slow = vi.hoisted(() => ({ path: "" }));
+// The coder reads its worktree before its step starts. Holding that back until the tester's cancel fires makes the order
+// certain that a loaded machine produces by chance. The first read, at the start of the task, is let through.
+const held = vi.hoisted(() => ({ path: "", reads: 0, release: () => {}, cancelled: Promise.resolve() }));
 vi.mock("../src/roles/privilege.js", async (original) => {
   const real = await original<typeof privilege>();
   return {
     ...real,
     snapshot: async (cwd: string) => {
-      if (cwd === slow.path) await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (cwd === held.path && ++held.reads > 1) await held.cancelled;
       return real.snapshot(cwd);
     },
   };
@@ -36,7 +36,9 @@ vi.mock("../src/roles/privilege.js", async (original) => {
 
 async function giveUpBeforeTheCoderStarts(testSource: string) {
   const t = await setup();
-  slow.path = t.ws.path;
+  held.path = t.ws.path;
+  held.reads = 0;
+  held.cancelled = new Promise((resolve) => (held.release = resolve));
   let coderSteps = 0;
   const adapter = (name: "claude" | "codex"): HarnessAdapter => ({
     name,
@@ -44,7 +46,10 @@ async function giveUpBeforeTheCoderStarts(testSource: string) {
     canDenyRead: async () => true,
     run: async (req: StepRequest): Promise<StepResult> => {
       if (req.role === "coder") coderSteps++;
-      else if (req.prompt.startsWith("PHASE: VERIFY")) write(req.cwd, "test/slug.test.js", testSource);
+      else if (req.prompt.startsWith("PHASE: VERIFY")) {
+        req.signal!.addEventListener("abort", () => held.release(), { once: true });
+        write(req.cwd, "test/slug.test.js", testSource);
+      }
       const output = req.role === "reviewer" && !req.prompt.startsWith("PHASE: VERIFY") ? APPROVE : "";
       return { ok: true, output, exitCode: 0, timedOut: false, sessionRef: null, costUsd: 0, durationMs: 1, harnessVersion: "stub" };
     },
