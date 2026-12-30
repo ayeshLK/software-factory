@@ -6,6 +6,7 @@ Instructions for AI coding agents working on this repository. For what the proje
 
 - Node.js 22.12 or newer and npm. TypeScript (strict, ESM, `NodeNext`): relative imports end in `.js`, for example `from "./approval/channel.js"`.
 - `npm install`, then **`npm run ci`** before every commit. It runs build, typecheck, lint, tests, license headers and dependency licenses, and must pass.
+- To run one test file: `npx vitest run test/<name>.test.ts`. Tests need no build first. A plan's `## Red check` section uses this command.
 - Tests use Vitest in `test/`. Use the helpers in `test/support/e2e.ts`; they give each test a throwaway repository and home directory. Keep tests hermetic: no reads or writes of the real home directory, and no network.
 - Linux and macOS only. The factory runs commands through `sh` and stops them by process group.
 

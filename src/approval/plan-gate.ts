@@ -81,6 +81,7 @@ export function summarizePlan(runPlan: ReturnType<typeof parsePlanDir>["plan"] &
       ...t.interface.map((entry) => `    Interface ${entry.path} exports ${entry.exports.join(", ")}`),
     ]),
     ...(runPlan.setupCommand ? ["Setup the factory will run once in the worktree before the first task:", `  ${runPlan.setupCommand.name}: ${runPlan.setupCommand.command}`] : []),
+    ...(runPlan.redCheckCommand ? ["Command the red check will run for each new test file, in place of the commands below:", `  ${runPlan.redCheckCommand.name}: ${runPlan.redCheckCommand.command}`] : []),
     "Verification commands the factory will run (and trust only by exit status):",
     ...runPlan.verificationCommands.map((c) => `  ${c.name}: ${c.command}`),
     ...(runPlan.assumptions.length ? ["Assumptions:", ...runPlan.assumptions.map((a) => `  - ${a}`)] : []),

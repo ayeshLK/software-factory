@@ -85,6 +85,8 @@ export const PlanSchema = z
     verificationCommands: z.array(VerificationCommandSchema).min(1, "at least one verification command is required"),
     /** Run once in the run's worktree after approval and before the first task, to install what the commands need. */
     setupCommand: VerificationCommandSchema.optional(),
+    /** Run by the red check in place of the verification commands, once for each of the task's test files. */
+    redCheckCommand: VerificationCommandSchema.optional(),
     assumptions: z.array(z.string()).default([]),
     approval: ApprovalSchema.optional(),
   })

@@ -138,6 +138,8 @@ export const RunSchema = z.object({
   pinnedCommands: z.array(PinnedCommandSchema).optional(),
   /** The approved plan's setup command, and when it last ran successfully in the run's worktree. */
   pinnedSetup: PinnedCommandSchema.optional(),
+  /** The approved plan's red check command, when it has one. */
+  pinnedRedCheck: PinnedCommandSchema.optional(),
   setupDoneAt: z.string().optional(),
   /** What the user asked for, kept so a run can be resumed or re-planned. */
   idea: z.string().optional(),

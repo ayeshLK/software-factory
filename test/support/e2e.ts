@@ -36,6 +36,8 @@ export interface Script {
   approveReview?: (call: number) => boolean;
   /** Called for each judgement of failed checks; returns the judge's reply. Without it the code is at fault. */
   judge?: (call: number) => string;
+  /** Called for each tester step; return the test file to write instead of the usual one. */
+  testSource?: (call: number) => string | undefined;
 }
 
 export interface World {
@@ -58,8 +60,8 @@ export interface World {
 }
 
 /** A repository with a remote, a config, and stub harnesses that behave like a simple, competent agent team. */
-/** `setup`: a setup command the fake planner declares in the plan's `## Setup` section. */
-export async function world(options: { config?: unknown; withConfig?: boolean; setup?: string } = {}): Promise<World> {
+/** `setup` and `redCheck`: commands the fake planner declares in the plan's `## Setup` and `## Red check` sections. */
+export async function world(options: { config?: unknown; withConfig?: boolean; setup?: string; redCheck?: string; tasks?: (text: string) => string } = {}): Promise<World> {
   const repo = await initRepo();
   const bare = await addBareRemote(repo);
   const home = mkdtempSync(join(tmpdir(), "sf-home-"));
@@ -86,12 +88,17 @@ export async function world(options: { config?: unknown; withConfig?: boolean; s
         mkdirSync(join(req.cwd, "openspec", "changes"), { recursive: true });
         cpSync(SLUG_FIXTURE, dest, { recursive: true });
         const design = readFileSync(join(dest, "design.md"), "utf8").replace("- test: `python3 -m pytest -q`", "- test: `node --test`").replace(/^- lint: .*\n/m, "");
-        writeFileSync(join(dest, "design.md"), options.setup ? `${design}\n## Setup\n\n- install: \`${options.setup}\`\n` : design);
+        const sections = [
+          options.setup ? `\n## Setup\n\n- install: \`${options.setup}\`\n` : "",
+          options.redCheck ? `\n## Red check\n\n- test: \`${options.redCheck}\`\n` : "",
+        ];
+        writeFileSync(join(dest, "design.md"), design + sections.join(""));
+        if (options.tasks) writeFileSync(join(dest, "tasks.md"), options.tasks(readFileSync(join(dest, "tasks.md"), "utf8")));
         return result("claude", '{"change": "add-slugify"}', `planner${calls.planner.length}`);
       }
       if (req.prompt.startsWith("PHASE: VERIFY")) {
         const n = ++calls.verify;
-        put(req.cwd, `test/t${n}.test.js`, `// scenario: ${SCENARIOS}\nconst test = require("node:test");\nconst assert = require("node:assert");\ntest("f${n}", () => { assert.strictEqual(require("../lib.js").f${n}(), ${n}); });\n`);
+        put(req.cwd, `test/t${n}.test.js`, w.script.testSource?.(n) ?? `// scenario: ${SCENARIOS}\nconst test = require("node:test");\nconst assert = require("node:assert");\ntest("f${n}", () => { assert.strictEqual(require("../lib.js").f${n}(), ${n}); });\n`);
         return result("claude", "tests written", `verify${n}`);
       }
       if (req.role === "publisher") {

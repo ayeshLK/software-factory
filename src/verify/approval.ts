@@ -57,6 +57,7 @@ export async function approvePlan(
     tasks: run.tasks.map((t) => ({ ...t, description: descriptions.get(t.id) ?? t.description })),
     pinnedCommands: commands,
     ...(plan.setupCommand ? { pinnedSetup: plan.setupCommand } : {}),
+    ...(plan.redCheckCommand ? { pinnedRedCheck: plan.redCheckCommand } : {}),
     approval: { change, contentHash: planContentHash(dir), approvedAt: (options.now ?? new Date()).toISOString(), approvedBy: options.approvedBy },
   });
 }

@@ -18,6 +18,7 @@ import { basename, join, relative } from "node:path";
 import { PlanSchema, type Plan } from "../schemas/plan.js";
 import { parseTasks } from "./tasks.js";
 import { usableTitle } from "./title.js";
+import { TEST_FILES } from "../verify/red-check.js";
 
 export function slug(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -186,6 +187,9 @@ export function parsePlanDir(changeDir: string): ParsedPlan {
   }
   const setupCommands = parseVerification(design ? section(design, "Setup") : undefined);
   if (setupCommands.length > 1) problems.push("design.md: the '## Setup' section takes one command, e.g. - install: `npm ci`");
+  const redCheckCommands = parseVerification(design ? section(design, "Red check") : undefined);
+  if (redCheckCommands.length > 1) problems.push("design.md: the '## Red check' section takes one command, e.g. - test: `npx vitest run {testFiles}`");
+  if (redCheckCommands.some((c) => !c.command.includes(TEST_FILES))) problems.push(`design.md: the '## Red check' command must contain ${TEST_FILES}, where the factory puts a test file`);
   const assumptions = bullets(design ? section(design, "Assumptions") : undefined);
 
   const tasksText = read("tasks.md");
@@ -207,6 +211,7 @@ export function parsePlanDir(changeDir: string): ParsedPlan {
     version: 1, name, purpose, requirements, removed, risk, verificationCommands, assumptions,
     ...(title.title === undefined ? { titleProblem: title.problem } : { title: title.title }),
     ...(setupCommands.length === 1 ? { setupCommand: setupCommands[0] } : {}),
+    ...(redCheckCommands.length === 1 ? { redCheckCommand: redCheckCommands[0] } : {}),
     ...(brief === undefined ? {} : { brief }),
     ...(design === undefined ? {} : { design }),
     tasks: tasks.map(({ id, description, dependsOn, covers, hasCoversMarker, interface: taskInterface, coderNotes, testerNotes, verifyOnly }) => ({ id, description, dependsOn, covers, hasCoversMarker, interface: taskInterface, coderNotes, testerNotes, verifyOnly })),

@@ -219,6 +219,20 @@ The plan gate shows it above the verification commands, and you can edit it ther
 
 The run stops for a person, with the output in `evidence/setup.txt`, when the command fails or times out, and `approve` runs it again. It also stops when the command changes a tracked file or leaves a file that git does not ignore, because that would end up in a task's commit; the factory discards what it left. Make the command write only ignored paths, as `npm ci` does when `node_modules` is in `.gitignore`. A task built in parallel gets the worktree's `node_modules` linked into the tester's private copy, so the first red check can run the installed tools. When a pinned command fails there because a tool is missing, the stop reason says so and points at this section.
 
+### Running only the new tests in the red check
+
+Before the code exists, the factory checks that a task's new tests fail. By default it runs all your verification commands for this, which is slow with a large test suite. A plan can declare one command that runs a single test file:
+
+```markdown
+## Red check
+
+- test: `npx vitest run {testFiles}`
+```
+
+The planner adds it when your project documents how to run one test file, so say that in `AGENTS.md` or `CLAUDE.md`, with any build step the tests need. You see it at the plan gate and can edit it there.
+
+The factory puts one test file at a time where `{testFiles}` stands. Every new test file that claims a scenario of the task must fail, and the same command must pass for it once the code is there. That second run shows the command really picks the file up. If it does not pass, the factory runs the full red check on the task's starting commit and goes by that. It also runs the full check when a test file's name holds anything but letters, digits and `._/@+-`. Verification and the final checks always run your full commands.
+
 ## Pull request text
 
 The title and description of the pull request a run opens are drafted by the **publisher**, a read-only role. It reads the repository's own conventions (`AGENTS.md`, `CONTRIBUTING.md`, `.github/pull_request_template.md`, when they exist), so a repository that wants conventional commit titles gets them without any setting here. It has no credentials and no write access: it replies with a title and a description, and nothing else.
