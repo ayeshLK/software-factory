@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync, rmdirSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { acquireRunLock, isRunDriven, RunBusyError } from "../run/lock.js";
 import type { Run } from "../schemas/run.js";
@@ -20,8 +20,10 @@ import { planNotArchived, readEvents } from "../trace/events.js";
 import { EventLog } from "../trace/log.js";
 import { runFiles } from "../trace/paths.js";
 import { FACTORY_VERSION } from "../version.js";
+import { removeTree } from "../workspace/export.js";
 import { removeEnrolment } from "../watch/registry.js";
-import { git, GitError } from "../workspace/git.js";
+import { git, GitError, testerRoot } from "../workspace/git.js";
+import { snapshotRoot } from "../workspace/snapshot.js";
 import type { DriveDeps } from "./drive.js";
 
 /** The run cannot be finished now, and the message says why. Nothing has been removed. */
@@ -32,6 +34,10 @@ export type FinishDeps = Pick<DriveDeps, "repo" | "home" | "store" | "prClient" 
 export interface FinishPreview {
   worktrees: { path: string; bytes: number; dirty: boolean }[];
   branches: string[];
+  /** The run's snapshot files. */
+  snapshots: string[];
+  /** The tester's folder that a failed save left. */
+  testsDir?: string;
   freedBytes: number;
   /** Finished, and nothing is left to remove. */
   alreadyFinished: boolean;
@@ -165,11 +171,74 @@ function checkPlaces(run: Run, left: Left): void {
   }
 }
 
+/**
+ * Refuse unless the tester's folder in the run's record is one the factory made for this run and task: the record is
+ * a file on disk, and finishing deletes the folder it names with everything in it.
+ */
+async function checkTesterFolder(run: Run): Promise<void> {
+  const { testsDir, taskId = "" } = run.unsavedWork ?? {};
+  if (!testsDir) return;
+  const prefix = `${run.id}-${taskId.replace(/[^A-Za-z0-9._-]/g, "_")}-`;
+  const name = basename(testsDir);
+  const own = run.workspace
+    && name.startsWith(prefix) && /^[0-9a-f]{6}$/.test(name.slice(prefix.length))
+    && realPath(dirname(testsDir)) === realPath(await testerRoot(run.workspace.repo))
+    && !isLink(testsDir);
+  if (!own) throw new FinishRefusedError(`${testsDir} is recorded as the tester's folder of run ${run.id}, but is not one the factory made for it, so nothing was removed`);
+}
+
+/** The run's folder of snapshots, unless the repository has no snapshots folder of its own. */
+async function snapshotFolder(run: Run): Promise<{ root: string; folder: string; files: string[] } | undefined> {
+  if (!run.workspace) return undefined;
+  const root = await snapshotRoot(run.workspace.repo);
+  if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return undefined;
+  const folder = join(root, run.id);
+  const own = lstatSync(folder, { throwIfNoEntry: false })?.isDirectory();
+  return { root, folder, files: own ? readdirSync(folder).sort().map((name) => join(folder, name)) : [] };
+}
+
+/** The run's saved work that finishing deletes, with its size. */
+async function savedWork(run: Run): Promise<{ path: string; bytes: number }[]> {
+  const testsDir = run.unsavedWork?.testsDir;
+  const paths = [...(await snapshotFolder(run))?.files ?? [], ...(testsDir && existsSync(testsDir) ? [testsDir] : [])];
+  return paths.map((path) => ({ path, bytes: sizeOf(path) }));
+}
+
+/**
+ * Delete the run's snapshots and the tester's folder, and the snapshots folder once it holds nothing. Each pending path
+ * is counted only once it is gone.
+ */
+async function removeSavedWork(run: Run, record: Finished, save: () => void): Promise<void> {
+  // Only what is found as the run's own is deleted: the pending list is read back from a file on disk.
+  const present = new Set((await savedWork(run)).map((s) => s.path));
+  for (const pending of record.pendingSaved ?? []) {
+    if (present.has(pending.path)) removeTree(pending.path);
+    // A path already listed as removed has had its bytes counted, though it was still there.
+    if (!record.removed.includes(pending.path)) {
+      record.removed = [...record.removed, pending.path];
+      record.freedBytes += pending.bytes;
+    }
+    record.pendingSaved = record.pendingSaved!.filter((p) => p.path !== pending.path);
+    save();
+  }
+  delete record.pendingSaved;
+  const saved = await snapshotFolder(run);
+  if (!saved) return;
+  removeTree(saved.folder);
+  try {
+    rmdirSync(saved.root);
+  } catch (error) {
+    // Another run's snapshots keep it.
+    if (!["ENOTEMPTY", "EEXIST", "ENOENT"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+  }
+}
+
 /** Every check that must pass before anything is removed. Changes nothing. */
 async function check(deps: FinishDeps, run: Run, discard: boolean) {
   if (run.state !== "done" && run.state !== "failed") {
     throw new FinishRefusedError(`run ${run.id} is ${run.state}; only a done or failed run can be finished`);
   }
+  await checkTesterFolder(run);
   let left = await findLeft(run);
   if (run.finished?.completedAt && left.worktrees.length === 0 && left.branches.length === 0) {
     return { left, worktrees: [], pullRequest: run.finished.pullRequest, alreadyFinished: true };
@@ -205,10 +274,13 @@ export async function inspectFinish(deps: FinishDeps, runId: string, options: { 
   const run = deps.store.load(runId);
   if (isRunDriven(deps.store, runId)) throw new RunBusyError(`run ${runId} is already running (it is in use by another process)`);
   const found = await check(deps, run, options.discard ?? false);
+  const testsDir = run.unsavedWork?.testsDir;
   return {
     worktrees: found.worktrees,
     branches: found.left.branches.map((b) => b.name),
-    freedBytes: found.worktrees.reduce((sum, w) => sum + w.bytes, 0),
+    snapshots: (await snapshotFolder(run))?.files ?? [],
+    ...(testsDir && existsSync(testsDir) ? { testsDir } : {}),
+    freedBytes: [...found.worktrees, ...await savedWork(run)].reduce((sum, w) => sum + w.bytes, 0),
     alreadyFinished: found.alreadyFinished,
     planNotArchived: found.pullRequest === "merged" && planNotArchived(run, readEvents(runFiles(deps.store, runId).events)),
   };
@@ -256,7 +328,7 @@ async function history(run: Run, left: Left): Promise<Pick<Finished, "commits" |
 }
 
 /**
- * Remove a done or failed run's worktrees and local branches, keeping its history and its commits. The record is
+ * Remove a done or failed run's worktrees, local branches and saved work, keeping its history and its commits. The record is
  * saved before anything is removed, so a finish that stops halfway is completed by finishing the run again.
  */
 export async function finishRun(
@@ -303,6 +375,12 @@ async function finishLocked(deps: FinishDeps, runId: string, options: { by: stri
   // Otherwise it is removed again below.
   const pending = record.removing;
   if (pending && !found.worktrees.some((w) => w.path === pending.path)) count(pending.path, pending.bytes);
+  // Saved work is sized while it is all still there. A retried finish keeps the sizes it took then.
+  const pendingSaved = new Map(record.pendingSaved?.map((p) => [p.path, p.bytes]));
+  for (const { path, bytes } of await savedWork(run)) {
+    if (!pendingSaved.has(path)) pendingSaved.set(path, bytes);
+  }
+  record.pendingSaved = [...pendingSaved].map(([path, bytes]) => ({ path, bytes }));
   save();
   // The run may have been enrolled under either path, when the command was started in another worktree.
   for (const at of new Set([deps.repo, repo])) removeEnrolment(deps.home, at, runId);
@@ -322,6 +400,7 @@ async function finishLocked(deps: FinishDeps, runId: string, options: { by: stri
     await git(repo, ["config", "--remove-section", `branch.${branch.name}`]).catch(() => "");
   }
 
+  await removeSavedWork(run, record, save);
   const log = new EventLog(runFiles(store, runId).events, runId, { factory: FACTORY_VERSION }, clock);
   if (!log.read().some((e) => e.type === "run.finished")) {
     log.append({
@@ -330,5 +409,5 @@ async function finishLocked(deps: FinishDeps, runId: string, options: { by: stri
     });
   }
   record.completedAt = clock().toISOString();
-  return { run: save(), alreadyFinished: false };
+  return { run: store.save({ ...run, snapshots: undefined, unsavedWork: undefined, finished: record }), alreadyFinished: false };
 }

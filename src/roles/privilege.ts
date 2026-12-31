@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 import { runCommand } from "../platform/index.js";
@@ -67,7 +67,10 @@ export function findViolations(role: RoleDefinition, changed: string[], rules: P
 
 export type Snapshot = Map<string, string>;
 
-/** Hash of every path git reports as changed or untracked, so a step's own changes can be told apart from earlier ones. */
+/**
+ * Hash of every path git reports as changed or untracked, so a step's own changes can be told apart from earlier ones.
+ * A file that cannot be read gets a new hash each time, so it always counts as changed.
+ */
 export async function snapshot(cwd: string): Promise<Snapshot> {
   const r = await runCommand("git", ["status", "--porcelain", "-z", "--untracked-files=all"], { cwd });
   if (r.code !== 0) throw new Error(`git status failed in ${cwd}: ${r.stderr.trim()}`);
@@ -76,8 +79,16 @@ export async function snapshot(cwd: string): Promise<Snapshot> {
   const record = (path: string) => {
     const file = join(cwd, path);
     const stat = lstatSync(file, { throwIfNoEntry: false });
-    const content = stat?.isSymbolicLink() ? readlinkSync(file) : stat?.isFile() ? readFileSync(file) : "";
-    snap.set(path, stat ? `${stat.mode}:${createHash("sha256").update(content).digest("hex")}` : "<deleted>");
+    if (!stat) return snap.set(path, "<deleted>");
+    let content: string | Buffer;
+    try {
+      content = stat.isSymbolicLink() ? readlinkSync(file) : stat.isFile() ? readFileSync(file) : "";
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EACCES") throw error;
+      // A locked file must not stop the run. Nothing shows that it is unchanged, so it never compares equal.
+      content = randomBytes(32);
+    }
+    snap.set(path, `${stat.mode}:${createHash("sha256").update(content).digest("hex")}`);
   };
   for (let i = 0; i < parts.length; i++) {
     const entry = parts[i]!;

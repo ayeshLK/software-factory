@@ -96,8 +96,34 @@ export function discardRetainedCoderStep(store: RunStore, run: Run): Run {
 export function showRunState(store: RunStore, run: Run, out: (line: string) => void, program = "", saved = false): void {
   out(`run ${run.id} is ${run.state}${run.reason ? `: ${run.reason}` : ""}`);
   showCoderReport(store, run, out, saved);
+  // A stop with every task done would otherwise name none of the run's saved work.
+  const allDone = run.state === "awaiting_human" && run.tasks.every((t) => t.status === "done");
+  showSavedWork(run, out, (taskId) => allDone || run.tasks.find((t) => t.id === taskId)?.status !== "done");
   if (run.state === "awaiting_human" && run.judgement) out(`It is waiting for you to say who is at fault: \`${program}approve ${run.id} --fault code|test|both [--note "..."]\`. \`${program}approve ${run.id}\` starts the task again; \`${program}reject ${run.id}\` gives up.`);
   else if (run.state === "awaiting_human") out(`It is waiting for a person. \`${program}approve ${run.id}\` lets it continue; \`${program}reject ${run.id}\` gives up. \`${program}status ${run.id}\` shows where it stands.`);
+}
+
+/** A path as one word of a shell command. */
+const quoted = (path: string) => `'${path.replace(/'/g, "'\\''")}'`;
+
+/** Say where the uncommitted work of the run's tasks is: each snapshot `wanted`, and work that could not be saved. */
+export function showSavedWork(run: Run, out: (line: string) => void, wanted: (taskId: string) => boolean = () => true): void {
+  const snapshots = (run.snapshots ?? []).filter((s) => wanted(s.taskId));
+  for (const s of snapshots) {
+    const missing = !existsSync(s.file);
+    out(`saved work of task ${s.taskId}: ${s.file} (applies to commit ${s.commit})${missing ? ": the file is missing" : ""}`);
+    if (missing || !run.workspace) continue;
+    out(`  show it: less ${quoted(s.file)}`);
+    out(`  get it back: git -c core.symlinks=true -C ${quoted(run.workspace.path)} apply --whitespace=nowarn ${quoted(s.file)}`);
+  }
+  // Only an unfinished plan task starts again: with all of them done, approving runs the final checks again.
+  const restarts = !run.followUp?.active && run.tasks.some((t) => t.status !== "done");
+  if (run.state === "awaiting_human" && restarts && snapshots.some((s) => existsSync(s.file))) out("Approving starts the task again without the saved work.");
+  const unsaved = run.unsavedWork;
+  if (!unsaved) return;
+  out(`the work of task ${unsaved.taskId} was not saved: ${stripControls(unsaved.reason)}`);
+  out(`  its files are still in the worktree ${unsaved.worktree}`);
+  if (unsaved.testsDir) out(`  accepted tests that were not merged are in ${unsaved.testsDir}`);
 }
 
 /** `saved`: the output is kept in a file, so the coder's words are named but not copied into it. */

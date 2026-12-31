@@ -118,6 +118,8 @@ const FinishedSchema = z.object({
   freedBytes: z.number().nonnegative(),
   /** The worktree being removed, saved first so that an interrupted finish still counts it. */
   removing: z.object({ path: z.string(), bytes: z.number().nonnegative() }).optional(),
+  /** Snapshots and the tester's folder still to be deleted, with the sizes they had before any deletion began. */
+  pendingSaved: z.array(z.object({ path: z.string(), bytes: z.number().nonnegative() })).optional(),
   /** Set only once the removal is complete: the run counts as finished from then. */
   completedAt: z.string().optional(),
 });
@@ -198,6 +200,24 @@ export const RunSchema = z.object({
     request: z.string(),
     ending: z.enum(["withdrawn", "kept", "taken", "restarted"]).optional(),
   })).optional(),
+  /** Uncommitted work of tasks, saved as patch files before a stop discarded it. */
+  snapshots: z.array(z.object({
+    taskId: z.string().min(1),
+    file: z.string().min(1),
+    /** The commit the patch applies to. */
+    commit: z.string().min(1),
+    files: z.number().int().nonnegative(),
+    at: z.string(),
+  })).optional(),
+  /** Work that could not be saved, and so was left where it is. */
+  unsavedWork: z.object({
+    taskId: z.string().min(1),
+    reason: z.string(),
+    worktree: z.string().min(1),
+    /** The tester's folder, kept when it holds accepted tests that were not merged: `tests` names them. */
+    testsDir: z.string().min(1).optional(),
+    tests: z.array(z.string()).optional(),
+  }).optional(),
   /** Present once a person has asked to finish the run, which removes its worktrees and local branches. */
   finished: FinishedSchema.optional(),
   tasks: z.array(TaskRecordSchema),

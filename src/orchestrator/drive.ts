@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { planGate } from "../approval/plan-gate.js";
 import { pushFollowUp } from "../approval/follow-up-push.js";
@@ -23,6 +23,7 @@ import { parallelBuildReport, preflight, type AdapterSet } from "../harness/pref
 import { recordSessionExistence } from "../harness/session.js";
 import { mergeFollowUpBase } from "../pipeline/base-merge.js";
 import { buildFollowUp } from "../pipeline/follow-up.js";
+import { freezeTests, type AcceptedTests } from "../pipeline/parallel.js";
 import { treeHash } from "../pipeline/judgement.js";
 import type { WorkItemInput } from "../pipeline/loop.js";
 import { runTask } from "../pipeline/task.js";
@@ -51,7 +52,9 @@ import { runFiles } from "../trace/paths.js";
 import { checkPlanImmutable } from "../verify/approval.js";
 import { FACTORY_VERSION } from "../version.js";
 import { enrolRun, isEnrolled, removeEnrolment, watcherRunning } from "../watch/registry.js";
-import { BASE_FETCH_TIMEOUT_MS, branchFingerprint, createWorkspace, discardUncommitted, git, reuseWorkspace, stashInterrupted, type BaseResolution } from "../workspace/git.js";
+import { BASE_FETCH_TIMEOUT_MS, branchFingerprint, createWorkspace, discardUncommitted, git, removeSetAside, reuseWorkspace, stashInterrupted, type BaseResolution } from "../workspace/git.js";
+import { removeTree } from "../workspace/export.js";
+import { refuseStagedIgnored, saveFailure, saveSnapshot, type Snapshot } from "../workspace/snapshot.js";
 import { resumeInWorkspace } from "../workspace/resume.js";
 import { needsSetup, runSetup } from "../workspace/setup.js";
 import { PullRequestReadError, type PullRequestClient } from "../workspace/ship.js";
@@ -608,6 +611,37 @@ export interface ConflictAnswer {
 }
 
 /**
+ * Save the work an approval is about to set aside, with the accepted tests a failed save left in the tester's folder,
+ * as a snapshot of the task that starts again. Refuses the approval when it cannot be saved. `traceSaved` logs the
+ * snapshot, and is for the caller to call once the decision is recorded.
+ */
+async function saveSetAside({ store, out, clock = () => new Date() }: Pick<DriveDeps, "store" | "out" | "clock">, run: Run, ws: NonNullable<Run["workspace"]>): Promise<{ run: Run; traceSaved?: () => void }> {
+  const taskId = (run.tasks.find((t) => t.status === "in_progress") ?? run.tasks.find((t) => t.status !== "done"))!.id;
+  // Opened for each event: the decision is logged in between, and a log opened earlier would repeat its number.
+  const log = () => new EventLog(runFiles(store, run.id).events, run.id, { factory: FACTORY_VERSION }, clock);
+  const { testsDir, tests = [] } = run.unsavedWork ?? {};
+  let made: Snapshot | undefined;
+  try {
+    await refuseStagedIgnored(ws);
+    let accepted: AcceptedTests | undefined;
+    // Only a folder that is gone is skipped: one that cannot be reached throws here, and the approval is refused.
+    if (testsDir && statSync(testsDir, { throwIfNoEntry: false })) accepted = freezeTests(testsDir, tests);
+    else if (testsDir) out?.(`the tester's folder ${testsDir} is gone, so its accepted tests are not saved`);
+    made = await saveSnapshot(ws, run.id, taskId, accepted);
+  } catch (error) {
+    log().append({ type: "snapshot", ok: false, taskId });
+    throw new ApprovalRefusedError(`run ${run.id} was not approved, because the uncommitted work of task ${taskId} could not be saved: ${saveFailure(error)}. It is still in the worktree ${ws.path}`);
+  }
+  if (!made) return { run };
+  const { files } = made;
+  out?.(`the uncommitted work of task ${taskId} was saved in ${made.file}; \`software-factory status ${run.id}\` shows how to get it back. Commit fixes on the run's branch to keep them in the run`);
+  return {
+    run: store.save({ ...run, snapshots: [...(run.snapshots ?? []).filter((s) => s.file !== made.file), { taskId, ...made, at: clock().toISOString() }] }),
+    traceSaved: () => void log().append({ type: "snapshot", ok: true, taskId, data: { files } }),
+  };
+}
+
+/**
  * A person has looked at a run that stopped for them and wants it to go on. Tasks that ran out of retries get a
  * fresh allowance, because the decision to continue is theirs. The caller holds the driver lock.
  */
@@ -655,6 +689,11 @@ export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock"
     recordHumanDecision(store, runId, decider, true, clock());
     return run.followUp?.active ? store.load(runId) : store.resolveHuman(runId);
   }
+  // A plain approval starts a plan task again. Its work is saved first, so that a refusal changes nothing.
+  const restarting = !run.followUp?.active && run.tasks.some((t) => t.status !== "done");
+  const restartWs = restarting && run.workspace ? await reuseWorkspace(run.workspace) : undefined;
+  const setAside = restartWs ? await saveSetAside(deps, run, restartWs) : undefined;
+  if (setAside) run = setAside.run;
   if (run.judgement) run = store.save({ ...run, judgement: undefined });
   // A conflict ends here too, so this decision is also recorded before anything is saved.
   const settlesConflict = run.conflict !== undefined;
@@ -672,16 +711,18 @@ export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock"
     recordHumanDecision(store, runId, decider, true, clock());
     return next;
   }
-  const restarting = run.tasks.some((t) => t.status !== "done");
   if (!restarting && run.workspace && (await unchangedSinceBlocked(deps, run))) {
     deps.out?.("nothing on the run's branch has changed since the final checks blocked it, so they will run again; they only pass if the cause was outside the branch (for example an older factory version or the environment)");
   }
-  // Stash unfinished work so retries start from the last commit, preserving any committed fixes.
-  if (restarting && run.workspace && (await stashInterrupted(await reuseWorkspace(run.workspace), `before approval of ${runId}`))) {
-    deps.out?.("uncommitted changes in the worktree were stashed (git stash list); commit fixes on the run's branch to keep them");
+  // The unfinished work is saved, so retries start from the last commit, preserving any committed fixes.
+  if (restartWs) {
+    await removeSetAside(restartWs);
+    if (run.unsavedWork?.testsDir) removeTree(run.unsavedWork.testsDir);
+    run = { ...run, unsavedWork: undefined };
   }
   store.save({ ...run, tasks: run.tasks.map((t) => (t.status === "done" ? t : { ...t, status: "pending" as const, attempts: 0 })) });
   if (!settlesConflict) recordHumanDecision(store, runId, decider, true, deps.clock?.() ?? new Date());
+  setAside?.traceSaved?.();
   return store.resolveHuman(runId);
 }
 

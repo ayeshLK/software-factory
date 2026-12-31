@@ -343,9 +343,34 @@ Risk rises when: a changed path matches `sensitivePaths` (high; the defaults cov
 
 ### Continuing a run that a budget stopped
 
-Running out of calls or working time ends the run as `failed`, but the work is not lost: the branch, the approved plan and the trace are intact, and the run stopped only because a limit was reached. `software-factory reopen <run>` lets such a run continue. It moves the run to the state of one waiting for a person, with a fresh allowance: calls and working time are counted from the moment you reopen it, the time it sat failed is not counted as work, and the totals the report shows stay as they were. Then `approve <run>` continues it as usual, from its last commit (unfinished work is stashed, as with any approval). If the limit was simply too low for the project, raise it in your configuration first.
+Running out of calls or working time ends the run as `failed`, but the work is not lost: the branch, the approved plan and the trace are intact, and the run stopped only because a limit was reached. `software-factory reopen <run>` lets such a run continue. It moves the run to the state of one waiting for a person, with a fresh allowance: calls and working time are counted from the moment you reopen it, the time it sat failed is not counted as work, and the totals the report shows stay as they were. Then `approve <run>` continues it as usual, from its last commit (a plain `approve` saves unfinished work in a snapshot first; see [Where a stopped task's work is](#where-a-stopped-tasks-work-is)). If the limit was simply too low for the project, raise it in your configuration first.
 
 Only a budget stop can be reopened. The factory decides this from the run's recorded stop reason together with a matching stop event in its trace, so a run that you rejected, one stopped because an agent changed the approved plan, and any other failure are refused, with the reason. Reopening does not touch the plan, the acceptance tests or the branch, and it ships nothing: it only makes the run approvable. Each reopening is recorded in the trace (the budget kind, no text). `status` points to `reopen` for a run that a budget stopped.
+
+### Where a stopped task's work is
+
+A stopped task's uncommitted work is either still in the run's worktree or in a snapshot, a patch file:
+
+- A task built in parallel that stops at the retry limit, on the call or time budget, or on an unexpected error has its work saved in a snapshot, and its worktree is restored to the last commit.
+- A task built in sequence, and any task that stops for a judgement or a conflict with the design, keeps its work in the worktree.
+- A plain `approve <run>` starts the task again from its last commit. It first saves what is in the worktree, including your own edits, in a snapshot. If saving fails, or a file that git ignores is staged, the approval is refused and nothing changes. Commit on the run's branch what the run should keep.
+
+Snapshots are in `factory/snapshots/<run>/<task>-<n>.patch` in the repository's common git directory (usually `.git`), readable only by you. They are never pushed, exported or archived. A snapshot holds changed, new and deleted files, with binary contents and executable modes, and the accepted tests. It does not hold files that git ignores, tests the tester wrote that were never accepted, changes to the plan that the factory reverted, or anything outside the worktree.
+
+`status <run>` lists each snapshot with the commit it applies to and two commands:
+
+```sh
+less '<file>'                                                  # read it
+git -c core.symlinks=true -C '<worktree>' apply --whitespace=nowarn '<file>'   # get it back
+```
+
+Approving does not apply a snapshot: the task starts again without it. If the run's branch has moved on and the patch no longer applies, apply it in a clean checkout of the listed commit instead.
+
+If work cannot be saved, nothing is discarded. The stop message and `status <run>` say why, and name the worktree and, when accepted tests were not merged yet, the tester's folder. Fix the cause, then approve.
+
+Once the repository's `factory/snapshots` folder exists, every coder, tester and reviewer step of a task's build, in every run of the repository, is denied reads of it. Planning, comment triage and publishing are not. This also applies to sequential tasks: their steps then run in the harness's sandbox, and saved sessions are not resumed. Commands that need the network or paths outside the worktree may be affected. Where a harness cannot deny reads, the step runs without the denial and the trace records that.
+
+Stashes that the factory makes when it resumes a killed run or rebuilds a follow-up round are not snapshots; find them with `git stash list`.
 
 ## Base branch
 

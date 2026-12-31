@@ -167,6 +167,14 @@ async function stopped(options: { reconsider?: string; maxRetries?: number; dire
   return { ...r, baseline, firstReconsider };
 }
 
+/** The unfinished work of task 1.1 is in a snapshot, not in a stash. */
+async function expectSnapshot(r: Awaited<ReturnType<typeof stopped>>) {
+  const [saved] = r.run().snapshots ?? [];
+  expect(saved).toMatchObject({ taskId: "1.1" });
+  expect(readFileSync(saved!.file, "utf8")).toContain("lib.js");
+  expect(await sh(r.worktree(), ["stash", "list"])).toBe("");
+}
+
 /** The input says that a person decided the design line holds. A reviewer's input holds the design anyway. */
 function expectKept(prompt: string, baseline = "") {
   expect(occurrences(prompt, LINE)).toBeGreaterThan(occurrences(baseline, LINE));
@@ -294,13 +302,13 @@ describe("a person keeps the design or takes the review", () => {
   });
 
   // scenario: a-person-settles-a-conflict-with-the-design/plain-approval
-  it("starts the task again from its last commit, stashing the work, on a plain approval in the terminal", async () => {
+  it("starts the task again from its last commit, saving the work in a snapshot, on a plain approval in the terminal", async () => {
     const r = await stopped();
 
     expect(await r.approve(), r.w.stderr()).toBe(0);
 
     expect(r.first()).toMatchObject({ kind: "verify", task: "1.1", hadLib: false });
-    expect(await sh(r.worktree(), ["stash", "list"])).toContain("before approval of");
+    await expectSnapshot(r);
     expect(r.run()).toMatchObject({ state: "done" });
     expect(r.run().conflict).toBeUndefined();
     expect(r.run().conflicts).toEqual([expect.objectContaining({ taskId: "1.1", line: LINE, ending: "restarted" })]);
@@ -327,10 +335,32 @@ describe("a person keeps the design or takes the review", () => {
 
     expect(await main(["resume", r.id], r.env()), r.w.stderr()).toBe(0);
     expect(r.first()).toMatchObject({ kind: "verify", task: "1.1", hadLib: false });
-    expect(await sh(r.worktree(), ["stash", "list"])).toContain("before approval of");
+    await expectSnapshot(r);
     expect(r.run()).toMatchObject({ state: "done" });
     expect(r.run().conflict).toBeUndefined();
     expect(r.run().conflicts).toEqual([expect.objectContaining({ line: LINE, ending: "restarted" })]);
+  });
+
+  // scenario: approving-saves-the-work-it-sets-aside/approval-refused
+  it("refuses a plain approval when the work cannot be saved, leaving the conflict open", async () => {
+    const r = await stopped();
+    const folder = join(await factoryDir(r.w.repo), "snapshots");
+    writeFileSync(folder, "in the way\n");
+    const before = r.run();
+    const lib = readFileSync(join(r.worktree(), "lib.js"), "utf8");
+    const approvals = () => r.events().filter((e) => (e as { type?: string }).type === "approval" && e.gate === "human");
+    const approvalsBefore = approvals();
+
+    expect(await r.approve()).not.toBe(0);
+
+    expect(r.w.stderr()).toMatch(/snapshot|sav/i);
+    expect(r.run()).toMatchObject({ state: "awaiting_human", reason: before.reason });
+    expect(r.run().conflict).toEqual(before.conflict);
+    expect(r.run().conflicts).toEqual(before.conflicts);
+    expect(approvals()).toEqual(approvalsBefore);
+    expect(r.seen).toEqual([]);
+    expect(readFileSync(join(r.worktree(), "lib.js"), "utf8")).toBe(lib);
+    expect(await sh(r.worktree(), ["stash", "list"])).toBe("");
   });
 
   // scenario: a-person-settles-a-conflict-with-the-design/rejection

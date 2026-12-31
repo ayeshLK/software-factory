@@ -30,6 +30,13 @@ export async function git(cwd: string, args: string[], signal?: AbortSignal): Pr
   return r.stdout.trim();
 }
 
+/** The names of a `-z` list, exactly as git printed them: trimming would take a first name's leading whitespace. */
+export async function gitNames(cwd: string, args: string[]): Promise<string[]> {
+  const r = await runCommand("git", args, { cwd });
+  if (r.code !== 0) throw new GitError(`git ${args.join(" ")} failed in ${cwd}: ${(r.stderr || r.stdout).trim()}`);
+  return r.stdout.split("\0").filter(Boolean);
+}
+
 /** The factory's own directory inside the repository's git directory: run state and archives live here, out of `git status`. Agents never write here. */
 export async function factoryDir(repo: string, signal?: AbortSignal): Promise<string> {
   const common = await git(repo, ["rev-parse", "--git-common-dir"], signal);
@@ -191,6 +198,15 @@ export async function commitTask(ws: Workspace, task: { id: string; description:
 export async function discardUncommitted(ws: Workspace): Promise<void> {
   await git(ws.path, ["reset", "--hard", "-q", "HEAD"]);
   await git(ws.path, ["clean", "-fdq"]);
+}
+
+/**
+ * Drop uncommitted work that has been saved. Untracked files go first, while the ignore rules that the save went by are
+ * still in place: undoing an edit of them first would let a file that was left out of the save be removed.
+ */
+export async function removeSetAside(ws: Workspace): Promise<void> {
+  await git(ws.path, ["clean", "-fdq"]);
+  await git(ws.path, ["reset", "--hard", "-q", "HEAD"]);
 }
 
 /** A short identity of the branch as it stands: the head commit plus every uncommitted change. Equal fingerprints mean nothing was fixed in between. */

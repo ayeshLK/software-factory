@@ -154,8 +154,12 @@ describe("run: request to pull request", () => {
     expect(await example(w, "approve", id)).toBe(0);
     expect(store.load(id)).toMatchObject({ state: "done" });
     expect(w.prs).toHaveLength(1);
-    expect(w.stdout()).toContain("uncommitted changes in the worktree were stashed");
-    expect(await sh(store.load(id).workspace!.path, ["stash", "list"])).toContain("before approval of");
+    // scenario: approving-saves-the-work-it-sets-aside/sequential-task-approved
+    const [saved] = store.load(id).snapshots ?? [];
+    expect(saved).toMatchObject({ taskId: "1.1" });
+    expect(existsSync(saved!.file)).toBe(true);
+    expect(w.stdout()).toContain(saved!.file);
+    expect(await sh(store.load(id).workspace!.path, ["stash", "list"])).toBe("");
   });
 
   it("reopens a run that the call budget stopped, and approve takes it on to a pull request", async () => {
