@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// The board's layout: which columns are marked as empty, and what the served markup and styles say about column
-// widths, the header row and the board's height. There is no browser, so the styles are read and cascaded here.
+// The board's layout: that no column is marked for having no cards, and what the served markup and styles say
+// about column widths, the header row and the board's height. There is no browser, so the styles are read and cascaded here.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -21,6 +21,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { dashboardScript } from "../src/control-plane/page.js";
 import { handle } from "../src/control-plane/server.js";
 import { RunStore } from "../src/run/store.js";
 import { all, serve, settle } from "./support/dashboard.js";
@@ -175,6 +176,20 @@ const rem = (value: string | undefined): number => {
   return unit === "px" ? Number(n) / 16 : Number(n);
 };
 
+/** The refresh warning of the served page, which must sit between the header and the board, apart from the status line. */
+function refreshWarning(els: El[]): El {
+  const warning = els.find((el) => el.attrs.id === "refresh-warning");
+  expect(warning, "the page has #refresh-warning").toBeDefined();
+  const siblings = warning!.parent!.children;
+  const at = (found: (el: El) => boolean) => siblings.findIndex(found);
+  const status = at((el) => el.attrs.id === "status");
+  expect(status, "the status line follows the header").toBeGreaterThan(at((el) => el.tag === "header"));
+  expect(siblings.indexOf(warning!), "the warning is directly after the status line").toBe(status + 1);
+  expect(at((el) => el.attrs.id === "board"), "the board follows the warning").toBeGreaterThan(status + 1);
+  expect(warning!.attrs.role).toBe("alert");
+  return warning!;
+}
+
 // ---- the tests ----
 
 /** Types into the keyword filter, then lets the periodic refresh run. */
@@ -186,57 +201,65 @@ async function typeFilter(s: Awaited<ReturnType<typeof serve>>, text: string) {
   await s.refresh();
 }
 
-describe("narrow empty columns", () => {
-  // scenario: narrow-empty-columns/empty-columns-marked
-  it("marks the six columns without cards, and unmarks the one with a card", async () => {
-    const s = await serve({ runs: [listed({ id: "run-1", request: "Add login page" })] });
-    // As served, every column starts marked; the render has to take the mark off the column with a card.
-    s.column("building").dataset.empty = "true";
-    await s.refresh();
-    for (const state of STATES.filter((x) => x !== "building")) {
-      expect(s.column(state).dataset.empty, state).toBe("true");
-    }
-    expect(s.column("building").dataset).not.toHaveProperty("empty");
-  });
+/** The properties that can change how wide a column is. */
+const SIZING = /^(width|min-width|max-width|inline-size|min-inline-size|max-inline-size|flex-grow|flex-shrink|flex-basis|grid-column.*|grid-area|zoom|margin.*|padding.*|border(-(left|right|inline|inline-start|inline-end))?(-width)?|box-sizing)$/;
 
-  // scenario: narrow-empty-columns/empty-mark-follows-the-filter
-  it("marks a column the filter empties, and unmarks it when the filter is cleared", async () => {
-    const s = await serve({ runs: [listed({ id: "run-1", request: "Add login page" })] });
-    await typeFilter(s, "no such run");
-    expect(s.cards()).toHaveLength(0);
-    for (const state of STATES) expect(s.column(state).dataset.empty, state).toBe("true");
-    await typeFilter(s, "");
-    expect(s.cards()).toHaveLength(1);
-    expect(s.column("building").dataset).not.toHaveProperty("empty");
-    expect(s.column("done").dataset.empty).toBe("true");
-  });
+/** What a column's marks and classes are, so that two renders can be compared. */
+const marksOf = (column: any) => ({
+  dataset: { ...column.dataset },
+  attributes: { ...column.attributes },
+  className: column.className as string,
+});
 
-  // scenario: narrow-empty-columns/column-widths
-  it("serves every column marked, narrow when empty and at least 18rem otherwise, with whole headings", () => {
+describe("equal column widths", () => {
+  // scenario: equal-column-widths/one-width-for-every-column
+  it("gives all seven columns the same width rules, 15rem at least, in a board that scrolls sideways", () => {
     const page = getPage();
     const els = parse(page);
     const css = rules(page);
     const columns = columnsOf(els);
     expect(columns.map((c) => c.attrs["data-state"])).toEqual(STATES);
-    for (const column of columns) expect(column.attrs["data-empty"], column.attrs["data-state"]).toBe("true");
+    expect(page).not.toContain("data-empty");
 
-    const board = style(css, els.find((el) => el.attrs.id === "board")!);
-    expect(board.display).toBe("flex");
-    expect(board["flex-direction"] ?? "row").toBe("row");
+    const boardEl = els.find((el) => el.attrs.id === "board")!;
+    const board = style(css, boardEl);
+    expect(board["overflow-x"]).toMatch(/^(auto|scroll)$/);
+    for (const column of columns) expect(column.parent).toBe(boardEl);
+
+    // Every rule that sizes a column, inside media queries too, has to apply to all seven alike.
+    const sizing = (column: El) =>
+      css.filter((r) => matches(column, r.selector)).flatMap((r) =>
+        r.declarations.filter(([property]) => SIZING.test(property)).map(([property, value]) => ({ property, value, conditional: r.conditional })));
+    for (const column of columns) {
+      const state = column.attrs["data-state"];
+      expect(sizing(column), `sizing rules of ${state}`).toEqual(sizing(columns[0]!));
+      expect(column.attrs.style, `inline style of ${state}`).toBeUndefined();
+      for (const { property, value } of sizing(column)) {
+        if (/^max-(width|inline-size)$/.test(property)) expect(value, `${property} of ${state}`).toBe("none");
+        if (/^min-(width|inline-size)$/.test(property)) expect(rem(value), `${property} of ${state}`).toBeGreaterThanOrEqual(15);
+      }
+    }
+
+    const own = style(css, columns[0]!);
+    if (board.display === "grid") {
+      const track = board["grid-auto-columns"] ?? board["grid-template-columns"] ?? "";
+      expect(track).toMatch(/^(repeat\(\s*7\s*,\s*)?minmax\(\s*(15rem|240px)\s*,\s*1fr\s*\)\s*\)?$/);
+      // Columns go side by side, not one under another.
+      if (!board["grid-template-columns"]) expect(board["grid-auto-flow"]).toMatch(/^column/);
+    } else {
+      expect(board.display).toBe("flex");
+      expect(board["flex-direction"] ?? "row").toBe("row");
+      expect(board["flex-wrap"] ?? "nowrap").toBe("nowrap");
+      expect(rem(own["min-width"]), "min-width").toBe(15);
+      expect(Number(own["flex-grow"]), "flex-grow").toBeGreaterThan(0);
+      // The share of the width must not start from what a column holds: an `auto` basis needs a set width.
+      const basis = own["flex-basis"] ?? "auto";
+      const start = basis === "auto" ? own.width ?? "" : basis;
+      expect(start, "the width a column starts from").toMatch(/^(0|[\d.]+(rem|px|%))$/);
+    }
 
     for (const column of columns) {
       const state = column.attrs["data-state"];
-      const empty = style(css, column);
-      expect(rem(empty["max-width"]), `max-width of empty ${state}`).toBeLessThanOrEqual(7);
-      expect(rem(empty["min-width"]), `min-width of empty ${state}`).toBeLessThanOrEqual(7);
-      expect(empty["flex-grow"] ?? "0", `flex-grow of empty ${state}`).toBe("0");
-
-      const attrs = { ...column.attrs };
-      delete attrs["data-empty"];
-      const filled = style(css, { ...column, attrs });
-      expect(rem(filled["min-width"]), `min-width of ${state} with cards`).toBeGreaterThanOrEqual(18);
-      if (filled["max-width"] && filled["max-width"] !== "none") expect(rem(filled["max-width"])).toBeGreaterThanOrEqual(18);
-
       // The heading is everything in the column but its list of cards.
       const heading = under(column).filter((el) => {
         for (let a: El | null = el; a && a !== column; a = a.parent) if (hasClass(a, "cards")) return false;
@@ -259,16 +282,34 @@ describe("narrow empty columns", () => {
           }
         }
       }
-      // Words in a heading may break, so that none sticks out of a 7rem column.
-      for (const el of heading.filter((e) => e.children.length === 0)) {
-        let breaks = false;
-        for (let a: El | null = el; a && !breaks; a = a.parent) {
-          const s = style(css, a);
-          breaks = s["overflow-wrap"] === "anywhere" || s["word-break"] === "break-word" || s["word-break"] === "break-all";
-        }
-        expect(breaks, `${el.tag}.${el.attrs.class ?? ""} in ${state} may wrap`).toBe(true);
-      }
     }
+  });
+
+  // scenario: equal-column-widths/width-does-not-follow-the-cards
+  it("never marks a column for having no cards, while the counts follow the filter", async () => {
+    const s = await serve({ runs: [listed({ id: "run-1", request: "Add login page" })] });
+    const check = (building: number) => {
+      for (const state of STATES) {
+        const column = s.column(state);
+        expect(marksOf(column), state).toEqual({ dataset: {}, attributes: {}, className: "" });
+        expect(column.classList.contains("empty"), state).toBe(false);
+        expect(column.querySelector(".count").textContent, `count of ${state}`)
+          .toMatch(new RegExp(`^${state === "building" ? building : 0}\\b`));
+      }
+    };
+    check(1);
+    await typeFilter(s, "no such run");
+    expect(s.cards()).toHaveLength(0);
+    check(0);
+    await typeFilter(s, "");
+    expect(s.cards()).toHaveLength(1);
+    check(1);
+
+    // Nor do the styles pick out a column without cards by what it holds.
+    const sized = rules(getPage()).filter((r) =>
+      /\.column\b|data-state/.test(r.selector) && /:empty|:has\(|data-empty/.test(r.selector) && r.declarations.some(([p]) => SIZING.test(p)));
+    expect(sized.map((r) => r.selector)).toEqual([]);
+    expect(dashboardScript).not.toMatch(/dataset\.empty|data-empty/);
   });
 });
 
@@ -300,6 +341,8 @@ describe("page layout", () => {
     expect(laidOut.display).toBe("flex");
     expect(laidOut["flex-direction"] ?? "row").toBe("row");
     expect(laidOut["flex-wrap"]).toBe("wrap");
+    // The warning comes below the header's row and is no part of it.
+    expect(inHeader).not.toContain(refreshWarning(els));
   });
 
   // scenario: page-layout/board-height
@@ -327,5 +370,7 @@ describe("page layout", () => {
     expect(own["overflow-x"]).toMatch(/^(auto|scroll)$/);
     expect(own["overflow-y"]).toMatch(/^(auto|scroll)$/);
     expect(page).not.toContain("65vh");
+    // The warning takes only its own height, so the board gets what the header, status line and warning leave.
+    expect(style(css, refreshWarning(els))["flex-grow"] ?? "0").toBe("0");
   });
 });

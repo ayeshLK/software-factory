@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// What a run card leads with, how much of its reason it shows, and how its commands are laid out. The script runs in
+// What a run card leads with, how much of its title and reason it shows, and how its commands are laid out. The script runs in
 // node:vm against the DOM stand-ins. There is no browser, so the served styles are read and cascaded here.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -37,11 +37,21 @@ async function cardFor(run: any, details?: Record<string, any>) {
 const classes = (n: any): string[] => String(n.className).split(/\s+/).filter(Boolean);
 const withClass = (root: any, name: string): any[] => all(root).filter((n) => classes(n).includes(name));
 
+/** The title's text sits in one span, which is all the title button holds. */
+function expectTitleText(card: any, text: any) {
+  expect(text.tag).toBe("span");
+  expect(classes(text)).toContain("card-title-text");
+  const button = card.querySelector(".card-title");
+  expect(button.tag).toBe("button");
+  expect(button.textContent).toBe("");
+  expect(button.children).toEqual([text]);
+}
+
 /** The title is the first text on the card, and the run id, in the muted style, is the next. */
 function expectLead(card: any, title: string, id: string) {
   expect(texts(card).slice(0, 2)).toEqual([title, id]);
   const [first, second] = all(card).filter((n) => n.textContent);
-  expect(classes(first)).toContain("card-title");
+  expectTitleText(card, first);
   expect(second.className).toBe("muted");
 }
 
@@ -176,6 +186,65 @@ const hides = (property: string, value: string): boolean =>
   (/^(height|max-height)$/.test(property) && !/^(auto|none)$/.test(value)) ||
   (/^(opacity|font-size|width)$/.test(property) && /^0(px|rem|em|%)?$/.test(value));
 
+/** The card's title text is limited to three lines, and no rule at any window width lifts or changes that limit. */
+function expectThreeLineTitle(css: Rule[], card: any): El[] {
+  const text = card.querySelector(".card-title-text");
+  expect(text, "a .card-title-text on the card").not.toBeNull();
+  expectTitleText(card, text);
+  const chain = chainTo(card, text);
+  const limit: Record<string, string> = { "-webkit-line-clamp": "3", display: "-webkit-box", "-webkit-box-orient": "vertical", overflow: "hidden" };
+  expect(style(css, chain)).toMatchObject(limit);
+  // Rules inside media queries count here: the limit holds at every width.
+  for (const rule of css.filter((r) => matches(chain, r.selector))) {
+    for (const [property, value] of rule.declarations) {
+      if (property in limit) expect(value, `${rule.selector} { ${property} }`).toBe(limit[property]);
+    }
+  }
+  return chain;
+}
+
+/** The nodes of the detail panel, below its heading, that hold exactly this text. */
+const inPanelBody = (s: Awaited<ReturnType<typeof serve>>, text: string): any[] =>
+  [...s.elements].filter(([key]) => key.startsWith("#detail") && key !== "#detail-title").flatMap(([, n]) => all(n)).filter((n: any) => n.textContent === text);
+
+/** No rule for these panel elements, by their classes or as plain tags, may cut their text. */
+function expectUncut(css: Rule[], nodes: any[]) {
+  expect(nodes.length).toBeGreaterThan(0);
+  for (const n of nodes) {
+    const names = classes(n);
+    expect(names).not.toContain("card-reason");
+    expect(names).not.toContain("card-title-text");
+    const applying = css.filter((r) => {
+      const last = r.selector.split(/[\s>]+/).pop()!;
+      return !r.selector.includes(".card") && (last === n.tag || names.some((name) => last === `.${name}`));
+    });
+    for (const [property, value] of applying.flatMap((r) => r.declarations)) {
+      expect(hides(property, value), `${property}: ${value}`).toBe(false);
+    }
+  }
+}
+
+/** The detail panel's Request section holds the whole request below its heading, and no rule at any width cuts it. */
+function expectWholeRequestSection(s: Awaited<ReturnType<typeof serve>>, css: Rule[], request: string) {
+  const sections = all(s.find("#detail-main")).filter((n) => n.tag === "section" && n.children[0]?.textContent === "Request");
+  expect(sections, "one Request section").toHaveLength(1);
+  const [section] = sections;
+  expect(texts(section)).toEqual(["Request", request]);
+  const body = all(section).filter((n) => n.textContent === request);
+  expect(body).toHaveLength(1);
+  expectUncut(css, [section, ...body]);
+
+  const el = (tag: string, id?: string): El => ({ tag, id, classes: [], data: {} });
+  const outer = [el("html"), el("body"), el("div", "detail-main"), elOf(section)];
+  for (const chain of [outer, [...outer, elOf(body[0])]]) {
+    for (const rule of css.filter((r) => matches(chain, r.selector))) {
+      for (const [property, value] of rule.declarations) {
+        expect(hides(property, value), `${rule.selector} { ${property}: ${value} }`).toBe(false);
+      }
+    }
+  }
+}
+
 describe("run cards lead with their title", () => {
   // scenario: run-cards/title-before-run-id
   it("shows the title first and the run id next, in smaller, muted text", async () => {
@@ -270,18 +339,51 @@ describe("run cards lead with their title", () => {
 
     card.querySelector(".card-title").click();
     await settle();
-    const inPanel = [...s.elements].filter(([key]) => key.startsWith("#detail")).flatMap(([, n]) => all(n)).filter((n: any) => n.textContent === reason);
-    expect(inPanel.length).toBeGreaterThan(0);
-    for (const n of inPanel) {
-      // No rule for the panel's element, by its classes or as a plain tag, may cut the text.
-      const names = classes(n);
-      expect(names).not.toContain("card-reason");
-      const applying = css.filter((r) => {
-        const last = r.selector.split(/[\s>]+/).pop()!;
-        return !r.selector.includes(".card") && (last === n.tag || names.some((name) => last === `.${name}`));
-      });
-      for (const [property, value] of applying.flatMap((r) => r.declarations)) {
-        expect(hides(property, value), `${property}: ${value}`).toBe(false);
+    expectUncut(css, inPanelBody(s, reason));
+  });
+
+  // scenario: run-cards/long-request-as-the-title
+  it("cuts a long request title to three lines, still filters on its end, and shows it whole in the panel", async () => {
+    const request = `${"Add a slugify helper for the page links. ".repeat(100).slice(0, 2994)}needle`;
+    expect(request).toHaveLength(3000);
+    const runs = [listed({ id: "run-1", request }), listed({ id: "run-2", request: "Fix CI" })];
+    const s = await serve({ runs, details: { "run-1": { id: "run-1", state: "building", idea: request, tasks: [] } } });
+    const css = rules();
+    const cardOfRun = () => s.cards().find((c: any) => c.dataset.runId === "run-1");
+    expectLead(cardOfRun(), request, "run-1");
+    expectThreeLineTitle(css, cardOfRun());
+
+    const input = s.find("#filter");
+    input.value = "needle";
+    input.fire("input");
+    await settle();
+    await s.refresh();
+    expect(s.cards().map((c: any) => c.dataset.runId)).toEqual(["run-1"]);
+    expectThreeLineTitle(css, cardOfRun());
+
+    cardOfRun().querySelector(".card-title").click();
+    await settle();
+    expectUncut(css, inPanelBody(s, request));
+    expectWholeRequestSection(s, css, request);
+  });
+
+  // scenario: run-cards/unbroken-title
+  it("lets a title without spaces break anywhere, within its three lines", async () => {
+    const request = "abcdefghij".repeat(50);
+    expect(request).toHaveLength(500);
+    const { card } = await cardFor(listed({ id: "run-1", request }));
+    expectLead(card, request, "run-1");
+
+    const css = rules();
+    const chain = expectThreeLineTitle(css, card);
+    // `overflow-wrap: break-word` would not do: it leaves the longest word to set the narrowest width of the card.
+    expect(
+      inherited(css, chain, "overflow-wrap") === "anywhere" || ["break-all", "break-word"].includes(inherited(css, chain, "word-break") ?? ""),
+      "the title may break anywhere",
+    ).toBe(true);
+    for (const rule of css.filter((r) => matches(chain, r.selector))) {
+      for (const [property, value] of rule.declarations) {
+        if (property === "white-space") expect(value, `${rule.selector} { ${property} }`).not.toMatch(/nowrap|^pre$/);
       }
     }
   });

@@ -39,7 +39,7 @@ async function typeFilter(s: Awaited<ReturnType<typeof serve>>, text: string) {
 
 const idsShown = (s: Awaited<ReturnType<typeof serve>>): string[] => s.cards().map((c: any) => c.dataset.runId);
 const cardOf = (s: Awaited<ReturnType<typeof serve>>, id: string): any => s.cards().find((c: any) => c.dataset.runId === id)!;
-const titleOf = (card: any): string => card.querySelector(".card-title").textContent;
+const titleOf = (card: any): string => card.querySelector(".card-title-text").textContent;
 
 /** A run as the list API serves it; every run here is building. */
 const listed = (o: Record<string, unknown>): any => ({ state: "building", request: "", tasksDone: 0, tasksTotal: 1, calls: 1, updatedAt: "2026-01-01T00:00:00Z", ...o });
