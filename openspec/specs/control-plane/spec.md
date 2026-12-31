@@ -204,7 +204,7 @@ Within each column, the dashboard SHALL place finished runs after all others. Wi
 
 ### Requirement: Run cards
 Each card SHALL lead with its title, followed by the run id in smaller, muted text, and SHALL show:
-- as its title, the approved title, or else the request text, or else the run id
+- as its title, the approved title, or else the request text, or else the run id, cut to three lines
 - the tasks done and total, as a progress bar and as text with a percentage
 - the number of calls used
 - the last update as a relative time
@@ -260,6 +260,16 @@ Each card SHALL lead with its title, followed by the run id in smaller, muted te
 - **GIVEN** a run whose reason is 1,000 characters long
 - **WHEN** its card is rendered and its detail panel is opened
 - **THEN** the styles limit the card's reason to three lines, and the panel shows the whole reason without that limit
+
+#### Scenario: Long request as the title
+- **GIVEN** a run without a title whose request is 3,000 characters long and ends in `needle`
+- **WHEN** its card is rendered, the filter text is `needle`, and its detail panel is opened
+- **THEN** the styles limit the card's title to three lines at every window width, the run is still shown, and the panel's Request section shows the whole request without that limit
+
+#### Scenario: Unbroken title
+- **GIVEN** a run without a title whose request is one string of 500 characters without spaces
+- **WHEN** its card is rendered
+- **THEN** the styles let the title break anywhere and limit it to three lines, so that it neither widens the card nor runs out of it
 
 ### Requirement: Decisions highlighted
 Cards in the Needs you column SHALL show the `software-factory approve <run>` and `software-factory reject <run>` commands, each with a copy button that copies that command to the clipboard. Run ids that are not plain words SHALL be quoted for the shell, as before. The Needs you column SHALL be visually set apart, and SHALL also be marked by its name and icon, so colour is not the only signal.
@@ -714,23 +724,6 @@ The heading of the detail panel SHALL be the run's approved title, as plain text
 - **WHEN** its detail panel is opened
 - **THEN** the heading shows the title as typed, and the panel has no image made from it
 
-### Requirement: Narrow empty columns
-A column that shows no cards, including one emptied by the filter, SHALL be at most 7rem wide, with its name, subtitle and count wrapped as needed and none of them hidden. A column that shows cards SHALL be at least 18rem wide.
-
-#### Scenario: Empty columns marked
-- **GIVEN** a board whose only run is in `building`
-- **WHEN** the board is rendered
-- **THEN** the other six columns are marked as empty and the Building column is not
-
-#### Scenario: Empty mark follows the filter
-- **GIVEN** a board whose only run is in `building`
-- **WHEN** the filter text matches no run, and is then cleared
-- **THEN** the Building column is marked as empty while nothing matches, and is not marked once the filter is cleared
-
-#### Scenario: Column widths
-- **WHEN** the dashboard page is requested with `GET /`
-- **THEN** its styles limit a column marked as empty to at most 7rem, give other columns a minimum width of 18rem, and hide no part of an empty column's heading
-
 ### Requirement: Compact commands on cards
 The commands on cards SHALL be laid out compactly, in smaller text than the rest of the card, and SHALL wrap when they do not fit. No command SHALL be shortened or hidden, and each SHALL keep its copy button.
 
@@ -780,7 +773,7 @@ Running, waiting and failed cards SHALL have edges of different colours, defined
 - **THEN** its styles give running, waiting and failed cards edges in three different colours, each defined for both themes, give finished cards an edge in the theme's muted colour, and keep these edges on hover and focus
 
 ### Requirement: Page layout
-The page header SHALL hold the title, the four summary figures and the filter in one row on wide windows, and SHALL wrap them on narrow ones. The board SHALL fill the window height that the header and the status line leave, and SHALL scroll within itself.
+The page header SHALL hold the title, the four summary figures and the filter in one row on wide windows, and SHALL wrap them on narrow ones. The board SHALL fill the window height that the header, the status line and the refresh warning, when there is one, leave, and SHALL scroll within itself.
 
 #### Scenario: Header row
 - **WHEN** the dashboard page is requested with `GET /`
@@ -789,3 +782,70 @@ The page header SHALL hold the title, the four summary figures and the filter in
 #### Scenario: Board height
 - **WHEN** the dashboard page is requested with `GET /`
 - **THEN** its styles make the page as tall as the window and the board take the remaining height with its own scrolling, and no style sets the board's height to `65vh`
+
+### Requirement: Rejection is final
+The Reject dialog SHALL say that rejecting marks the run as failed, that the run cannot be reopened and that its branch stays unchanged. Its confirm button SHALL read `Reject run`. The Approve and Finish dialogs SHALL keep their own text and a confirm button that reads `Confirm`.
+
+#### Scenario: Reject dialog text
+- **WHEN** the Reject dialog is opened
+- **THEN** it shows `Rejecting marks the run as failed. It cannot be reopened. Its branch stays unchanged.`, its confirm button reads `Reject run`, and the name and optional reason fields are shown
+
+#### Scenario: Other dialogs unchanged
+- **GIVEN** the Reject dialog was opened and cancelled
+- **WHEN** the Approve dialog is opened, and then the Finish dialog
+- **THEN** both confirm buttons read `Confirm`, neither dialog shows the text about rejecting or the reason field, the Approve dialog shows no explanation, and the Finish dialog shows its own explanation
+
+### Requirement: Refresh warning
+When a refresh of the run list fails, the dashboard SHALL show a warning between the page header and the board, apart from the status line, with the error and the local date and time of the last successful refresh. The warning SHALL stay until a refresh of the run list succeeds or the token changes. A failure of the report request alone SHALL NOT show it.
+
+#### Scenario: Failed refresh
+- **GIVEN** a board whose run list was loaded
+- **WHEN** the next refresh of the run list fails with the message `Server gone.`
+- **THEN** the warning shows `Server gone.` and the local date and time of the last successful refresh, and the board still shows its cards
+
+#### Scenario: Filtering and copying keep the warning
+- **GIVEN** a shown refresh warning
+- **WHEN** the person types in the filter and then copies a command
+- **THEN** the status line shows the result count and then the copy message, and the warning is unchanged
+
+#### Scenario: Repeated failure
+- **GIVEN** a shown refresh warning
+- **WHEN** the next refresh fails with the same message
+- **THEN** the warning keeps the same text and time, and is not written again, so that it is not announced again
+
+#### Scenario: Successful refresh clears the warning
+- **GIVEN** a shown refresh warning
+- **WHEN** a later refresh of the run list succeeds
+- **THEN** the warning is empty, and a failure after that shows the time of this later refresh
+
+#### Scenario: Report failure alone
+- **WHEN** the run list request succeeds and the report request fails
+- **THEN** no refresh warning is shown
+
+#### Scenario: Token change clears the warning
+- **GIVEN** a shown refresh warning
+- **WHEN** the token in the address changes
+- **THEN** the warning is cleared, and if the first refresh with the new token fails, the warning says that no refresh has succeeded yet
+
+### Requirement: Runs not loaded yet
+Until a refresh of the run list has succeeded, the dashboard SHALL NOT say that there are no runs. When the first refresh fails, the refresh warning SHALL say that no refresh has succeeded yet, and the status line SHALL no longer say that runs are loading.
+
+#### Scenario: First refresh fails
+- **WHEN** the first refresh of the run list fails and the person then types in the filter
+- **THEN** the warning shows the error and says that no refresh has succeeded yet, and the status line shows neither `Loading runs…` nor `No runs yet.`
+
+#### Scenario: No runs
+- **WHEN** the first refresh succeeds with an empty run list
+- **THEN** the status line shows `No runs yet.` and no refresh warning is shown
+
+### Requirement: Equal column widths
+All seven columns SHALL have the same width, whether or not they show cards, and SHALL share the board's width equally. No column SHALL be narrower than 15rem; when the columns do not fit, the board SHALL scroll sideways. Every column SHALL show its whole name, subtitle and count.
+
+#### Scenario: One width for every column
+- **WHEN** the dashboard page is requested with `GET /`
+- **THEN** its styles give every column the same width rules, with a minimum of 15rem and an equal share of the spare width, let the board scroll sideways, and hide no part of a column's heading
+
+#### Scenario: Width does not follow the cards
+- **GIVEN** a board whose only run is in `building`
+- **WHEN** the board is rendered, the filter text then matches no run, and the filter is cleared
+- **THEN** no column is ever marked as empty or styled differently for having no cards, and the counts follow the filter
