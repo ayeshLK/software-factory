@@ -1492,7 +1492,16 @@ describe("a judgement stop after an accepted test was damaged", () => {
             return result;
           },
         },
-        codex: { ...base.codex!, canDenyRead: async () => true },
+        codex: {
+          ...base.codex!,
+          canDenyRead: async () => true,
+          run: async (req) => {
+            const result = await base.codex!.run(req);
+            // A parallel coder can start before the tester, when the fake has not yet counted task 1.
+            if (kind === "parallel") writeFileSync(join(req.cwd, "lib.js"), "exports.f1 = () => -1;\n");
+            return result;
+          },
+        },
       },
     });
 
