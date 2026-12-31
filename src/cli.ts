@@ -466,10 +466,13 @@ function describe(store: RunStore, id: string, watched: boolean, out: (s: string
 }
 
 function showPreview(id: string, preview: FinishPreview, out: (s: string) => void): void {
-  if (preview.worktrees.length === 0 && preview.branches.length === 0) out(`run ${id} has no worktree or branch left to remove`);
+  const saved = preview.snapshots.length > 0 || preview.testsDir !== undefined;
+  if (preview.worktrees.length === 0 && preview.branches.length === 0 && !saved) out(`run ${id} has no worktree or branch left to remove`);
   else out(`finishing run ${id} removes (about ${formatBytes(preview.freedBytes)}):`);
   for (const w of preview.worktrees) out(`  worktree ${w.path}${w.dirty ? " (its uncommitted changes and untracked files will be deleted)" : ""}`);
   for (const branch of preview.branches) out(`  branch ${branch}`);
+  for (const file of preview.snapshots) out(`  snapshot ${file}`);
+  if (preview.testsDir) out(`  tester's folder ${preview.testsDir} (accepted tests that were not saved)`);
   if (preview.planNotArchived) out(`plan not archived: \`software-factory archive-plan ${id}\` archives it, before or after finishing`);
 }
 

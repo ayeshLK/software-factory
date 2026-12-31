@@ -56,6 +56,8 @@ It lists what it will remove and the approximate space it will free, then asks f
 
 Finishing removes the run's worktree and local branch, and the worktree and local branch that `archive-plan` created for it. Files that git ignores in those worktrees, such as `node_modules` or a local `.env`, are deleted with them.
 
+It also deletes the run's snapshots (the saved patches of uncommitted work), and the tester's folder if a failed save left one. This holds for done and failed runs alike, and for a failed run it may be the only copy of the unfinished work: apply or copy what you want to keep before finishing. The terminal lists these before it asks you to confirm; the dashboard's dialog does not mention them. Snapshots of other runs are kept, and the snapshots folder is removed once it is empty.
+
 It keeps remote branches, git stashes, other worktrees and branches, and the run's history: `status`, `report` and `export` still work. Before deleting a branch, the factory saves its last commit in a ref under `refs/factory/finished/`.
 
 Finishing is refused, with nothing changed, while the run is in progress or being driven, while its pull request is open or cannot be read, or when a worktree or branch is not where the factory left it. It is also refused when a worktree has uncommitted or untracked files. To delete those changes, use `software-factory finish <run> --discard` in a terminal; the dashboard cannot discard them. Discarded changes cannot be restored.

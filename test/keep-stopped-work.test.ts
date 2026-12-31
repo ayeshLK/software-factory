@@ -18,6 +18,7 @@
 import { symlinkSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { main, type CliEnv } from "../src/cli.js";
 import type { HarnessAdapter, StepRequest, StepResult } from "../src/harness/types.js";
@@ -972,5 +973,43 @@ describe("the command line says where a parallel task's work is", () => {
     const r = await cliRun({ maxCalls: 60, maxRetriesPerTask: 3, maxElapsedMs: 600_000 }, true);
     expect(r.run).toMatchObject({ state: "failed", reason: expect.stringContaining("time budget") });
     expectShown(r);
+  });
+});
+
+describe("finishing a run whose work could not be saved", () => {
+  // scenario: finishing-deletes-saved-work/tester-s-folder-left-by-a-failed-save
+  it("lists the tester's folder, deletes it with the worktree, and status no longer says work was not saved", async () => {
+    const t = await parallelRun();
+    await t.blockSnapshots();
+    const r = await build(t, { tester: writesTest, coder: timesOutAfterTests(t, { "slug.js": GOOD_IMPL }) }, TIME);
+    expect(t.run().state).toBe("failed");
+    const { testsDir, worktree } = t.run().unsavedWork!;
+    expect(existsSync(join(r.testerDir, "test/slug.test.js"))).toBe(true);
+    expect(await t.cli("status", t.runId)).toMatch(NOT_SAVED);
+    rmSync(join(await factoryDir(t.repo), "snapshots")); // what stood in the way of the save
+
+    let out = "";
+    let asked = "";
+    const sink = { write: (s: string) => (out += s) };
+    const input = Readable.from(
+      (async function* () {
+        asked = out;
+        yield "y\n";
+      })(),
+    );
+    const env: CliEnv = {
+      cwd: t.repo,
+      stdout: sink,
+      stderr: sink,
+      stdin: input as unknown as CliEnv["stdin"],
+      terminal: true,
+      parentEnv: { SOFTWARE_FACTORY_HOME: mkdtempSync(join(tmpdir(), "sf-home-")) },
+    };
+    expect(await main(["finish", t.runId, "--discard"], env), out).toBe(0);
+
+    expect(asked).toContain(testsDir!);
+    expect(existsSync(testsDir!)).toBe(false);
+    expect(existsSync(worktree)).toBe(false);
+    expect(await t.cli("status", t.runId)).not.toMatch(NOT_SAVED);
   });
 });
