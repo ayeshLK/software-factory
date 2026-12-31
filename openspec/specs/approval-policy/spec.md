@@ -338,7 +338,7 @@ When a run stops on a reported conflict, the person SHALL be able to answer with
 
 #### Scenario: Plain approval
 - **WHEN** the person approves the stop without either flag, from the terminal or the dashboard
-- **THEN** the task starts again from its last commit with its unfinished work stashed
+- **THEN** the task starts again from its last commit with its unfinished work saved in a snapshot
 
 #### Scenario: Rejection
 - **WHEN** the person rejects the run at the stop

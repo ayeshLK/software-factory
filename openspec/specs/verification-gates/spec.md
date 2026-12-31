@@ -274,7 +274,7 @@ When the tester and the coder both finish, the factory SHALL check the declared 
 - **THEN** the limit is reached, the task stops for a person, and neither role gets another attempt
 
 #### Scenario: Task stops while both roles are working
-- **WHEN** a task stops because its retry limit is reached or a budget is exhausted
+- **WHEN** a task stops because its retry limit is reached or a budget is exhausted, and its uncommitted work is saved or there is none
 - **THEN** both roles are stopped, the run's worktree is restored to the task's starting commit with untracked files removed, the tester's directory is deleted, and the trace holds only role, attempt and gate metadata with file paths and counts, never file contents
 
 #### Scenario: Merge touches the same path
