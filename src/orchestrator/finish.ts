@@ -204,9 +204,24 @@ async function savedWork(run: Run): Promise<{ path: string; bytes: number }[]> {
   return paths.map((path) => ({ path, bytes: sizeOf(path) }));
 }
 
-/** Delete the run's snapshots and the tester's folder, and the snapshots folder once it holds nothing. */
-async function removeSavedWork(run: Run): Promise<void> {
-  if (run.unsavedWork?.testsDir) removeTree(run.unsavedWork.testsDir);
+/**
+ * Delete the run's snapshots and the tester's folder, and the snapshots folder once it holds nothing. Each pending path
+ * is counted only once it is gone.
+ */
+async function removeSavedWork(run: Run, record: Finished, save: () => void): Promise<void> {
+  // Only what is found as the run's own is deleted: the pending list is read back from a file on disk.
+  const present = new Set((await savedWork(run)).map((s) => s.path));
+  for (const pending of record.pendingSaved ?? []) {
+    if (present.has(pending.path)) removeTree(pending.path);
+    // A path already listed as removed has had its bytes counted, though it was still there.
+    if (!record.removed.includes(pending.path)) {
+      record.removed = [...record.removed, pending.path];
+      record.freedBytes += pending.bytes;
+    }
+    record.pendingSaved = record.pendingSaved!.filter((p) => p.path !== pending.path);
+    save();
+  }
+  delete record.pendingSaved;
   const saved = await snapshotFolder(run);
   if (!saved) return;
   removeTree(saved.folder);
@@ -360,12 +375,12 @@ async function finishLocked(deps: FinishDeps, runId: string, options: { by: stri
   // Otherwise it is removed again below.
   const pending = record.removing;
   if (pending && !found.worktrees.some((w) => w.path === pending.path)) count(pending.path, pending.bytes);
-  // Saved work is counted while it is all still there. A retried finish has counted it already.
+  // Saved work is sized while it is all still there. A retried finish keeps the sizes it took then.
+  const pendingSaved = new Map(record.pendingSaved?.map((p) => [p.path, p.bytes]));
   for (const { path, bytes } of await savedWork(run)) {
-    if (record.removed.includes(path)) continue;
-    record.removed.push(path);
-    record.freedBytes += bytes;
+    if (!pendingSaved.has(path)) pendingSaved.set(path, bytes);
   }
+  record.pendingSaved = [...pendingSaved].map(([path, bytes]) => ({ path, bytes }));
   save();
   // The run may have been enrolled under either path, when the command was started in another worktree.
   for (const at of new Set([deps.repo, repo])) removeEnrolment(deps.home, at, runId);
@@ -385,6 +400,7 @@ async function finishLocked(deps: FinishDeps, runId: string, options: { by: stri
     await git(repo, ["config", "--remove-section", `branch.${branch.name}`]).catch(() => "");
   }
 
+  await removeSavedWork(run, record, save);
   const log = new EventLog(runFiles(store, runId).events, runId, { factory: FACTORY_VERSION }, clock);
   if (!log.read().some((e) => e.type === "run.finished")) {
     log.append({
@@ -392,7 +408,6 @@ async function finishLocked(deps: FinishDeps, runId: string, options: { by: stri
       data: { by: record.by, via: record.via, pullRequest: record.pullRequest, branches: record.branches.length, freedBytes: record.freedBytes },
     });
   }
-  await removeSavedWork(run);
   record.completedAt = clock().toISOString();
   return { run: store.save({ ...run, snapshots: undefined, unsavedWork: undefined, finished: record }), alreadyFinished: false };
 }

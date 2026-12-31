@@ -16,8 +16,8 @@
 // that is refused or not confirmed deletes none of them.
 
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { main, type CliEnv } from "../src/cli.js";
@@ -263,5 +263,44 @@ describe("finishing counts the saved work it deletes", () => {
     expect(existsSync(file)).toBe(false);
     expect(run.finished!.completedAt).toBeDefined();
     expectCountedOnce(run.finished!.freedBytes, size);
+  });
+
+  // scenario: finishing-deletes-saved-work/snapshots-deleted
+  // Root ignores folder permissions, which are what make the deletion fail here.
+  it.skipIf(process.getuid?.() === 0)("keeps a snapshot pending when its deletion fails, and counts its original size on the retry", async () => {
+    const w = await world();
+    const id = await failedRun(w);
+    const first = await addLargeSnapshot(w, id);
+    const second = await addLargeSnapshot(w, id);
+    const d = await deps(w);
+    const folder = dirname(first.file);
+
+    chmodSync(folder, 0o500); // nothing in it can be unlinked
+    try {
+      await expect(finishRun(d, id, WHO)).rejects.toThrow();
+    } finally {
+      chmodSync(folder, 0o700);
+    }
+
+    expect(existsSync(first.file)).toBe(true);
+    expect(existsSync(second.file)).toBe(true);
+    const stopped = d.store.load(id).finished;
+    expect(stopped?.completedAt).toBeUndefined();
+    // Nothing is recorded as removed, or counted as freed, before it was deleted.
+    expect(stopped?.removed ?? []).not.toContain(first.file);
+    expect(stopped?.removed ?? []).not.toContain(second.file);
+    expect(stopped?.freedBytes ?? 0).toBeLessThan(first.size);
+    const shown = await status(w, id);
+    expect(shown).toContain(first.file);
+    expect(shown).toContain(second.file);
+
+    // As if the next attempt was killed after it deleted one file and before it recorded that.
+    rmSync(first.file);
+    const { run } = await finishRun(d, id, WHO);
+
+    expect(existsSync(second.file)).toBe(false);
+    expect(run.finished!.completedAt).toBeDefined();
+    expect(run.finished!.removed).toEqual(expect.arrayContaining([first.file, second.file]));
+    expectCountedOnce(run.finished!.freedBytes, first.size + second.size);
   });
 });

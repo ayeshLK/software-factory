@@ -118,6 +118,8 @@ const FinishedSchema = z.object({
   freedBytes: z.number().nonnegative(),
   /** The worktree being removed, saved first so that an interrupted finish still counts it. */
   removing: z.object({ path: z.string(), bytes: z.number().nonnegative() }).optional(),
+  /** Snapshots and the tester's folder still to be deleted, with the sizes they had before any deletion began. */
+  pendingSaved: z.array(z.object({ path: z.string(), bytes: z.number().nonnegative() })).optional(),
   /** Set only once the removal is complete: the run counts as finished from then. */
   completedAt: z.string().optional(),
 });

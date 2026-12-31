@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { randomBytes, createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, lstatSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, lstatSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { HarnessAdapter, Privilege, StepResult } from "../harness/types.js";
 import { canRetry, stepTimeBreach, escalateRetries, evaluateBudgets, recordCall, stepAllowance, stopOnBreach, type BudgetBreach } from "../run/budgets.js";
@@ -409,27 +409,22 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     targeted.clear();
   }
 
-  /** Each test merged from a tester's folder, with the exact bytes and mode it was accepted with. */
-  const installed: AcceptedTests = new Map();
-  function install(tests: AcceptedTests): void {
-    copyTests(ws.path, tests);
-    for (const [path, entry] of tests) installed.set(path, entry);
+  /** Each protected test's exact bytes and mode, taken when it was accepted. */
+  const captured: AcceptedTests = new Map();
+
+  /** Protect a test as the worktree holds it now. `frozen` is what a tester's folder held, where it was merged from one. */
+  function accept(path: string, frozen?: AcceptedTests): void {
+    const content = readOrNull(ws.path, path);
+    acceptance.set(path, content);
+    captured.set(path, frozen?.get(path) ?? (content === null ? null : { bytes: readFileSync(join(ws.path, path)), mode: statSync(join(ws.path, path)).mode & 0o777 }));
   }
 
   /**
-   * The accepted tests as files. The protected contents, not the worktree's files: a command may have rewritten one from
-   * the implementation. Where the worktree still reads as accepted, its own bytes are used, so a file that is not text
-   * stays exact.
+   * The accepted tests as files. Not the worktree's: a command may have rewritten, deleted or locked one since. A saved
+   * task from before entries were kept has only the text.
    */
   function acceptedTests(): AcceptedTests {
-    return new Map([...acceptance].map(([p, content]) => {
-      if (content === null) return [p, null];
-      // The bytes a tester's test was merged with, while the protected text is still theirs.
-      const merged = installed.get(p);
-      if (merged && merged.bytes.toString("utf8") === content) return [p, merged];
-      const bytes = readOrNull(ws.path, p) === content ? readFileSync(join(ws.path, p)) : Buffer.from(content);
-      return [p, { bytes, mode: (lstatSync(join(ws.path, p), { throwIfNoEntry: false })?.mode ?? 0o644) & 0o777 }];
-    }));
+    return new Map([...acceptance].map(([p, content]) => [p, captured.get(p) ?? (content === null ? null : { bytes: Buffer.from(content), mode: 0o644 })]));
   }
 
   /**
@@ -494,8 +489,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         for (const file of red.files) targeted.add(file);
       }
       if (fixing) await acceptFix(attempt, baseline, frozen, deny);
-      install(frozen);
-      for (const p of paths) acceptance.set(p, readOrNull(ws.path, p));
+      copyTests(ws.path, frozen);
+      for (const p of paths) accept(p, frozen);
       if (!fixing) testsReturned = true;
       fixing = undefined;
       pendingRequests = undefined;
@@ -924,7 +919,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
 
   // The accepted bytes and modes, which the worktree may no longer hold though its text reads the same.
   for (const [path, entry] of saved?.accepted ?? []) {
-    if (entry) installed.set(path, { bytes: Buffer.from(entry.bytes, "base64"), mode: entry.mode });
+    captured.set(path, entry && { bytes: Buffer.from(entry.bytes, "base64"), mode: entry.mode });
   }
 
   /** What a person's answer to a conflict left of the rejection, taken up in the first attempt. */
@@ -1134,7 +1129,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           gate("red", true, attempt, "", { tests: tests.length, ...(red.files.length ? { targeted: red.files.length } : {}) });
           for (const file of red.files) targeted.add(file);
         }
-        for (const p of tests) acceptance.set(p, readOrNull(ws.path, p));
+        for (const p of tests) accept(p);
         needsTests = false;
         testFeedback = undefined;
       }
@@ -1226,8 +1221,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
           }
         }
         if (prebuilt && build?.accepted) {
-          install(build.accepted);
-          for (const p of build.accepted.keys()) acceptance.set(p, readOrNull(ws.path, p));
+          copyTests(ws.path, build.accepted);
+          for (const p of build.accepted.keys()) accept(p, build.accepted);
           gate("parallel-merge", true, attempt, "", { tests: build.accepted.size, overwritten: prebuilt.overwritten.join(", ").slice(0, 300) });
           removeTree(build.dir);
           build = undefined;
@@ -1258,7 +1253,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
             const bad = findViolations(testerRole, changedBySupersede, rules).map((v) => v.path);
             if (bad.length > 0) await revertPaths(ws, bad, "index");
             const kept = changedBySupersede.filter((p) => !bad.includes(p));
-            for (const p of kept) acceptance.set(p, readOrNull(ws.path, p)); // from here on the tester's decision is protected
+            for (const p of kept) accept(p); // from here on the tester's decision is protected
             gate("supersede", true, attempt, "", { nominated: nominated.length, changed: kept.length, paths: kept.join(", ").slice(0, 300) });
           }
         }

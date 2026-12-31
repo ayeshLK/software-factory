@@ -15,11 +15,12 @@
 // A task built in parallel that ends without being done: its work is saved as a snapshot before the worktree is
 // restored, everything is left in place when saving fails, and the person is told where the work is.
 
+import { randomBytes } from "node:crypto";
 import { symlinkSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { Readable } from "node:stream";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { main, type CliEnv } from "../src/cli.js";
 import { handle } from "../src/control-plane/server.js";
 import type { HarnessAdapter, StepRequest, StepResult } from "../src/harness/types.js";
@@ -109,7 +110,7 @@ async function parallelRun(options: { spacedPath?: boolean } = {}) {
     mkdirSync(factory, { recursive: true });
     writeFileSync(join(factory, "snapshots"), "in the way\n");
   };
-  return { repo, store, runId, ws, plan, log, start, cli, stopMessage, run, snapshotEvents, age, testsAccepted, blockSnapshots };
+  return { env, repo, store, runId, ws, plan, log, start, cli, stopMessage, run, snapshotEvents, age, testsAccepted, blockSnapshots };
 }
 
 type Parallel = Awaited<ReturnType<typeof parallelRun>>;
@@ -1054,6 +1055,76 @@ describe("finishing counts the retained tester's folder", () => {
   });
 });
 
+// scenario: finishing-deletes-saved-work/tester-s-folder-left-by-a-failed-save
+describe("a finish interrupted after saved work was recorded as removed, before it was deleted", () => {
+  // Root ignores folder permissions, which are what make the deletion fail here.
+  it.skipIf(process.getuid?.() === 0)("deletes what remains on the retry, counts it once, and completes only when the deletion succeeds", async () => {
+    const t = await parallelRun();
+    await t.blockSnapshots();
+    await build(t, { tester: writesTest, coder: timesOutAfterTests(t, { "slug.js": GOOD_IMPL }) }, TIME);
+    const testsDir = t.run().unsavedWork!.testsDir!;
+    rmSync(join(await factoryDir(t.repo), "snapshots")); // what stood in the way of the save
+
+    // A large snapshot and a large file in the tester's folder, so that counting either twice, or not at all, shows.
+    const size = 4_000_000;
+    writeFileSync(join(testsDir, "large.bin"), Buffer.alloc(size, 7));
+    const work = join(t.ws.path, "large.bin");
+    writeFileSync(work, randomBytes(size)); // does not compress
+    const saved = (await saveSnapshot(t.ws, t.runId, "1.1"))!;
+    rmSync(work);
+    t.store.save({ ...t.store.load(t.runId), snapshots: [{ taskId: "1.1", ...saved, at: new Date().toISOString() }] });
+    const snapshotSize = statSync(saved.file).size;
+
+    let out = "";
+    const sink = { write: (s: string) => (out += s) };
+    const env: CliEnv = { cwd: t.repo, stdout: sink, stderr: sink, stdin: process.stdin, parentEnv: { SOFTWARE_FACTORY_HOME: mkdtempSync(join(tmpdir(), "sf-home-")) } };
+    const finish = () => main(["finish", t.runId, "--yes", "--discard"], env);
+
+    // Stop the finish at its first record of itself, before anything of the saved work is deleted.
+    const save = RunStore.prototype.save;
+    const spy = vi.spyOn(RunStore.prototype, "save").mockImplementation(function (this: RunStore, run) {
+      const next = save.call(this, run);
+      if (run.finished) throw new Error("interrupted");
+      return next;
+    });
+    try {
+      expect(await finish(), out).not.toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(existsSync(saved.file)).toBe(true);
+    expect(existsSync(testsDir)).toBe(true);
+
+    // Leave the record as one made ahead of the deletion: both paths listed as removed and their bytes already counted.
+    const stopped = t.store.load(t.runId);
+    const finished = stopped.finished!;
+    expect(finished.completedAt).toBeUndefined();
+    const added = [saved.file, testsDir].filter((path) => !(finished.removed ?? []).includes(path));
+    const uncounted = (added.includes(saved.file) ? snapshotSize : 0) + (added.includes(testsDir) ? size : 0);
+    t.store.save({ ...stopped, finished: { ...finished, removed: [...(finished.removed ?? []), ...added], freedBytes: (finished.freedBytes ?? 0) + uncounted } });
+
+    const folder = dirname(saved.file);
+    chmodSync(folder, 0o500); // the snapshot cannot be unlinked
+    try {
+      expect(await finish(), out).not.toBe(0);
+    } finally {
+      chmodSync(folder, 0o700);
+    }
+    expect(existsSync(saved.file)).toBe(true);
+    expect(t.run().finished!.completedAt).toBeUndefined();
+
+    expect(await finish(), out).toBe(0);
+
+    expect(existsSync(saved.file)).toBe(false);
+    expect(existsSync(testsDir)).toBe(false);
+    const done = t.run().finished!;
+    expect(done.completedAt).toBeDefined();
+    expect(done.removed).toEqual(expect.arrayContaining([saved.file, testsDir]));
+    expect(done.freedBytes).toBeGreaterThanOrEqual(snapshotSize + size);
+    expect(done.freedBytes).toBeLessThan((snapshotSize + size) * 1.5);
+  });
+});
+
 /** The dashboard's approve request. It needs no agents: the run is only let on. */
 async function dashboardApprove(t: Parallel): Promise<number> {
   const token = "b".repeat(64);
@@ -1164,6 +1235,49 @@ describe("a save that fails after merged tests were changed", () => {
     const dir = await checkout(t.repo, t.run().snapshots!.at(-1)!);
     expect(existsSync(join(dir, "test/old.test.js"))).toBe(false);
     expect(readFileSync(join(dir, TEST), "utf8")).toBe(GOOD_TEST);
+  });
+});
+
+describe("finishing a tester's folder that a failed save left", () => {
+  // scenario: finishing-deletes-saved-work/tester-s-folder-left-by-a-failed-save
+  // Root ignores folder permissions, which are what make the deletion fail here.
+  it.skipIf(process.getuid?.() === 0)("keeps the folder pending when its deletion fails, and counts its original size on the retry", async () => {
+    const t = await parallelRun();
+    await t.blockSnapshots();
+    await build(t, { tester: writesTest, coder: timesOutAfterTests(t, { "slug.js": GOOD_IMPL }) }, TIME);
+    const testsDir = t.run().unsavedWork!.testsDir!;
+    rmSync(join(await factoryDir(t.repo), "snapshots"));
+    const large = join(testsDir, "large.bin");
+    const size = 4_000_000;
+    writeFileSync(large, randomBytes(size));
+    const locked = join(testsDir, "locked");
+    mkdirSync(locked);
+    writeFileSync(join(locked, "held.txt"), "held\n");
+    const finish = () => main(["finish", t.runId, "--discard", "--yes"], t.env()).catch(() => 1);
+
+    chmodSync(locked, 0o500); // its file cannot be unlinked
+    try {
+      expect(await finish()).not.toBe(0);
+    } finally {
+      chmodSync(locked, 0o700);
+    }
+
+    expect(existsSync(testsDir)).toBe(true);
+    const stopped = t.run().finished;
+    expect(stopped?.completedAt).toBeUndefined();
+    // The folder is not recorded as removed, or counted as freed, before it was deleted.
+    expect(stopped?.removed ?? []).not.toContain(testsDir);
+    expect(stopped?.freedBytes ?? 0).toBeLessThan(size);
+    expect(await t.cli("status", t.runId)).toContain(testsDir);
+
+    rmSync(large, { force: true }); // the interrupted deletion got this far, at least
+    await t.cli("finish", t.runId, "--discard", "--yes");
+
+    expect(existsSync(testsDir)).toBe(false);
+    expect(t.run().finished!.completedAt).toBeDefined();
+    expect(t.run().finished!.removed).toContain(testsDir);
+    expect(t.run().finished!.freedBytes).toBeGreaterThanOrEqual(size);
+    expect(t.run().finished!.freedBytes).toBeLessThan(size * 1.5);
   });
 });
 
@@ -1328,5 +1442,72 @@ describe("the warning that approving starts a task again", () => {
       expect(shown).toContain(saved.file);
       expect(shown).not.toMatch(WARNING);
     }
+  });
+});
+
+describe("a judgement stop after an accepted test was damaged", () => {
+  const TEST = "test/t1.test.js";
+
+  const damage: [string, (path: string) => void][] = [
+    ["deleted", (path) => rmSync(path)],
+    ["replaced by other content", (path) => writeFileSync(path, "// something else\n")],
+    [
+      "replaced by a folder",
+      (path) => {
+        rmSync(path);
+        mkdirSync(path);
+      },
+    ],
+    ["made unreadable", (path) => chmodSync(path, 0o000)],
+  ];
+  const cases = (["sequential", "parallel"] as const).flatMap((kind) => damage.map(([how, apply]) => [kind, how, apply] as const));
+
+  // scenario: a-person-settles-a-conflict-with-the-design/taken-change-breaks-a-protected-test, work-is-saved-before-a-stop-discards-it/judgement-and-conflict-stops
+  it.each(cases)("awaits the person for a %s task whose accepted test was %s, and keeps the accepted test", async (kind, _how, apply) => {
+    const w = await world({
+      config: { ...CONFIG, budgets: { maxCalls: 60, maxRetriesPerTask: 0 } },
+      ...(kind === "parallel" ? { tasks: (text: string) => text.replace(/^(- \[ \] 1\.1 .*)$/m, "$1 (interface: lib.js exports f1)") } : {}),
+    });
+    w.script.judge = (call) => (call === 1 ? JSON.stringify({ fault: "unsure", note: "", why: "stub" }) : CODE_AT_FAULT);
+    w.script.badCode = () => true;
+    const store = new RunStore(join(await factoryDir(w.repo), "runs"));
+    let accepted: Buffer | undefined;
+    let damaged = false;
+    const base = w.env().adapters!;
+    const env = () => w.env({
+      adapters: {
+        claude: {
+          ...base.claude!,
+          canDenyRead: async () => true,
+          run: async (req) => {
+            const result = await base.claude!.run(req);
+            if (req.prompt.startsWith("PHASE: VERIFY") && accepted === undefined) {
+              chmodSync(join(req.cwd, TEST), 0o755);
+              accepted = readFileSync(join(req.cwd, TEST));
+            }
+            if (req.prompt.startsWith("PHASE: JUDGE") && !damaged) {
+              damaged = true;
+              apply(join(store.load(store.list().at(-1)!).workspace!.path, TEST));
+            }
+            return result;
+          },
+        },
+        codex: { ...base.codex!, canDenyRead: async () => true },
+      },
+    });
+
+    await main(["run", "add a slugify helper"], env());
+
+    const id = store.list().at(-1)!;
+    expect(damaged).toBe(true);
+    expect(store.load(id), w.stderr()).toMatchObject({ state: "awaiting_human", judgement: { taskId: "1.1" } });
+
+    expect(await main(["approve", id, "--fault", "code"], env()), w.stderr()).toBe(0);
+
+    // A parallel task's work goes into a snapshot when it stops; a sequential task's stays in the worktree.
+    const run = store.load(id);
+    const dir = kind === "parallel" ? await checkout(w.repo, run.snapshots!.at(-1)!) : run.workspace!.path;
+    expect(readFileSync(join(dir, TEST)).equals(accepted!)).toBe(true);
+    expect(statSync(join(dir, TEST)).mode & 0o111).not.toBe(0);
   });
 });
