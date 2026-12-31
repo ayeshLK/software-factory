@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -477,9 +477,26 @@ describe("a snapshot under unusual names and git settings", () => {
     await sh(ws.repo, ["config", "core.ignoreCase", "true"]);
     renameSync(join(ws.path, "data.txt"), join(ws.path, "Data.txt"));
 
+    // Where the old name still finds the file, one patch cannot express the rename.
+    if (existsSync(join(ws.path, "data.txt"))) {
+      await expect(saveSnapshot(ws, "run1", "1.1")).rejects.toThrow("ignores case");
+      expect((await savedFiles(ws)).filter((f) => f.endsWith(".patch"))).toEqual([]);
+      return;
+    }
     const saved = await saveSnapshot(ws, "run1", "1.1");
 
     expect(tree(await applied(ws, saved!.commit, saved!.file))).toEqual(tree(ws.path));
+  });
+
+  // Two names for one file is what a file system that ignores case shows after such a rename.
+  // scenario: work-that-cannot-be-saved-is-not-discarded/patch-does-not-reproduce-the-work
+  it("refuses a new name that differs only in case and finds the same file as a committed one", async () => {
+    const ws = await worktree({ "data.txt": "data\n" });
+    linkSync(join(ws.path, "data.txt"), join(ws.path, "Data.txt"));
+
+    await expect(saveSnapshot(ws, "run1", "1.1")).rejects.toThrow("ignores case");
+
+    expect((await savedFiles(ws)).filter((f) => f.endsWith(".patch"))).toEqual([]);
   });
 
   // Only Linux file systems take names that are not UTF-8.

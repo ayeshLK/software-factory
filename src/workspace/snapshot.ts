@@ -214,6 +214,7 @@ async function workTree(ws: Workspace, commit: string, scratch: string, objects:
   const added = await entries(ws, index);
   await refuseNestedWork(ws, head, added, accepted);
   refuseOverlaps(added, accepted);
+  refuseCaseOnlyRenames(ws, head, added);
 
   // `add` converts what it stores, so every regular file is stored again from its bytes.
   const onDisk = [...added]
@@ -251,6 +252,22 @@ async function workTree(ws: Workspace, commit: string, scratch: string, objects:
     await withIndex(ws, index, ["update-index", "--add", "--replace", "--cacheinfo", `${mode},${id},${path}`], objects);
   }
   return { tree: await withIndex(ws, index, ["write-tree"], objects), bytes };
+}
+
+/**
+ * Where the file system ignores case, the old name of a case-only rename still finds the file, so `add` keeps it beside
+ * the new one. A patch holding both cannot be applied there, and git's apply cannot make such a rename either.
+ */
+function refuseCaseOnlyRenames(ws: Workspace, head: Map<string, Entry>, added: Map<string, Entry>): void {
+  const committed = new Map([...head.keys()].map((path) => [path.toLowerCase(), path]));
+  const file = (path: string) => lstatSync(join(ws.path, path), { bigint: true, throwIfNoEntry: false });
+  for (const path of added.keys()) {
+    const old = head.has(path) ? undefined : committed.get(path.toLowerCase());
+    const [was, is] = old === undefined ? [] : [file(old), file(path)];
+    if (was && is && was.dev === is.dev && was.ino === is.ino) {
+      throw new Error(`a patch cannot rename ${old} to ${path} on a file system that ignores case`);
+    }
+  }
 }
 
 /** A patch that does not give the work back is as bad as none. */
