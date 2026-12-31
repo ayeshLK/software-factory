@@ -2,7 +2,7 @@
 
 - [x] 1.1 Limit every card title to three lines with styles on a `span.card-title-text` inside the `button.card-title`, following the contract in design.md, with the whole text kept in the page. Verified by tests that render cards, filter them, open the detail panel and check the served styles. Not in this task: an expand control, a tooltip, shortening text in the script, or changes to the detail panel. (depends: none) (covers: run-cards) (interface: src/control-plane/page.ts exports dashboardPage, dashboardScript)
   - [tester] Update the existing tests that read the title from `.card-title` (`test/run-title-board.test.ts`, `test/control-plane-board-cards.test.ts`) to read `.card-title-text`; clicks still go to `.card-title`.
-- [ ] 1.2 Say in the reject dialog that rejecting is final and label its confirm button `Reject run`, setting the explanation and the label for each action whenever the dialog opens, with the texts in design.md. Verified by tests that open the reject, approve and finish dialogs in turn. Not in this task: other changes to the dialog's layout, fields, validation or requests. (depends: 1.1) (covers: rejection-is-final) (interface: src/control-plane/page.ts exports dashboardPage, dashboardScript)
+- [x] 1.2 Say in the reject dialog that rejecting is final and label its confirm button `Reject run`, setting the explanation and the label for each action whenever the dialog opens, with the texts in design.md. Verified by tests that open the reject, approve and finish dialogs in turn. Not in this task: other changes to the dialog's layout, fields, validation or requests. (depends: 1.1) (covers: rejection-is-final) (interface: src/control-plane/page.ts exports dashboardPage, dashboardScript)
 
 ## 2. Refresh warning
 

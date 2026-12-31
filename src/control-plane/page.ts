@@ -273,7 +273,7 @@ export const dashboardPage = `<!doctype html>
   </aside>
   <dialog id="decision-dialog" class="decision-dialog" aria-labelledby="decision-title">
     <h2 id="decision-title"></h2>
-    <p id="decision-explanation" hidden>The run's worktrees and local branches will be removed. Its history is kept. The run cannot be continued afterwards.</p>
+    <p id="decision-explanation" hidden></p>
     <p id="decision-warning" hidden></p>
     <label>Your name <input id="decision-name" type="text" required autofocus></label>
     <label id="reason-field">Reason (optional) <input id="decision-reason" type="text"></label>
@@ -448,7 +448,13 @@ async function openDecision(id, action, label) {
   decisionName.value = decisionReason.value = "";
   decisionError.textContent = "";
   reasonField.hidden = action !== "reject";
-  decisionExplanation.hidden = action !== "finish";
+  const explanation = {
+    reject: "Rejecting marks the run as failed. It cannot be reopened. Its branch stays unchanged.",
+    finish: "The run's worktrees and local branches will be removed. Its history is kept. The run cannot be continued afterwards.",
+  }[action] ?? "";
+  decisionExplanation.textContent = explanation;
+  decisionExplanation.hidden = !explanation;
+  decisionConfirm.textContent = action === "reject" ? "Reject run" : "Confirm";
   decisionWarning.textContent = "";
   decisionWarning.hidden = true;
   decisionCancel.disabled = false;
