@@ -283,7 +283,18 @@ export function restoreTests(to: string, accepted: AcceptedTests): string[] {
       copyTests(to, new Map([[path, entry]]));
       return false;
     } catch {
-      return true;
+      return !holds(to, path, entry);
     }
   }).map(([path]) => path);
+}
+
+/** Whether the accepted test is already there, as a plain file with its bytes and executable mode. */
+function holds(root: string, rel: string, entry: { bytes: Buffer; mode: number } | null): boolean {
+  try {
+    if (entry === null || !isPlain(root, rel, "file")) return false;
+    const executable = (lstatSync(join(root, rel)).mode & 0o111) !== 0;
+    return executable === ((entry.mode & 0o111) !== 0) && readFileSync(join(root, rel)).equals(entry.bytes);
+  } catch {
+    return false;
+  }
 }

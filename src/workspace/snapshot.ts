@@ -19,7 +19,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { AcceptedTests } from "../pipeline/parallel.js";
 import { runCommand } from "../platform/index.js";
 import type { Workspace } from "../schemas/run.js";
-import { factoryDir, git, GitError } from "./git.js";
+import { factoryDir, git, GitError, gitNames } from "./git.js";
 
 /** A task's uncommitted work, kept as one patch against `commit`. */
 export interface Snapshot {
@@ -37,6 +37,13 @@ export function saveFailure(error: unknown): string {
   const args = /^git (.*?) failed in /.exec(error.message)?.[1]?.split(" ") ?? [];
   const command = args.find((arg, i) => !arg.startsWith("-") && args[i - 1] !== "-c");
   return `git ${command ?? "command"} failed`;
+}
+
+/** A snapshot leaves out what git ignores, so an ignored file that was staged would be removed without a copy. */
+export async function refuseStagedIgnored(ws: Workspace): Promise<void> {
+  const added = new Set(await gitNames(ws.path, ["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=A", "-z"]));
+  const hidden = (await gitNames(ws.path, ["ls-files", "--cached", "--ignored", "--exclude-standard", "-z"])).filter((path) => added.has(path));
+  if (hidden.length) throw new Error(`files that git ignores are staged (${hidden.join(", ")}); unstage them and approve again`);
 }
 
 /** The one folder that holds the snapshots of every run of the repository. */
@@ -264,10 +271,19 @@ function refuseCaseOnlyRenames(ws: Workspace, head: Map<string, Entry>, added: M
   for (const path of added.keys()) {
     const old = head.has(path) ? undefined : committed.get(path.toLowerCase());
     const [was, is] = old === undefined ? [] : [file(old), file(path)];
-    if (was && is && was.dev === is.dev && was.ino === is.ino) {
+    if (was && is && was.dev === is.dev && was.ino === is.ino && !separateEntries(ws.path, old!, path)) {
       throw new Error(`a patch cannot rename ${old} to ${path} on a file system that ignores case`);
     }
   }
+}
+
+/** Whether two names that differ in case are both listed where they first differ, as hard links are and aliases are not. */
+function separateEntries(root: string, first: string, second: string): boolean {
+  const a = first.split("/");
+  const b = second.split("/");
+  const at = a.findIndex((part, i) => part !== b[i]);
+  const listed = readdirSync(join(root, ...a.slice(0, at)));
+  return listed.includes(a[at]!) && listed.includes(b[at]!);
 }
 
 /** A patch that does not give the work back is as bad as none. */

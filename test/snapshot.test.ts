@@ -488,15 +488,21 @@ describe("a snapshot under unusual names and git settings", () => {
     expect(tree(await applied(ws, saved!.commit, saved!.file))).toEqual(tree(ws.path));
   });
 
-  // Two names for one file is what a file system that ignores case shows after such a rename.
-  // scenario: work-that-cannot-be-saved-is-not-discarded/patch-does-not-reproduce-the-work
-  it("refuses a new name that differs only in case and finds the same file as a committed one", async () => {
+  // Where case counts, two names for one file are two directory entries, and a patch can give both back.
+  // scenario: a-snapshot-holds-a-task-s-uncommitted-work/every-kind-of-change
+  it("gives back both names of a hard-linked file whose names differ only in case", async (ctx) => {
     const ws = await worktree({ "data.txt": "data\n" });
+    // Where case is ignored, the second name already finds the file and no second entry can be made.
+    if (existsSync(join(ws.path, "Data.txt"))) return ctx.skip();
     linkSync(join(ws.path, "data.txt"), join(ws.path, "Data.txt"));
 
-    await expect(saveSnapshot(ws, "run1", "1.1")).rejects.toThrow("ignores case");
+    const saved = await saveSnapshot(ws, "run1", "1.1");
 
-    expect((await savedFiles(ws)).filter((f) => f.endsWith(".patch"))).toEqual([]);
+    expect(saved).toBeDefined();
+    expect(saved!.files).toBe(1);
+    const checkout = await applied(ws, saved!.commit, saved!.file);
+    expect(Object.keys(tree(checkout)).sort()).toEqual(["Data.txt", "README.md", "data.txt"]);
+    expect(tree(checkout)).toEqual(tree(ws.path));
   });
 
   // Only Linux file systems take names that are not UTF-8.

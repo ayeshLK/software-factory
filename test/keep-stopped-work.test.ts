@@ -655,18 +655,68 @@ describe("work that cannot be saved is not discarded", () => {
 });
 
 describe("accepted tests put back into the tester's folder", () => {
+  // Too long for the temporary file written beside it, though the file itself can be there and be removed.
+  const LONG = `${"a".repeat(240)}.test.js`;
   const accepted = (path: string): AcceptedTests => new Map([[path, { bytes: Buffer.from("accepted\n"), mode: 0o644 }]]);
 
   // scenario: work-that-cannot-be-saved-is-not-discarded/save-fails-with-tests-not-merged
   it("keeps the file that is there when its replacement cannot be written", () => {
     const dir = mkdtempSync(join(tmpdir(), "tester-"));
-    // Too long for the temporary file written beside it, though the file itself can be there and be removed.
-    const path = `${"a".repeat(240)}.test.js`;
-    writeFileSync(join(dir, path), "accepted\n");
+    writeFileSync(join(dir, LONG), "accepted\n");
 
-    expect(restoreTests(dir, accepted(path))).toEqual([path]);
+    // The file already holds what was accepted, so it is not reported as lost.
+    expect(restoreTests(dir, accepted(LONG))).toEqual([]);
 
-    expect(readFileSync(join(dir, path), "utf8")).toBe("accepted\n");
+    expect(readFileSync(join(dir, LONG), "utf8")).toBe("accepted\n");
+  });
+
+  // scenario: work-that-cannot-be-saved-is-not-discarded/save-fails-with-tests-not-merged
+  it("keeps an executable test that is already there with its accepted mode", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tester-"));
+    writeFileSync(join(dir, LONG), "accepted\n");
+    chmodSync(join(dir, LONG), 0o755);
+
+    expect(restoreTests(dir, new Map([[LONG, { bytes: Buffer.from("accepted\n"), mode: 0o755 }]]))).toEqual([]);
+
+    expect(statSync(join(dir, LONG)).mode & 0o111).not.toBe(0);
+  });
+
+  // scenario: work-that-cannot-be-saved-is-not-discarded/save-fails-with-tests-not-merged
+  it.each([
+    ["other bytes", "changed\n", 0o644],
+    ["another executable mode", "accepted\n", 0o755],
+  ])("reports a test that cannot be rewritten and has %s", (_how, text, mode) => {
+    const dir = mkdtempSync(join(tmpdir(), "tester-"));
+    writeFileSync(join(dir, LONG), text);
+    chmodSync(join(dir, LONG), mode);
+
+    expect(restoreTests(dir, accepted(LONG))).toEqual([LONG]);
+  });
+
+  // scenario: work-that-cannot-be-saved-is-not-discarded/save-fails-with-tests-not-merged
+  it("does not take a link to a matching file for the accepted test", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tester-"));
+    const target = join(mkdtempSync(join(tmpdir(), "elsewhere-")), "same.js");
+    writeFileSync(target, "accepted\n");
+    symlinkSync(target, join(dir, LONG));
+
+    expect(restoreTests(dir, accepted(LONG))).toEqual([LONG]);
+
+    expect(readFileSync(target, "utf8")).toBe("accepted\n");
+  });
+
+  // scenario: work-that-cannot-be-saved-is-not-discarded/save-fails-with-tests-not-merged
+  it("does not take a matching file behind a linked folder for the accepted test", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tester-"));
+    const elsewhere = mkdtempSync(join(tmpdir(), "elsewhere-"));
+    writeFileSync(join(elsewhere, LONG), "accepted\n");
+    symlinkSync(elsewhere, join(dir, "test"));
+
+    // Whether the link is moved aside or left, nothing behind it counts as the test or is touched.
+    expect(restoreTests(dir, accepted(`test/${LONG}`))).toEqual([`test/${LONG}`]);
+
+    expect(readdirSync(elsewhere)).toEqual([LONG]);
+    expect(readFileSync(join(elsewhere, LONG), "utf8")).toBe("accepted\n");
   });
 
   // scenario: work-that-cannot-be-saved-is-not-discarded/save-fails-with-tests-not-merged
@@ -1518,5 +1568,143 @@ describe("a judgement stop after an accepted test was damaged", () => {
     const dir = kind === "parallel" ? await checkout(w.repo, run.snapshots!.at(-1)!) : run.workspace!.path;
     expect(readFileSync(join(dir, TEST)).equals(accepted!)).toBe(true);
     expect(statSync(join(dir, TEST)).mode & 0o111).not.toBe(0);
+  });
+});
+
+describe("newly staged ignored files at a parallel stop", () => {
+  const TEST = "test/slug.test.js";
+
+  /** The coder leaves `draft.local` ignored by an uncommitted rule, and staged all the same. */
+  const stagesIgnored = async (cwd: string) => {
+    writeFileSync(join(cwd, ".gitignore"), "draft.local\n", { flag: "a" });
+    write(cwd, "draft.local", "mine\n");
+    await sh(cwd, ["add", "-f", "--", "draft.local"]);
+  };
+
+  /** Nothing was published or discarded, and the failure is on record. */
+  async function expectPreserved(t: Parallel, testsDir: string) {
+    expect(t.run().snapshots ?? []).toEqual([]);
+    expect(t.snapshotEvents().map((e) => e.ok)).toEqual([false]);
+    expect(readFileSync(join(t.ws.path, "draft.local"), "utf8")).toBe("mine\n");
+    expect(await sh(t.ws.path, ["ls-files", "--", "draft.local"])).toBe("draft.local");
+    const unsaved = t.run().unsavedWork!;
+    expect(unsaved).toMatchObject({ taskId: "1.1" });
+    expect(unsaved.reason).toContain("draft.local");
+    expect(realpathSync(unsaved.testsDir!)).toBe(realpathSync(testsDir));
+    expect(readFileSync(join(testsDir, TEST), "utf8")).toBe(GOOD_TEST);
+    for (const shown of [t.stopMessage(), await t.cli("status", t.runId)]) {
+      expect(shown).toMatch(NOT_SAVED);
+      expect(shown).toContain(unsaved.worktree);
+      expect(shown).toContain(testsDir);
+    }
+  }
+
+  // scenario: work-that-cannot-be-saved-is-not-discarded/save-fails-with-tests-not-merged
+  it("discards nothing when the task stops on the time budget", async () => {
+    const t = await parallelRun();
+    const timesOut = timesOutAfterTests(t, { "slug.js": GOOD_IMPL });
+
+    const r = await build(t, {
+      tester: writesTest,
+      coder: async (n, cwd) => {
+        await stagesIgnored(cwd);
+        return timesOut(n, cwd);
+      },
+    }, TIME);
+
+    expect(t.run()).toMatchObject({ state: "failed", reason: expect.stringContaining("time budget exhausted") });
+    expect(readFileSync(join(t.ws.path, "slug.js"), "utf8")).toBe(GOOD_IMPL);
+    await expectPreserved(t, r.testerDir);
+  });
+
+  // scenario: work-that-cannot-be-saved-is-not-discarded/save-fails-at-the-retry-limit
+  it("discards nothing when the task stops at its retry limit", async () => {
+    const t = await parallelRun();
+
+    const r = await build(t, {
+      tester: writesTest,
+      coder: async (_n, cwd) => {
+        write(cwd, "other.js", GOOD_IMPL); // the declared file is missing, so the attempt fails before the merge
+        await stagesIgnored(cwd);
+        await t.testsAccepted();
+      },
+    }, { maxRetriesPerTask: 0 });
+
+    expect(r.outcome.status).toBe("escalated");
+    expect(t.run()).toMatchObject({ state: "awaiting_human", reason: expect.stringContaining("retry limit reached") });
+    expect(readFileSync(join(t.ws.path, "other.js"), "utf8")).toBe(GOOD_IMPL);
+    await expectPreserved(t, r.testerDir);
+  });
+});
+
+describe("an accepted test that is intact but cannot be rewritten", () => {
+  const TEST = "test/slug.test.js";
+
+  // scenario: approving-saves-the-work-it-sets-aside/earlier-save-failed
+  // Root ignores folder permissions, which are what make the rewrite fail here.
+  it.skipIf(process.getuid?.() === 0)("stays in the recovery list, so that a later approval saves it", async () => {
+    const t = await parallelRun();
+    await t.blockSnapshots();
+    let folder = "";
+    const timesOut = timesOutAfterTests(t, { "slug.js": GOOD_IMPL });
+
+    try {
+      await build(t, {
+        tester: (_n, cwd) => {
+          folder = join(cwd, "test");
+          write(cwd, TEST, GOOD_TEST);
+        },
+        coder: async (n, cwd) => {
+          const result = await timesOut(n, cwd);
+          chmodSync(folder, 0o500); // the accepted test is as it was, but nothing can be written beside it
+          return result;
+        },
+      }, TIME);
+    } finally {
+      if (folder && existsSync(folder)) chmodSync(folder, 0o700);
+    }
+
+    expect(t.run().state).toBe("failed");
+    expect(JSON.stringify(t.run().unsavedWork!.tests)).toContain(TEST);
+    rmSync(join(await factoryDir(t.repo), "snapshots"));
+
+    await t.cli("reopen", t.runId);
+    expect(await dashboardApprove(t)).toBe(200);
+
+    const dir = await checkout(t.repo, t.run().snapshots!.at(-1)!);
+    expect(readFileSync(join(dir, TEST), "utf8")).toBe(GOOD_TEST);
+    expect(readFileSync(join(dir, "slug.js"), "utf8")).toBe(GOOD_IMPL);
+  });
+});
+
+describe("files that an uncommitted ignore rule hides at a parallel stop", () => {
+  // scenario: work-is-saved-before-a-stop-discards-it/retry-limit-after-the-merge, a-snapshot-holds-a-task-s-uncommitted-work/ignored-files
+  it.each(["a committed", "a new"])("are left in place when the rule is added to %s .gitignore", async (which) => {
+    const t = await parallelRun();
+    if (which === "a committed") {
+      writeFileSync(join(t.ws.path, ".gitignore"), "*.log\n", { flag: "a" });
+      await sh(t.ws.path, ["add", ".gitignore"]);
+      await sh(t.ws.path, ["commit", "-qm", "ignore logs"]);
+      t.start = await sh(t.ws.path, ["rev-parse", "HEAD"]);
+    }
+    const ignore = which === "a committed" ? ".gitignore" : "local/.gitignore";
+    const hidden = which === "a committed" ? "notes.local" : "local/notes.local";
+
+    await atRetryLimit(t, {
+      coder: (_n, cwd) => {
+        write(cwd, "slug.js", GOOD_IMPL);
+        mkdirSync(dirname(join(cwd, ignore)), { recursive: true });
+        writeFileSync(join(cwd, ignore), "notes.local\n", { flag: "a" });
+        write(cwd, hidden, "mine\n");
+      },
+    });
+
+    expect(readFileSync(join(t.ws.path, hidden), "utf8")).toBe("mine\n");
+    expect((await theSnapshot(t)).changed).not.toContain(hidden);
+    expect(readFileSync(t.run().snapshots![0]!.file, "utf8")).not.toContain("+mine");
+    // Everything the snapshot holds is gone from the worktree; only the file it left out remains.
+    expect(await porcelain(t.ws.path)).toBe(`?? ${hidden}`);
+    expect(existsSync(join(t.ws.path, "slug.js"))).toBe(false);
+    expect(t.run().unsavedWork).toBeUndefined();
   });
 });

@@ -34,8 +34,8 @@ import { targetedCommands, targetedTests } from "../verify/red-check.js";
 import { evaluateVerification, failureFeedback } from "../verify/evaluate.js";
 import { checkTraceability, listTestFiles, planScenarioIds, readClaims, withoutExistingClaims } from "../verify/traceability.js";
 import { exportTree, removeTree } from "../workspace/export.js";
-import { diffForReview, discardUncommitted, git, revertPaths, testerRoot, worktreeRoot } from "../workspace/git.js";
-import { saveFailure, saveSnapshot, snapshotRoot, type Snapshot } from "../workspace/snapshot.js";
+import { diffForReview, git, revertPaths, testerRoot, worktreeRoot, removeSetAside } from "../workspace/git.js";
+import { refuseStagedIgnored, saveFailure, saveSnapshot, snapshotRoot, type Snapshot } from "../workspace/snapshot.js";
 import type { InterfaceEntry } from "../planning/tasks.js";
 import { assemble } from "../prompts/assemble.js";
 import type { PromptKey } from "../prompts/core.js";
@@ -720,6 +720,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     let accepted: AcceptedTests | undefined;
     try {
       accepted = new Map([...acceptedTests(), ...pending ?? []]);
+      await refuseStagedIgnored(ws);
       made = await saveSnapshot(ws, runId, id, accepted);
     } catch (error) {
       unsaved = true;
@@ -733,7 +734,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       unsavedWork: run.unsavedWork?.taskId === id ? undefined : run.unsavedWork,
     });
     if (made) log.append({ type: "snapshot", ok: true, taskId: id, data: { files: made.files } });
-    await discardUncommitted(ws);
+    await removeSetAside(ws);
     if (build) removeTree(build.dir);
     build = undefined;
   }
