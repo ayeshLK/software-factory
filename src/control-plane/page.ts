@@ -32,7 +32,7 @@ export const dashboardCsp = [
 ].join("; ");
 
 function column(state: string, name: string, subtitle: string, icon: string): string {
-  return `<section class="column" data-state="${state}" data-empty="true" aria-labelledby="heading-${state}">
+  return `<section class="column" data-state="${state}" aria-labelledby="heading-${state}">
     <header class="column-heading">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"/></svg>
       <h2 id="heading-${state}">${name}</h2>
@@ -116,16 +116,14 @@ export const dashboardPage = `<!doctype html>
       overflow: auto; flex: 1 1 auto; min-height: 18rem; padding: 1rem clamp(1rem, 4vw, 2.5rem);
     }
     .column {
-      flex: 1 0 18rem; min-width: 18rem; min-height: 100%;
+      flex: 1 0 15rem; min-width: 15rem; min-height: 100%;
       background: var(--surface); border: 1px solid var(--border); border-radius: .7rem;
     }
-    .column[data-empty] { flex: 0 0 7rem; min-width: 0; max-width: 7rem; }
     .column-heading {
       position: sticky; top: -1rem; z-index: 1; display: flex; flex-wrap: wrap;
       align-items: center; gap: .35rem .5rem; padding: .85rem; overflow-wrap: anywhere;
       border-radius: .7rem .7rem 0 0; background: var(--surface); border-bottom: 1px solid var(--border);
     }
-    .column[data-empty] .column-heading { padding-inline: .5rem; }
     .column-heading svg { color: var(--accent); }
     .column-heading p { flex-basis: 100%; color: var(--muted); font-size: .8rem; }
     .column[data-state="awaiting_human"], .column[data-state="awaiting_human"] .column-heading {
@@ -579,8 +577,6 @@ function renderBoard() {
     const list = section.querySelector(".cards");
     const count = section.querySelector(".count");
     const columnRuns = groups[key];
-    if (columnRuns.length) delete section.dataset.empty;
-    else section.dataset.empty = "true";
     visible += columnRuns.length;
     count.textContent = columnRuns.length;
     count.setAttribute("aria-label", columnRuns.length + " runs");

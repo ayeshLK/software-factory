@@ -10,5 +10,5 @@
 
 ## 3. Columns
 
-- [ ] 3.1 Give all seven columns the same width with a 15rem minimum, and remove the `data-empty` mark from the served markup, the styles and `renderBoard`. Verified by tests that check the served markup and styles and render boards with and without a filter. Not in this task: resizable, collapsible or saved widths, and reordering or hiding columns. (depends: 2.1) (covers: equal-column-widths) (interface: src/control-plane/page.ts exports dashboardPage, dashboardScript)
+- [x] 3.1 Give all seven columns the same width with a 15rem minimum, and remove the `data-empty` mark from the served markup, the styles and `renderBoard`. Verified by tests that check the served markup and styles and render boards with and without a filter. Not in this task: resizable, collapsible or saved widths, and reordering or hiding columns. (depends: 2.1) (covers: equal-column-widths) (interface: src/control-plane/page.ts exports dashboardPage, dashboardScript)
   - [tester] Replace the `narrow empty columns` tests in `test/control-plane-board-layout.test.ts`; that requirement is removed.
