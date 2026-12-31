@@ -197,6 +197,13 @@ async function snapshotFolder(run: Run): Promise<{ root: string; folder: string;
   return { root, folder, files: own ? readdirSync(folder).sort().map((name) => join(folder, name)) : [] };
 }
 
+/** The run's saved work that finishing deletes, with its size. */
+async function savedWork(run: Run): Promise<{ path: string; bytes: number }[]> {
+  const testsDir = run.unsavedWork?.testsDir;
+  const paths = [...(await snapshotFolder(run))?.files ?? [], ...(testsDir && existsSync(testsDir) ? [testsDir] : [])];
+  return paths.map((path) => ({ path, bytes: sizeOf(path) }));
+}
+
 /** Delete the run's snapshots and the tester's folder, and the snapshots folder once it holds nothing. */
 async function removeSavedWork(run: Run): Promise<void> {
   if (run.unsavedWork?.testsDir) removeTree(run.unsavedWork.testsDir);
@@ -258,7 +265,7 @@ export async function inspectFinish(deps: FinishDeps, runId: string, options: { 
     branches: found.left.branches.map((b) => b.name),
     snapshots: (await snapshotFolder(run))?.files ?? [],
     ...(testsDir && existsSync(testsDir) ? { testsDir } : {}),
-    freedBytes: found.worktrees.reduce((sum, w) => sum + w.bytes, 0),
+    freedBytes: [...found.worktrees, ...await savedWork(run)].reduce((sum, w) => sum + w.bytes, 0),
     alreadyFinished: found.alreadyFinished,
     planNotArchived: found.pullRequest === "merged" && planNotArchived(run, readEvents(runFiles(deps.store, runId).events)),
   };
@@ -353,6 +360,12 @@ async function finishLocked(deps: FinishDeps, runId: string, options: { by: stri
   // Otherwise it is removed again below.
   const pending = record.removing;
   if (pending && !found.worktrees.some((w) => w.path === pending.path)) count(pending.path, pending.bytes);
+  // Saved work is counted while it is all still there. A retried finish has counted it already.
+  for (const { path, bytes } of await savedWork(run)) {
+    if (record.removed.includes(path)) continue;
+    record.removed.push(path);
+    record.freedBytes += bytes;
+  }
   save();
   // The run may have been enrolled under either path, when the command was started in another worktree.
   for (const at of new Set([deps.repo, repo])) removeEnrolment(deps.home, at, runId);

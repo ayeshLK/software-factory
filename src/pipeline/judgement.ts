@@ -21,6 +21,8 @@ import type { TestFault, TestRequest } from "./verdict.js";
 /** What a task needs to carry on from where a judgement stopped it. */
 export interface SavedTask {
   acceptance: [string, string | null][];
+  /** Each accepted test's exact bytes, in base64, and its mode; null when it is deleted. */
+  accepted?: [string, { bytes: string; mode: number } | null][];
   taskStart: [string, string][];
   testsReturned: boolean;
   judgeRoundUsed?: boolean;

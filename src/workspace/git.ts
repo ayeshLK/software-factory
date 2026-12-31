@@ -30,6 +30,13 @@ export async function git(cwd: string, args: string[], signal?: AbortSignal): Pr
   return r.stdout.trim();
 }
 
+/** The names of a `-z` list, exactly as git printed them: trimming would take a first name's leading whitespace. */
+export async function gitNames(cwd: string, args: string[]): Promise<string[]> {
+  const r = await runCommand("git", args, { cwd });
+  if (r.code !== 0) throw new GitError(`git ${args.join(" ")} failed in ${cwd}: ${(r.stderr || r.stdout).trim()}`);
+  return r.stdout.split("\0").filter(Boolean);
+}
+
 /** The factory's own directory inside the repository's git directory: run state and archives live here, out of `git status`. Agents never write here. */
 export async function factoryDir(repo: string, signal?: AbortSignal): Promise<string> {
   const common = await git(repo, ["rev-parse", "--git-common-dir"], signal);

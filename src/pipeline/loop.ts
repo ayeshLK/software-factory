@@ -575,7 +575,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   /** Save what is needed to carry on with the uncommitted work after a stop. Nothing is saved without a place for it. */
   async function saveWork(run: Run, kind: "judgement" | "conflict", failure: string, note: string, requests: readonly TestRequest[] | undefined, rest?: SavedTask["rest"]): Promise<{ file: string; tree: string } | undefined> {
     if (!input.evidenceDir) return undefined;
-    const state: SavedTask = { startCommit, targeted: [...targeted], acceptance: [...acceptance], taskStart: [...taskStart], testsReturned, judgeRoundUsed, parallelBuilt, failure, note, ...(requests ? { requests: [...requests] } : {}), ...(rest ? { rest } : {}), ...(lastCoder ? { coder: "text" in lastCoder ? coderReference(coderReportId(run), lastCoder, input.redaction) : lastCoder } : {}) };
+    const accepted: SavedTask["accepted"] = [...acceptedTests()].map(([p, entry]) => [p, entry && { bytes: entry.bytes.toString("base64"), mode: entry.mode }]);
+    const state: SavedTask = { startCommit, targeted: [...targeted], acceptance: [...acceptance], accepted, taskStart: [...taskStart], testsReturned, judgeRoundUsed, parallelBuilt, failure, note, ...(requests ? { requests: [...requests] } : {}), ...(rest ? { rest } : {}), ...(lastCoder ? { coder: "text" in lastCoder ? coderReference(coderReportId(run), lastCoder, input.redaction) : lastCoder } : {}) };
     // Beside the evidence, not in it: this holds whole test files, which exports and archives must not copy.
     const dir = join(input.evidenceDir, "..", "state");
     mkdirSync(dir, { recursive: true });
@@ -721,11 +722,13 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     if (unsaved) return;
     const pending = build?.accepted;
     let made: Snapshot | undefined;
+    let accepted: AcceptedTests | undefined;
     try {
-      made = await saveSnapshot(ws, runId, id, new Map([...acceptedTests(), ...pending ?? []]));
+      accepted = new Map([...acceptedTests(), ...pending ?? []]);
+      made = await saveSnapshot(ws, runId, id, accepted);
     } catch (error) {
       unsaved = true;
-      keepUnsaved(saveFailure(error));
+      await keepUnsaved(saveFailure(error), accepted);
       return;
     }
     const run = store.load(runId);
@@ -740,17 +743,45 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     build = undefined;
   }
 
-  /** Record that the work was not saved, and why. The reason may hold paths, so it stays out of the trace. */
-  function keepUnsaved(reason: string): void {
+  /** Whether the worktree no longer holds an accepted test as it was accepted. */
+  function differs([path, entry]: [string, { bytes: Buffer; mode: number } | null]): boolean {
+    try {
+      const stat = lstatSync(join(ws.path, path), { throwIfNoEntry: false });
+      if (entry === null) return stat !== undefined;
+      return !stat?.isFile() || ((stat.mode & 0o111) !== 0) !== ((entry.mode & 0o111) !== 0) || !readFileSync(join(ws.path, path)).equals(entry.bytes);
+    } catch {
+      return true;
+    }
+  }
+
+  /** A folder named as the tester's are, so that finishing the run accepts and removes it. */
+  async function testerFolder(): Promise<string> {
+    return join(await testerRoot(ws.repo), `${runId}-${id.replace(/[^A-Za-z0-9._-]/g, "_")}-${randomBytes(3).toString("hex")}`);
+  }
+
+  /**
+   * Record that the work was not saved, and why. The reason may hold paths, so it stays out of the trace. Accepted tests
+   * the worktree does not hold as accepted, merged or not, are kept in a folder of their own.
+   */
+  async function keepUnsaved(reason: string, accepted: AcceptedTests = new Map()): Promise<void> {
     let testsDir: string | undefined;
     let tests: string[] | undefined;
-    if (build?.accepted?.size) {
-      testsDir = build.dir;
+    const pending = build?.accepted?.size ? build.accepted : undefined;
+    if (pending || [...accepted].some(differs)) {
+      const entries = new Map([...accepted, ...pending ?? []]);
+      const dir = pending ? build!.dir : await testerFolder();
+      try {
+        mkdirSync(dir, { recursive: true });
+      } catch {
+        // Each test that cannot be written is named below.
+      }
       // A command may have rewritten one in the folder; what is kept is what was accepted.
-      const lost = restoreTests(build.dir, build.accepted);
-      tests = [...build.accepted.keys()].filter((path) => !lost.includes(path));
+      const lost = restoreTests(dir, entries);
+      testsDir = dir;
+      tests = [...entries.keys()].filter((path) => !lost.includes(path));
       if (lost.length) reason += `; these accepted tests could not be restored in the tester's folder: ${lost.join(", ")}`;
-    } else if (build) removeTree(build.dir);
+    }
+    if (build && build.dir !== testsDir) removeTree(build.dir);
     build = undefined;
     store.save({ ...store.load(runId), unsavedWork: { taskId: id, reason, worktree: ws.path, ...(testsDir ? { testsDir, tests } : {}) } });
     log.append({ type: "snapshot", ok: false, taskId: id });
@@ -889,6 +920,11 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     // Where the coder and the tester both wrote a path, the tester's file wins, so the coder's edit is not the coder's to answer for.
     preCoded = { res, before, changed: changed.filter((p) => !tested.accepted.has(p)), overwritten: changed.filter((p) => tested.accepted.has(p)) };
     return "ready";
+  }
+
+  // The accepted bytes and modes, which the worktree may no longer hold though its text reads the same.
+  for (const [path, entry] of saved?.accepted ?? []) {
+    if (entry) installed.set(path, { bytes: Buffer.from(entry.bytes, "base64"), mode: entry.mode });
   }
 
   /** What a person's answer to a conflict left of the rejection, taken up in the first attempt. */

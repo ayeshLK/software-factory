@@ -196,6 +196,30 @@ describe("approving a stopped sequential task", () => {
     expect(readFileSync(join(t.worktree, "draft.local"), "utf8")).toBe("mine\n");
   });
 
+  // scenario: approving-saves-the-work-it-sets-aside/approval-refused
+  // A trimmed list loses the leading whitespace of its first name only, so a staged file that is not ignored comes
+  // first: the list of staged additions then keeps the space that the list of ignored paths would lose.
+  it("refuses while an ignored file whose name starts with a space is staged behind another addition", async () => {
+    const t = await sequentialStop();
+    const path = " draft.local";
+    const other = "\tnotes.txt";
+    writeFileSync(join(t.worktree, ".gitignore"), "*.local\n", { flag: "a" });
+    writeFileSync(join(t.worktree, path), "mine\n");
+    writeFileSync(join(t.worktree, other), "other\n");
+    await sh(t.worktree, ["add", "-f", "--", path, other]);
+    const approvals = t.approvals();
+
+    const r = await dashboardApprove(t.store, t.id);
+
+    expect(r.status).toBe(409);
+    expect(r.text).toContain("draft.local");
+    expect(r.launched).toEqual([]);
+    expect(t.run().state).toBe("awaiting_human");
+    expect(t.run().snapshots ?? []).toEqual([]);
+    expect(t.approvals()).toEqual(approvals);
+    expect(readFileSync(join(t.worktree, path), "utf8")).toBe("mine\n");
+  });
+
   it("numbers the events of an approval once each", async () => {
     const t = await sequentialStop();
 

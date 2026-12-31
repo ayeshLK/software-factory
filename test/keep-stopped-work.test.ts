@@ -15,12 +15,13 @@
 // A task built in parallel that ends without being done: its work is saved as a snapshot before the worktree is
 // restored, everything is left in place when saving fails, and the person is told where the work is.
 
-import { symlinkSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { symlinkSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { main, type CliEnv } from "../src/cli.js";
+import { handle } from "../src/control-plane/server.js";
 import type { HarnessAdapter, StepRequest, StepResult } from "../src/harness/types.js";
 import { restoreTests, type AcceptedTests } from "../src/pipeline/parallel.js";
 import { saveFailure, saveSnapshot } from "../src/workspace/snapshot.js";
@@ -36,7 +37,7 @@ import { EventLog } from "../src/trace/log.js";
 import { runFiles } from "../src/trace/paths.js";
 import { approvePlan } from "../src/verify/approval.js";
 import { createWorkspace, factoryDir } from "../src/workspace/git.js";
-import { CONFIG, world } from "./support/e2e.js";
+import { CONFIG, SCENARIOS, world } from "./support/e2e.js";
 import { initRepo, put, sh } from "./support/git.js";
 import { APPROVE, BAD_IMPL, CODE_AT_FAULT, GOOD_IMPL, GOOD_TEST, TRIVIAL_TEST, write } from "./support/pipeline.js";
 import { SLUG_FIXTURE } from "./support/workspace.js";
@@ -801,7 +802,7 @@ describe("the person is told where the work is", () => {
     expect(above).toContain(file);
     expect(above).toContain(commit.slice(0, 7));
     expect(printed(above, /\bless /)).toContain(file);
-    const apply = printed(above, /\bgit -C /);
+    const apply = printed(above, /\bgit (?:-c \S+ )*-C /);
     expect(apply).toContain("apply --whitespace=nowarn");
     expect(apply).toContain(file);
 
@@ -809,7 +810,7 @@ describe("the person is told where the work is", () => {
     expect(status).toContain("1.1");
     expect(status).toContain(file);
     expect(status).toContain(commit.slice(0, 7));
-    expect(printed(status, /\bgit -C /)).toContain(file);
+    expect(printed(status, /\bgit (?:-c \S+ )*-C /)).toContain(file);
   });
 
   // scenario: the-person-is-told-where-the-work-is/commands-work
@@ -826,7 +827,7 @@ describe("the person is told where the work is", () => {
     expect(show.code, show.stderr).toBe(0);
     expect(show.stdout).toContain("slug.js");
 
-    const apply = await runCommand("sh", ["-c", printed(status, /\bgit -C /)], { cwd: elsewhere });
+    const apply = await runCommand("sh", ["-c", printed(status, /\bgit (?:-c \S+ )*-C /)], { cwd: elsewhere });
     expect(apply.code, apply.stderr).toBe(0);
     expect(readFileSync(join(t.ws.path, "slug.js"), "utf8")).toBe(GOOD_IMPL);
     expect(readFileSync(join(t.ws.path, "test/slug.test.js"), "utf8")).toBe(GOOD_TEST);
@@ -1011,5 +1012,321 @@ describe("finishing a run whose work could not be saved", () => {
     expect(existsSync(testsDir!)).toBe(false);
     expect(existsSync(worktree)).toBe(false);
     expect(await t.cli("status", t.runId)).not.toMatch(NOT_SAVED);
+  });
+});
+
+// scenario: finishing-deletes-saved-work/tester-s-folder-left-by-a-failed-save
+describe("finishing counts the retained tester's folder", () => {
+  it("includes its size in the preview, the completion total and freedBytes", async () => {
+    const t = await parallelRun();
+    await t.blockSnapshots();
+    await build(t, { tester: writesTest, coder: timesOutAfterTests(t, { "slug.js": GOOD_IMPL }) }, TIME);
+    const testsDir = t.run().unsavedWork!.testsDir!;
+    const size = 4_000_000;
+    writeFileSync(join(testsDir, "large.bin"), Buffer.alloc(size, 7));
+
+    let out = "";
+    let asked = "";
+    const sink = { write: (s: string) => (out += s) };
+    const input = Readable.from(
+      (async function* () {
+        asked = out;
+        yield "y\n";
+      })(),
+    );
+    const env: CliEnv = {
+      cwd: t.repo,
+      stdout: sink,
+      stderr: sink,
+      stdin: input as unknown as CliEnv["stdin"],
+      terminal: true,
+      parentEnv: { SOFTWARE_FACTORY_HOME: mkdtempSync(join(tmpdir(), "sf-home-")) },
+    };
+    expect(await main(["finish", t.runId, "--discard"], env), out).toBe(0);
+
+    expect(asked).toContain(testsDir);
+    expect(asked).toMatch(/removes \(about [\d.]+ Mi?B\)/);
+    expect(out).toMatch(/about [\d.]+ Mi?B freed/);
+    const freed = t.run().finished!.freedBytes;
+    expect(freed).toBeGreaterThanOrEqual(size);
+    expect(freed).toBeLessThan(size * 1.5);
+    expect(existsSync(testsDir)).toBe(false);
+  });
+});
+
+/** The dashboard's approve request. It needs no agents: the run is only let on. */
+async function dashboardApprove(t: Parallel): Promise<number> {
+  const token = "b".repeat(64);
+  const port = 43214;
+  const r = (await handle(
+    { method: "POST", path: `/api/runs/${t.runId}/approve`, headers: { host: `127.0.0.1:${port}`, authorization: `Bearer ${token}`, origin: `http://127.0.0.1:${port}`, "content-type": "application/json" }, body: JSON.stringify({ name: "Ada" }) } as never,
+    { store: t.store, token, port, launch: () => ({ pid: undefined, exited: new Promise(() => {}), stop() {} }) } as never,
+  )) as unknown as { status: number };
+  return r.status;
+}
+
+/** A clean checkout of the snapshot's commit with the snapshot applied. */
+async function checkout(repo: string, snapshot: { commit: string; file: string }): Promise<string> {
+  const dir = join(mkdtempSync(join(tmpdir(), "checkout-")), "repo");
+  await sh(repo, ["clone", "-q", "--no-checkout", repo, dir]);
+  await sh(dir, ["checkout", "-q", "--detach", snapshot.commit]);
+  await sh(dir, ["apply", "--whitespace=nowarn", snapshot.file]);
+  return dir;
+}
+
+describe("a save that fails after merged tests were changed", () => {
+  const TEST = "test/slug.test.js";
+
+  // scenario: work-that-cannot-be-saved-is-not-discarded/save-fails-with-tests-not-merged, approving-saves-the-work-it-sets-aside/earlier-save-failed
+  it.each(["approved", "finished"])("keeps the accepted entries in a folder of their own, until the run is %s", async (then) => {
+    const t = await parallelRun();
+    await t.blockSnapshots();
+    const changed = `${GOOD_TEST}// changed after it was accepted\n`;
+
+    await build(t, {
+      tester: writesTest,
+      coder: (n, cwd) => {
+        write(cwd, "slug.js", GOOD_IMPL);
+        if (n === 1) return;
+        writeFileSync(join(cwd, TEST), changed); // the merged test
+        chmodSync(join(cwd, TEST), 0o755);
+        t.age();
+        return timedOut();
+      },
+      review: () => REJECT,
+    }, TIME);
+
+    expect(t.run().state).toBe("failed");
+    const unsaved = t.run().unsavedWork!;
+    expect(unsaved.testsDir).toBeDefined();
+    const testsDir = unsaved.testsDir!;
+    expect(realpathSync(testsDir)).not.toBe(realpathSync(t.ws.path));
+    expect(JSON.stringify(unsaved.tests)).toContain(TEST);
+    expect(readFileSync(join(testsDir, TEST), "utf8")).toBe(GOOD_TEST);
+    expect(statSync(join(testsDir, TEST)).mode & 0o111).toBe(0);
+    // The worktree is left as it was.
+    expect(readFileSync(join(t.ws.path, TEST), "utf8")).toBe(changed);
+    expect(statSync(join(t.ws.path, TEST)).mode & 0o111).not.toBe(0);
+    expect(readFileSync(join(t.ws.path, "slug.js"), "utf8")).toBe(GOOD_IMPL);
+    for (const shown of [t.stopMessage(), await t.cli("status", t.runId)]) expect(shown).toContain(testsDir);
+    rmSync(join(await factoryDir(t.repo), "snapshots"));
+
+    if (then === "finished") {
+      await t.cli("finish", t.runId, "--discard", "--yes");
+      expect(existsSync(testsDir)).toBe(false);
+      return;
+    }
+    await t.cli("reopen", t.runId);
+    expect(await dashboardApprove(t)).toBe(200);
+    const snapshot = t.run().snapshots!.at(-1)!;
+    const dir = await checkout(t.repo, snapshot);
+    expect(readFileSync(join(dir, TEST), "utf8")).toBe(GOOD_TEST);
+    expect(statSync(join(dir, TEST)).mode & 0o111).toBe(0);
+    expect(existsSync(testsDir)).toBe(false);
+    expect(t.run().unsavedWork).toBeUndefined();
+  });
+
+  // scenario: approving-saves-the-work-it-sets-aside/earlier-save-failed
+  it("keeps an accepted deletion, so that a later approval saves it", async () => {
+    const t = await parallelRun();
+    put(t.ws.path, "test/old.test.js", 'import "node:test";\n');
+    await sh(t.ws.path, ["add", "-A"]);
+    await sh(t.ws.path, ["commit", "-qm", "an existing test"]);
+    t.start = await sh(t.ws.path, ["rev-parse", "HEAD"]);
+    await t.blockSnapshots();
+
+    await build(t, {
+      tester: writesTest,
+      coder: (n, cwd) => {
+        write(cwd, "slug.js", GOOD_IMPL);
+        if (n === 1) return "SUPERSEDED: test/old.test.js";
+        write(cwd, "test/old.test.js", "// back again\n"); // after its deletion was accepted
+        t.age();
+        return timedOut();
+      },
+      supersede: (cwd) => {
+        rmSync(join(cwd, "test/old.test.js"));
+        return ok();
+      },
+      review: () => REJECT,
+    }, TIME);
+
+    expect(t.run().state).toBe("failed");
+    const unsaved = t.run().unsavedWork!;
+    expect(unsaved.testsDir).toBeDefined();
+    expect(JSON.stringify(unsaved.tests)).toContain("test/old.test.js");
+    expect(readFileSync(join(t.ws.path, "test/old.test.js"), "utf8")).toBe("// back again\n");
+    rmSync(join(await factoryDir(t.repo), "snapshots"));
+
+    await t.cli("reopen", t.runId);
+    expect(await dashboardApprove(t)).toBe(200);
+
+    const dir = await checkout(t.repo, t.run().snapshots!.at(-1)!);
+    expect(existsSync(join(dir, "test/old.test.js"))).toBe(false);
+    expect(readFileSync(join(dir, TEST), "utf8")).toBe(GOOD_TEST);
+  });
+});
+
+describe("accepted tests across a judgement", () => {
+  const TEST = "test/t1.test.js";
+  const MARK = "ACCEPTED-BYTES-MARKER-5521";
+
+  /**
+   * A whole run whose task 1.1, built in parallel, stops for a judgement. Its accepted test ends in a byte that is not
+   * valid UTF-8 and is executable. Once `resumed`, the coder changes the test in a way that reads as the same text.
+   */
+  async function judgementStop() {
+    const w = await world({
+      config: { ...CONFIG, budgets: { maxCalls: 60, maxRetriesPerTask: 0 } },
+      tasks: (text) => text.replace(/^(- \[ \] 1\.1 .*)$/m, "$1 (interface: lib.js exports f1)"),
+    });
+    // Only the first judgement stops the run; after it the code is at fault, so the retry limit ends the task.
+    w.script.judge = (call) => (call === 1 ? JSON.stringify({ fault: "unsure", note: "", why: "stub" }) : CODE_AT_FAULT);
+    w.script.badCode = () => true;
+    const bytes = (original: Buffer, last: number) => Buffer.concat([original, Buffer.from(`// ${MARK} `), Buffer.from([last, 10])]);
+    let plain = Buffer.alloc(0);
+    let resumed = false;
+    const base = w.env().adapters!;
+    const env = () => w.env({
+      adapters: {
+        claude: {
+          ...base.claude!,
+          canDenyRead: async () => true,
+          run: async (req) => {
+            const result = await base.claude!.run(req);
+            if (req.prompt.startsWith("PHASE: VERIFY") && plain.length === 0) {
+              plain = readFileSync(join(req.cwd, TEST));
+              writeFileSync(join(req.cwd, TEST), bytes(plain, 0xff));
+              chmodSync(join(req.cwd, TEST), 0o755);
+            }
+            return result;
+          },
+        },
+        codex: {
+          ...base.codex!,
+          canDenyRead: async () => true,
+          run: async (req) => {
+            const result = await base.codex!.run(req);
+            if (resumed) {
+              writeFileSync(join(req.cwd, TEST), bytes(plain, 0xfe));
+              chmodSync(join(req.cwd, TEST), 0o644);
+            }
+            return result;
+          },
+        },
+      },
+    });
+    await main(["run", "add a slugify helper"], env());
+    const store = new RunStore(join(await factoryDir(w.repo), "runs"));
+    const id = store.list().at(-1)!;
+    expect(store.load(id), w.stderr()).toMatchObject({ state: "awaiting_human", judgement: { taskId: "1.1" } });
+    const worktree = store.load(id).workspace!.path;
+    const accepted = bytes(plain, 0xff);
+    expect(readFileSync(join(worktree, TEST)).equals(accepted)).toBe(true);
+    const approve = () => {
+      resumed = true;
+      return main(["approve", id, "--fault", "code"], env());
+    };
+    const expectAcceptedSaved = async () => {
+      const snapshot = store.load(id).snapshots!.at(-1)!;
+      expect(snapshot.taskId).toBe("1.1");
+      const saved = join(await checkout(w.repo, snapshot), TEST);
+      expect(readFileSync(saved).equals(accepted)).toBe(true);
+      expect(statSync(saved).mode & 0o111).not.toBe(0);
+      expect(readFileSync(runFiles(store, id).events, "utf8")).not.toContain(MARK);
+    };
+    return { w, store, id, approve, expectAcceptedSaved };
+  }
+
+  // scenario: a-snapshot-holds-a-task-s-uncommitted-work/text-that-is-not-utf-8, a-person-settles-a-conflict-with-the-design/taken-change-breaks-a-protected-test
+  it("saves the accepted bytes and mode when the coder changes the test after the recovery", async () => {
+    const t = await judgementStop();
+
+    expect(await t.approve(), t.w.stderr()).toBe(0);
+
+    await t.expectAcceptedSaved();
+  });
+});
+
+describe("the printed command restores symbolic links", () => {
+  // scenario: the-person-is-told-where-the-work-is/commands-work
+  it("gets a saved link back as a link where the repository has core.symlinks off", async () => {
+    const t = await parallelRun();
+    await sh(t.repo, ["config", "core.symlinks", "false"]);
+    await atRetryLimit(t, {
+      coder: (_n, cwd) => {
+        write(cwd, "slug.js", GOOD_IMPL);
+        rmSync(join(cwd, "alias.js"), { force: true });
+        symlinkSync("slug.js", join(cwd, "alias.js"));
+      },
+    });
+    const status = await t.cli("status", t.runId);
+    const command = status.split("\n").map((line) => /\bgit (?:-c \S+ )*-C .*/.exec(line)?.[0]).find(Boolean)!;
+
+    const apply = await runCommand("sh", ["-c", command], { cwd: t.repo });
+
+    expect(apply.code, apply.stderr).toBe(0);
+    expect(command).toMatch(/core\.symlinks=true/);
+    expect(lstatSync(join(t.ws.path, "alias.js")).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(join(t.ws.path, "alias.js"))).toBe("slug.js");
+  });
+
+  // scenario: the-person-is-told-where-the-work-is/commands-work
+  it("is documented with core.symlinks forced on", () => {
+    const docs = readFileSync(join(__dirname, "..", "docs", "configuration.md"), "utf8");
+    const examples = docs.split("\n").filter((line) => /^git .*apply --whitespace=nowarn/.test(line));
+
+    expect(examples.length).toBeGreaterThan(0);
+    for (const line of examples) expect(line).toMatch(/core\.symlinks=true/);
+  });
+});
+
+describe("the warning that approving starts a task again", () => {
+  const WARNING = /approving starts .*again/i;
+
+  // scenario: the-person-is-told-where-the-work-is/stop-message
+  it("is shown when approving restarts an unfinished task", async () => {
+    const t = await parallelRun();
+    await atRetryLimit(t);
+
+    expect(t.stopMessage()).toMatch(WARNING);
+    expect(await t.cli("status", t.runId)).toMatch(WARNING);
+  });
+
+  // scenario: the-person-is-told-where-the-work-is/stop-message
+  it("is left out when every task is done and approving reruns the final checks, with the snapshot still listed", async () => {
+    const w = await world();
+    const flag = join(mkdtempSync(join(tmpdir(), "flag-")), "fail");
+    // The second task's test fails once the flag is there, which the last review puts there: only the final checks see it.
+    w.script.testSource = (n) =>
+      n === 1
+        ? undefined
+        : `// scenario: ${SCENARIOS}\nconst test = require("node:test");\nconst assert = require("node:assert");\ntest("f${n}", () => { assert.ok(!require("node:fs").existsSync(${JSON.stringify(flag)})); assert.strictEqual(require("../lib.js").f${n}(), ${n}); });\n`;
+    const tasks = 3;
+    w.script.approveReview = (call) => {
+      if (call === tasks) writeFileSync(flag, "fail\n");
+      return true;
+    };
+    await main(["run", "add a slugify helper"], w.env());
+    const store = new RunStore(join(await factoryDir(w.repo), "runs"));
+    const id = store.list().at(-1)!;
+    const run = store.load(id);
+    expect(run.state, w.stderr()).toBe("awaiting_human");
+    expect(run.tasks.map((task) => task.status)).toEqual(run.tasks.map(() => "done"));
+    const work = join(run.workspace!.path, "left.txt");
+    writeFileSync(work, "unfinished work\n");
+    const saved = (await saveSnapshot(run.workspace!, id, "1.1"))!;
+    rmSync(work);
+    store.save({ ...run, snapshots: [{ taskId: "1.1", ...saved, at: new Date().toISOString() }] });
+
+    w.clearOutput();
+    expect(await main(["status", id], w.env()), w.stderr()).toBe(0);
+    const lines: string[] = [];
+    showRunState(store, store.load(id), (line) => lines.push(line));
+
+    for (const shown of [w.stdout(), lines.join("\n")]) {
+      expect(shown).toContain(saved.file);
+      expect(shown).not.toMatch(WARNING);
+    }
   });
 });

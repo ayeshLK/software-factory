@@ -52,7 +52,7 @@ import { runFiles } from "../trace/paths.js";
 import { checkPlanImmutable } from "../verify/approval.js";
 import { FACTORY_VERSION } from "../version.js";
 import { enrolRun, isEnrolled, removeEnrolment, watcherRunning } from "../watch/registry.js";
-import { BASE_FETCH_TIMEOUT_MS, branchFingerprint, createWorkspace, discardUncommitted, git, removeSetAside, reuseWorkspace, stashInterrupted, type BaseResolution } from "../workspace/git.js";
+import { BASE_FETCH_TIMEOUT_MS, branchFingerprint, createWorkspace, discardUncommitted, git, removeSetAside, reuseWorkspace, stashInterrupted, type BaseResolution, gitNames } from "../workspace/git.js";
 import { removeTree } from "../workspace/export.js";
 import { saveFailure, saveSnapshot, type Snapshot } from "../workspace/snapshot.js";
 import { resumeInWorkspace } from "../workspace/resume.js";
@@ -623,9 +623,8 @@ async function saveSetAside({ store, out, clock = () => new Date() }: Pick<Drive
   let made: Snapshot | undefined;
   try {
     // A snapshot leaves out what git ignores, so an ignored file that was staged would be removed without a copy.
-    const nul = async (args: string[]) => (await git(ws.path, args)).split("\0").filter(Boolean);
-    const added = new Set(await nul(["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=A", "-z"]));
-    const hidden = (await nul(["ls-files", "--cached", "--ignored", "--exclude-standard", "-z"])).filter((path) => added.has(path));
+    const added = new Set(await gitNames(ws.path, ["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=A", "-z"]));
+    const hidden = (await gitNames(ws.path, ["ls-files", "--cached", "--ignored", "--exclude-standard", "-z"])).filter((path) => added.has(path));
     if (hidden.length) throw new Error(`files that git ignores are staged (${hidden.join(", ")}); unstage them and approve again`);
     let accepted: AcceptedTests | undefined;
     // Only a folder that is gone is skipped: one that cannot be reached throws here, and the approval is refused.

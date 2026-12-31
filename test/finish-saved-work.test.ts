@@ -15,10 +15,11 @@
 // Finishing a run deletes its snapshots, from the terminal and through the dashboard's finish request, and a finish
 // that is refused or not confirmed deletes none of them.
 
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { main, type CliEnv } from "../src/cli.js";
 import { handle } from "../src/control-plane/server.js";
 import { finishRun } from "../src/orchestrator/finish.js";
@@ -189,5 +190,78 @@ describe("finishing deletes saved work", () => {
     expect(asked).toContain(file);
     expect(readFileSync(file).equals(bytes)).toBe(true);
     expect(await status(w, id)).toContain(file);
+  });
+});
+
+/** A snapshot far larger than everything else that finishing removes, so that its size shows in the totals. */
+async function addLargeSnapshot(w: World, id: string): Promise<{ file: string; size: number }> {
+  const store = await storeOf(w);
+  const run = store.load(id);
+  const taskId = run.tasks[0]!.id;
+  const work = join(run.workspace!.path, "large.bin");
+  writeFileSync(work, randomBytes(4_000_000)); // does not compress
+  const saved = (await saveSnapshot(run.workspace!, id, taskId))!;
+  rmSync(work);
+  store.save({ ...run, snapshots: [...(run.snapshots ?? []), { taskId, ...saved, at: new Date().toISOString() }] });
+  return { file: saved.file, size: statSync(saved.file).size };
+}
+
+/** The megabytes in the first "about N MB" of `text` after `label`; either decimal or binary units are accepted. */
+function megabytes(text: string, label: RegExp): number {
+  const found = label.exec(text);
+  expect(found, `${String(label)} in:\n${text}`).toBeTruthy();
+  expect(found![2], found![0]).toMatch(/^Mi?B$/);
+  return Number(found![1]);
+}
+
+describe("finishing counts the saved work it deletes", () => {
+  const deps = async (w: World) => ({ repo: w.repo, home: w.home, store: await storeOf(w), prClient: w.env().prClient!, clock: () => new Date() });
+  const WHO = { by: "Ada", via: "cli" } as const;
+
+  /** The large snapshot is counted, and counted once: the rest of what is removed is a few kilobytes. */
+  const expectCountedOnce = (freed: number, size: number) => {
+    expect(freed).toBeGreaterThanOrEqual(size);
+    expect(freed).toBeLessThan(size * 1.5);
+  };
+
+  // scenario: finishing-deletes-saved-work/snapshots-deleted
+  it("includes the snapshot in the preview's total, the completion total and freedBytes", async () => {
+    const w = await world();
+    const id = await failedRun(w);
+    const { size } = await addLargeSnapshot(w, id);
+
+    w.clearOutput();
+    let asked = "";
+    expect(await main(["finish", id], terminal(w, "y", (shown) => (asked = shown))), w.stderr()).toBe(0);
+
+    const atLeast = Math.floor((size / 1024 / 1024) * 10) / 10;
+    expect(megabytes(asked, /removes \(about ([\d.]+) (\w+)\)/)).toBeGreaterThanOrEqual(atLeast);
+    expect(megabytes(w.stdout(), /about ([\d.]+) (\w+) freed/)).toBeGreaterThanOrEqual(atLeast);
+    expectCountedOnce((await storeOf(w)).load(id).finished!.freedBytes, size);
+  });
+
+  // scenario: finishing-deletes-saved-work/snapshots-deleted
+  it.each([
+    ["after the worktree was removed, with the snapshot still there", "worktree"],
+    ["after the snapshot was removed", "snapshot"],
+  ])("counts the snapshot once when a finish is interrupted %s and retried", async (_name, gone) => {
+    const w = await world();
+    const id = await failedRun(w);
+    const { file, size } = await addLargeSnapshot(w, id);
+    const d = await deps(w);
+    const worktree = d.store.load(id).workspace!.path;
+    const save = d.store.save.bind(d.store);
+    const spy = vi.spyOn(d.store, "save").mockImplementation((run) => {
+      if (!existsSync(gone === "snapshot" ? file : worktree)) throw new Error("interrupted");
+      return save(run);
+    });
+    await expect(finishRun(d, id, WHO)).rejects.toThrow("interrupted");
+    spy.mockRestore();
+
+    const { run } = await finishRun(d, id, WHO);
+
+    expect(existsSync(file)).toBe(false);
+    expect(run.finished!.completedAt).toBeDefined();
+    expectCountedOnce(run.finished!.freedBytes, size);
   });
 });

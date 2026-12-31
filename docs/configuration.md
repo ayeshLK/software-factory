@@ -361,7 +361,7 @@ Snapshots are in `factory/snapshots/<run>/<task>-<n>.patch` in the repository's 
 
 ```sh
 less '<file>'                                                  # read it
-git -C '<worktree>' apply --whitespace=nowarn '<file>'         # get it back
+git -c core.symlinks=true -C '<worktree>' apply --whitespace=nowarn '<file>'   # get it back
 ```
 
 Approving does not apply a snapshot: the task starts again without it. If the run's branch has moved on and the patch no longer applies, apply it in a clean checkout of the listed commit instead.
