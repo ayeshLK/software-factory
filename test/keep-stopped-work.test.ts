@@ -1371,6 +1371,8 @@ describe("accepted tests across a judgement", () => {
           canDenyRead: async () => true,
           run: async (req) => {
             const result = await base.codex!.run(req);
+            // A parallel coder can start before the tester, when the fake has not yet counted task 1.
+            writeFileSync(join(req.cwd, "lib.js"), "exports.f1 = () => -1;\n");
             if (resumed) {
               writeFileSync(join(req.cwd, TEST), bytes(plain, 0xfe));
               chmodSync(join(req.cwd, TEST), 0o644);
