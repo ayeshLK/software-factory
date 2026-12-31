@@ -157,6 +157,7 @@ export const dashboardPage = `<!doctype html>
       overflow-wrap: anywhere; font-weight: 650; width: 100%;
     }
     .card-run { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; }
+    .card-title-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
     .card-reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
     .card-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; }
     .progress { display: grid; gap: .2rem; color: var(--muted); font-size: .85rem; }
@@ -509,7 +510,8 @@ function card(run) {
   const item = element("li", "", "card");
   item.dataset.runId = run.id;
   if (run.finishedAt) item.dataset.finished = "true";
-  const title = element("button", runTitle(run), "card-title");
+  const title = element("button", "", "card-title");
+  title.append(element("span", runTitle(run), "card-title-text"));
   title.type = "button";
   title.setAttribute("aria-haspopup", "dialog");
   title.setAttribute("tabindex", "0");
