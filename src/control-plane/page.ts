@@ -110,6 +110,7 @@ export const dashboardPage = `<!doctype html>
     .filter input, .action { padding: .35rem .65rem; background: var(--card); border: 1px solid var(--border); border-radius: .4rem; }
     .status { padding: 0 clamp(1rem, 4vw, 2.5rem); }
     .status:not(:empty) { padding-top: .75rem; }
+    #refresh-warning { color: var(--attention); overflow-wrap: anywhere; }
     .board {
       display: flex; align-items: flex-start; gap: 1rem;
       overflow: auto; flex: 1 1 auto; min-height: 18rem; padding: 1rem clamp(1rem, 4vw, 2.5rem);
@@ -247,6 +248,7 @@ export const dashboardPage = `<!doctype html>
       </label>
     </header>
     <p id="status" class="status muted" role="status">Loading runs…</p>
+    <p id="refresh-warning" class="status" role="alert"></p>
     <div id="board" class="board" role="region" aria-label="Run board" tabindex="0">
       ${column("planning", "Planning", "Preparing a plan", "M4 3h16v18H4z M8 8h8m-8 4h8m-8 4h5")}
       ${column("awaiting_plan_approval", "Plan approval", "Waiting for plan approval", "M4 3h16v18H4z M8 12l3 3 5-6")}
@@ -292,6 +294,7 @@ const browserFetch = "window.fetch";
 export const dashboardScript = boardLogic + String.raw`
 const dashboard = document.querySelector("#dashboard");
 const status = document.querySelector("#status");
+const refreshWarning = document.querySelector("#refresh-warning");
 const filter = document.querySelector("#filter");
 const board = document.querySelector("#board");
 const panel = document.querySelector('#details[aria-modal="true"]');
@@ -331,6 +334,8 @@ let detailRequest = 0;
 let loadingDetails = false;
 let detailScrollTop = 0;
 let refreshing;
+// When the last successful run list arrived; unset until this token has loaded one.
+let lastRefreshed;
 let activeDecision;
 const expandedItems = new Set();
 
@@ -598,6 +603,8 @@ function renderBoard() {
     const target = focused.isConnected ? focused : replacement ?? filter;
     target.focus({ preventScroll: true });
   }
+  // Before a list has loaded, the page cannot know whether there are runs.
+  if (!lastRefreshed) return;
   announce(status, visible === 0
     ? (runs.length === 0 ? "No runs yet." : "No runs match the filter.")
     : visible + (visible === 1 ? " run shown." : " runs shown."));
@@ -799,16 +806,30 @@ async function refreshBoard() {
   }
   const currentToken = token;
   try {
-    const [list, report] = await Promise.all([api("/api/runs"), api("/api/report").catch(() => null)]);
+    const listed = api("/api/runs");
+    // The board must not wait for the report; only the summary figures need it.
+    const reported = api("/api/report").catch(() => null);
+    const list = await listed;
     if (token !== currentToken) return;
     runs = list;
+    lastRefreshed = new Date();
+    announce(refreshWarning, "");
     renderBoard();
+    const report = await reported;
+    if (token !== currentToken) return;
     const figures = summary(runs, report);
     for (const [key, value] of Object.entries(figures)) {
       document.querySelector("#summary-" + key).textContent = value;
     }
   } catch (error) {
-    if (token === currentToken) announce(status, error.message);
+    if (token !== currentToken) return;
+    if (lastRefreshed) {
+      announce(refreshWarning, "The last refresh failed, so these runs may be out of date. Last successful refresh: "
+        + lastRefreshed.toLocaleString() + ". Error: " + error.message);
+    } else {
+      announce(status, "");
+      announce(refreshWarning, "The runs could not be loaded. No refresh has succeeded yet. Error: " + error.message);
+    }
   }
 }
 
@@ -850,6 +871,9 @@ window.addEventListener("hashchange", () => {
   if (tokenChanged || fragment.run !== openId) showRun(fragment.run, false);
   if (tokenChanged) {
     runs = [];
+    lastRefreshed = undefined;
+    announce(refreshWarning, "");
+    announce(status, "Loading runs…");
     renderBoard();
     for (const value of document.querySelectorAll(".summary dd")) value.textContent = "n/a";
     refresh();

@@ -175,6 +175,20 @@ const rem = (value: string | undefined): number => {
   return unit === "px" ? Number(n) / 16 : Number(n);
 };
 
+/** The refresh warning of the served page, which must sit between the header and the board, apart from the status line. */
+function refreshWarning(els: El[]): El {
+  const warning = els.find((el) => el.attrs.id === "refresh-warning");
+  expect(warning, "the page has #refresh-warning").toBeDefined();
+  const siblings = warning!.parent!.children;
+  const at = (found: (el: El) => boolean) => siblings.findIndex(found);
+  const status = at((el) => el.attrs.id === "status");
+  expect(status, "the status line follows the header").toBeGreaterThan(at((el) => el.tag === "header"));
+  expect(siblings.indexOf(warning!), "the warning is directly after the status line").toBe(status + 1);
+  expect(at((el) => el.attrs.id === "board"), "the board follows the warning").toBeGreaterThan(status + 1);
+  expect(warning!.attrs.role).toBe("alert");
+  return warning!;
+}
+
 // ---- the tests ----
 
 /** Types into the keyword filter, then lets the periodic refresh run. */
@@ -300,6 +314,8 @@ describe("page layout", () => {
     expect(laidOut.display).toBe("flex");
     expect(laidOut["flex-direction"] ?? "row").toBe("row");
     expect(laidOut["flex-wrap"]).toBe("wrap");
+    // The warning comes below the header's row and is no part of it.
+    expect(inHeader).not.toContain(refreshWarning(els));
   });
 
   // scenario: page-layout/board-height
@@ -327,5 +343,7 @@ describe("page layout", () => {
     expect(own["overflow-x"]).toMatch(/^(auto|scroll)$/);
     expect(own["overflow-y"]).toMatch(/^(auto|scroll)$/);
     expect(page).not.toContain("65vh");
+    // The warning takes only its own height, so the board gets what the header, status line and warning leave.
+    expect(style(css, refreshWarning(els))["flex-grow"] ?? "0").toBe("0");
   });
 });

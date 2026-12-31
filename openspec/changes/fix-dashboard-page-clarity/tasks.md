@@ -6,7 +6,7 @@
 
 ## 2. Refresh warning
 
-- [ ] 2.1 Show a failed refresh of the run list in `#refresh-warning`, with the error and the time of the last successful refresh, until a refresh succeeds or the token changes, and keep the status line from saying there are no runs before a list has loaded, following the contract in design.md. Verified by tests that make the run list or the report request fail and recover while filtering, copying and changing the token. Not in this task: a retry button, request timeouts, a stale mark on the detail panel, or errors for metrics or reports. (depends: 1.2) (covers: refresh-warning, runs-not-loaded-yet, page-layout) (interface: src/control-plane/page.ts exports dashboardPage, dashboardScript)
+- [x] 2.1 Show a failed refresh of the run list in `#refresh-warning`, with the error and the time of the last successful refresh, until a refresh succeeds or the token changes, and keep the status line from saying there are no runs before a list has loaded, following the contract in design.md. Verified by tests that make the run list or the report request fail and recover while filtering, copying and changing the token. Not in this task: a retry button, request timeouts, a stale mark on the detail panel, or errors for metrics or reports. (depends: 1.2) (covers: refresh-warning, runs-not-loaded-yet, page-layout) (interface: src/control-plane/page.ts exports dashboardPage, dashboardScript)
 
 ## 3. Columns
 
