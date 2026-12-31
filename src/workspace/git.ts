@@ -193,6 +193,15 @@ export async function discardUncommitted(ws: Workspace): Promise<void> {
   await git(ws.path, ["clean", "-fdq"]);
 }
 
+/**
+ * Drop uncommitted work that has been saved. Untracked files go first, while the ignore rules that the save went by are
+ * still in place: undoing an edit of them first would let a file that was left out of the save be removed.
+ */
+export async function removeSetAside(ws: Workspace): Promise<void> {
+  await git(ws.path, ["clean", "-fdq"]);
+  await git(ws.path, ["reset", "--hard", "-q", "HEAD"]);
+}
+
 /** A short identity of the branch as it stands: the head commit plus every uncommitted change. Equal fingerprints mean nothing was fixed in between. */
 export async function branchFingerprint(cwd: string): Promise<string> {
   const head = await git(cwd, ["rev-parse", "HEAD"]);
