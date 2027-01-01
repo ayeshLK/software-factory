@@ -29,7 +29,7 @@ import type { Run, Workspace } from "../schemas/run.js";
 import type { EventLog } from "../trace/log.js";
 import type { RedactionOptions } from "../trace/redact.js";
 import { checkPlanImmutable, restoreApprovedPlan } from "../verify/approval.js";
-import { runCommands, type CommandResult } from "../verify/commands.js";
+import { runCommands, timedOutText, type CommandResult } from "../verify/commands.js";
 import { targetedCommands, targetedTests } from "../verify/red-check.js";
 import { evaluateVerification, failureFeedback } from "../verify/evaluate.js";
 import { checkTraceability, listTestFiles, planScenarioIds, readClaims, withoutExistingClaims } from "../verify/traceability.js";
@@ -622,14 +622,18 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   }
 
   /** Stop for a person, keeping the uncommitted work and what is needed to carry on with it. */
-  async function stopKeepingWork(why: string, fault: Fault, failure: string, note: string, attempt: number, asked?: readonly TestRequest[], person?: SavedTask["person"]): Promise<never> {
+  async function stopKeepingWork(why: string, fault: Fault, failure: string, note: string, attempt: number, asked?: readonly TestRequest[], person?: SavedTask["person"], timedOut = false): Promise<never> {
     const requests = asked ?? pendingRequests;
     const run = store.load(runId);
-    // The explanation is cut, never the commands after it.
-    const reason = `task ${id}: ${why.length > 500 ? `${why.slice(0, 500)}...` : why}. Say who is at fault with \`approve ${runId} --fault ${item.skipCoder ? "test|both" : "code|test|both"} [--note "..."]\`, or \`approve ${runId}\` to start the task again`;
+    // The explanation is cut, never the commands after it. A timeout's is kept whole: it names every command that was late.
+    const byFault = `\`approve ${runId} --fault ${item.skipCoder ? "test|both" : "code|test|both"} [--note "..."]\``;
+    const answers = timedOut
+      ? `\`approve ${runId}\` runs the checks again; to name a fault instead, use ${byFault}`
+      : `Say who is at fault with ${byFault}, or \`approve ${runId}\` to start the task again`;
+    const reason = `task ${id}: ${!timedOut && why.length > 500 ? `${why.slice(0, 500)}...` : why}. ${answers}`;
     const kept = await saveWork(run, "judgement", failure, note, requests, undefined, person);
-    store.save({ ...transition(run, "awaiting_human", clock(), { reason, resumeTo: "building" }), ...(kept ? { judgement: { taskId: id, ...kept, fault } } : {}) });
-    log.append({ type: "escalated", ok: false, taskId: id, attempt, parent: lastFailureSeq, data: { reason: "a person must say who is at fault" } });
+    store.save({ ...transition(run, "awaiting_human", clock(), { reason, resumeTo: "building" }), ...(kept ? { judgement: { taskId: id, ...kept, fault, ...(timedOut ? { timedOut } : {}) } } : {}) });
+    log.append({ type: "escalated", ok: false, taskId: id, attempt, parent: lastFailureSeq, data: { reason: timedOut ? "the checks ran out of time" : "a person must say who is at fault" } });
     throw new StopRun(reason);
   }
 
@@ -1065,7 +1069,9 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
         // The revised tests are tried before the coder, which gets what fails in this same attempt. A person who put the
         // fault on the tests alone is asked again instead.
         if (!item.skipCoder && !personsTestsOnly) {
-          const failing = failureFeedback(await runCommands(ws.path, pinned, verifyOptions));
+          const trial = await runCommands(ws.path, pinned, verifyOptions);
+          // A trial that only ran out of time says nothing: the verification below makes the same check, and stops.
+          const failing = onlyTimedOut(trial) ? "" : failureFeedback(trial);
           // What a command rewrote among the protected tests is put back, so that the coder is not blamed for it.
           restoreProtected();
           signal?.throwIfAborted();
@@ -1300,6 +1306,14 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       gate("verification", evaluation.ok, attempt, verificationReason, { failing: failingCommands }, codeFeedback);
       gate("traceability", trace.ok, attempt, trace.problems.join("; ").slice(0, 300), { claimed: claims.size });
       if (!evaluation.ok || !trace.ok) {
+        // No agent can act on a timeout, so a person is asked. A merge's work cannot be kept, so it is not left here.
+        if (!merge && onlyTimedOut(results)) {
+          // A command killed midway may have rewritten a protected test.
+          restoreProtected();
+          const output = input.evidenceDir ? ` (output in evidence/${id}-${attempt}-verification.txt)` : "";
+          const late = results.filter((r) => !r.ok).map(timedOutText).join("; ");
+          await stopKeepingWork(`the checks ran out of time${output}: ${late}`, "unsure", codeFeedback, "", attempt, undefined, undefined, true);
+        }
         if (item.skipCoder && !merge) {
           needsTests = true;
           testFeedback = codeFeedback;
@@ -1386,6 +1400,12 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     if (parallelBuilt && !finished && !keepWork) await abandonBuild().catch(() => undefined);
     if (build) removeTree(build.dir);
   }
+}
+
+/** Whether at least one command failed, and every one that did only ran out of time. */
+function onlyTimedOut(results: readonly CommandResult[]): boolean {
+  const failed = results.filter((r) => !r.ok);
+  return failed.length > 0 && failed.every((r) => r.timedOut);
 }
 
 function readFileUtf8(cwd: string, rel: string): string {

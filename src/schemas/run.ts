@@ -181,6 +181,8 @@ export const RunSchema = z.object({
     fault: z.enum(["code", "test", "both", "unsure"]),
     answer: z.enum(["code", "test", "both"]).optional(),
     note: z.string().optional(),
+    /** The run stopped because the checks only ran out of time; no judge was asked. */
+    timedOut: z.literal(true).optional(),
   }).optional(),
   /** A stop that kept the task's uncommitted work, waiting for a person to settle a conflict with the design. */
   conflict: z.object({
