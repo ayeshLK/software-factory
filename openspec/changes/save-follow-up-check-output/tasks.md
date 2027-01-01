@@ -1,0 +1,8 @@
+# Tasks
+
+## 1. Keep the output
+
+- [ ] 1.1 In `pushFollowUp`, when a pinned command fails in the final checks, write the failing commands' output to the next unused `evidence/follow-up-final-verification-<n>.txt` of the run, reference it as `evidenceRef` from the `final-verification` gate event, and name it in the stop reason as `(details in <file>)` after the failing commands. In the "When a round needs you" section of `docs/follow-up.md`, say that the output of failed final checks is kept, that the stop reason names the file, and that it is in `.git/factory/runs/<run>/evidence/` in the repository. Verify with follow-up push tests that run real rounds and read the evidence files, `events.jsonl`, `run.json` and an export. Not in this task: changes to the ship gate, saving traceability problems, the time limit or output limit of the checks, redacting the local file, removing old evidence files, the dashboard, and moving the run directory. (covers: every-push-is-verified-and-its-risk-recorded) (interface: src/approval/follow-up-push.ts exports pushFollowUp) (depends: none)
+  - [coder] Reuse `failureFeedback` and `runFiles`, and create the file with the `wx` flag so that an existing file is never replaced.
+  - [tester] Have the failing command build its distinctive string at run time, for example by joining two parts, because `run.json` may hold lines of changed test files and would otherwise contain it.
+  - [tester] Make the commands pass while the round is built and fail only in the final checks, as the flag file in `test/follow-up-push.test.ts` does, and change the printed string between two failures.
