@@ -627,7 +627,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     const requests = asked ?? pendingRequests;
     const run = store.load(runId);
     // The explanation is cut, never the commands after it.
-    const reason = `task ${id}: ${why.length > 500 ? `${why.slice(0, 500)}...` : why}. Say who is at fault with \`approve ${runId} --fault code|test|both [--note "..."]\`, or \`approve ${runId}\` to start the task again`;
+    const reason = `task ${id}: ${why.length > 500 ? `${why.slice(0, 500)}...` : why}. Say who is at fault with \`approve ${runId} --fault ${item.skipCoder ? "test|both" : "code|test|both"} [--note "..."]\`, or \`approve ${runId}\` to start the task again`;
     const kept = await saveWork(run, "judgement", failure, note, requests, undefined, person);
     store.save({ ...transition(run, "awaiting_human", clock(), { reason, resumeTo: "building" }), ...(kept ? { judgement: { taskId: id, ...kept, fault } } : {}) });
     log.append({ type: "escalated", ok: false, taskId: id, attempt, parent: lastFailureSeq, data: { reason: "a person must say who is at fault" } });
@@ -977,11 +977,6 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       const asked = (saved.requests ?? []).map((r) => `- for ${r.for}: ${r.assert}`).join("\n");
       fixing = { by: "person", note: [note, asked ? `The review asked for:\n${asked}` : ""].filter(Boolean).join("\n\n"), faults: [] };
       testRequest = [{ for: "a person's answer", assert: note }];
-    } else if (item.skipCoder) {
-      // A round of test requests alone has no coder: what the person says goes to the tester step it does have.
-      needsTests = true;
-      testFeedback = note || codeFeedback;
-      pendingRequests = undefined;
     }
   }
   if (initialRun.judgement?.taskId === id && initialRun.judgement.answer) store.save({ ...store.load(runId), judgement: undefined });

@@ -38,7 +38,7 @@ import { evaluateBudgets, stopOnBreach } from "../run/budgets.js";
 import { selectComments } from "../run/comments.js";
 import { approveFollowUp, checkFollowUpHead, fetchFollowUpHead, finishClosedFollowUp, mergeFollowUpHead, startFollowUpLocked } from "../run/follow-up.js";
 import { replyToFollowUp } from "../run/follow-up-replies.js";
-import { loadFollowUpRequests, saveTriage, triageComments } from "../run/triage.js";
+import { loadFollowUpRequests, roundHasNoCoder, saveTriage, triageComments } from "../run/triage.js";
 import { discardRetainedCoderStep, showRunState } from "../run/coder-report.js";
 import { lockRun } from "../run/lock.js";
 import { transition } from "../run/state.js";
@@ -676,6 +676,9 @@ export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock"
   if (answer) {
     const judgement = run.judgement;
     if (!judgement || !run.workspace) throw new ApprovalRefusedError(`run ${runId} did not stop to ask who is at fault; approve it without --fault`);
+    if (answer.fault === "code" && roundHasNoCoder(store, run)) {
+      throw new ApprovalRefusedError(`the follow-up round of run ${runId} has no coder, because it holds test requests alone; answer with --fault test or --fault both, or approve without --fault to start the round again`);
+    }
     if ((await treeHash(run.workspace.path)) !== judgement.tree) {
       throw new ApprovalRefusedError(`the worktree of run ${runId} changed while it waited, so the answer was not taken; restore it, or approve without --fault to start the task again`);
     }

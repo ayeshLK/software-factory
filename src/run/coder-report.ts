@@ -18,6 +18,7 @@ import type { Run } from "../schemas/run.js";
 import { stripControls } from "../terminal/style.js";
 import { createRedactor, type RedactionOptions } from "../trace/redact.js";
 import type { RunStore } from "./store.js";
+import { roundHasNoCoder } from "./triage.js";
 
 const SHOWN_LIMIT = 1_500;
 
@@ -99,7 +100,7 @@ export function showRunState(store: RunStore, run: Run, out: (line: string) => v
   // A stop with every task done would otherwise name none of the run's saved work.
   const allDone = run.state === "awaiting_human" && run.tasks.every((t) => t.status === "done");
   showSavedWork(run, out, (taskId) => allDone || run.tasks.find((t) => t.id === taskId)?.status !== "done");
-  if (run.state === "awaiting_human" && run.judgement) out(`It is waiting for you to say who is at fault: \`${program}approve ${run.id} --fault code|test|both [--note "..."]\`. \`${program}approve ${run.id}\` starts the task again; \`${program}reject ${run.id}\` gives up.`);
+  if (run.state === "awaiting_human" && run.judgement) out(`It is waiting for you to say who is at fault: \`${program}approve ${run.id} --fault ${roundHasNoCoder(store, run) ? "test|both" : "code|test|both"} [--note "..."]\`. \`${program}approve ${run.id}\` starts the task again; \`${program}reject ${run.id}\` gives up.`);
   else if (run.state === "awaiting_human") out(`It is waiting for a person. \`${program}approve ${run.id}\` lets it continue; \`${program}reject ${run.id}\` gives up. \`${program}status ${run.id}\` shows where it stands.`);
 }
 
