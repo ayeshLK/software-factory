@@ -28,6 +28,8 @@ export interface SavedTask {
   judgeRoundUsed?: boolean;
   /** Tests a review asked for that could not be sent to the tester, for a person who answers that they are wanted. */
   requests?: TestRequest[];
+  /** A person's note kept over a stop for read isolation, and whether the answer it came with also named the coder. */
+  person?: { note: string; coder: boolean };
   parallelBuilt: boolean;
   /** Test files still to be shown to pass with the red check command. */
   targeted?: string[];
