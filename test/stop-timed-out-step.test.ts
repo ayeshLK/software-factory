@@ -115,22 +115,26 @@ describe("a timed-out agent step is asked to stop first", () => {
     const pidFile = join(dir, "child.pid");
     const term = join(dir, "term");
     const childTerm = join(dir, "child.term");
+    const ready = join(dir, "child.ready");
     // The child ignores SIGTERM and holds none of the command's output, so only the group kill can stop it.
     const script = [
-      // The command waits a moment before it exits, so the child can record its own SIGTERM first.
-      `trap 'touch "$TERM_FILE"; sleep 0.5; exit 0' TERM`,
-      `(trap 'touch "$CHILD_TERM_FILE"' TERM; while :; do sleep 1; done) </dev/null >/dev/null 2>&1 &`,
+      // The command exits only once the child has recorded its own SIGTERM, however long a loaded machine takes. If
+      // the child is never asked, the command stays until the grace period ends.
+      `trap 'touch "$TERM_FILE"; while [ ! -e "$CHILD_TERM_FILE" ]; do sleep 0.1; done; exit 0' TERM`,
+      `(trap 'touch "$CHILD_TERM_FILE"' TERM; touch "$READY_FILE"; while :; do sleep 1; done) </dev/null >/dev/null 2>&1 &`,
       `echo $! > "$PID_FILE"`,
       `wait`,
     ].join("\n");
-    const env = { PATH: process.env.PATH, TERM_FILE: term, CHILD_TERM_FILE: childTerm, PID_FILE: pidFile };
+    const env = { PATH: process.env.PATH, TERM_FILE: term, CHILD_TERM_FILE: childTerm, PID_FILE: pidFile, READY_FILE: ready };
     const started = Date.now();
-    const r = await runCommand("sh", ["-c", script], { env, timeoutMs: 1000, stopGraceMs: 5000 });
+    // The limit leaves time to set both traps, and the grace period is long enough that it never decides the result.
+    const r = await runCommand("sh", ["-c", script], { env, timeoutMs: 3000, stopGraceMs: 20_000 });
     const pid = existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8").trim()) : 0;
     try {
+      expect(existsSync(ready)).toBe(true); // the child ignored SIGTERM before the limit
       expect(existsSync(term)).toBe(true); // the command exited on SIGTERM
       expect(existsSync(childTerm)).toBe(true); // the whole group was asked, not only the command
-      expect(Date.now() - started).toBeLessThan(4000); // killed when the command closed, not after the grace period
+      expect(Date.now() - started).toBeLessThan(20_000); // it ended before the grace period could have
       expect(r.timedOut).toBe(true);
       expect(pid).toBeGreaterThan(0);
       let running = true;
@@ -148,7 +152,7 @@ describe("a timed-out agent step is asked to stop first", () => {
         }
       }
     }
-  }, 30_000);
+  }, 60_000);
 
   // scenario: a-timed-out-agent-step-is-asked-to-stop-first/command-without-a-grace-period
   it("kills a command without a grace period at once, so its SIGTERM handler never runs", async () => {
