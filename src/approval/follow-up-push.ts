@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { mkdirSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import type { DriveDeps } from "../orchestrator/drive.js";
 import { evaluateBudgets } from "../run/budgets.js";
 import { discardRetainedCoderStep } from "../run/coder-report.js";
@@ -20,8 +22,10 @@ import { transition } from "../run/state.js";
 import type { Plan } from "../schemas/plan.js";
 import type { Run, Workspace } from "../schemas/run.js";
 import type { EventLog } from "../trace/log.js";
+import { runFiles } from "../trace/paths.js";
 import { checkPlanImmutable } from "../verify/approval.js";
 import { runCommands } from "../verify/commands.js";
+import { failureFeedback } from "../verify/evaluate.js";
 import { checkFinalTraceability } from "../verify/traceability.js";
 import { changedTests, PullRequestReadError } from "../workspace/ship.js";
 import { replyMarker } from "../run/comments.js";
@@ -52,6 +56,20 @@ async function roundRisk(ws: Workspace, round: Round, head: string, config: Driv
     retries: (round.mergeRetries ?? 0) + (round.buildRetries ?? 0),
     reviewerConcerns: round.reviewConcerns?.length ?? 0,
   }, config);
+}
+
+/** Keep the output of failed checks in a new file of the run's evidence, and return its reference. */
+function saveCheckOutput(dir: string, output: string): string {
+  mkdirSync(dir, { recursive: true });
+  for (let n = 1; ; n++) {
+    const path = join(dir, `follow-up-final-verification-${n}.txt`);
+    try {
+      writeFileSync(path, output, { flag: "wx" });
+      return `evidence/${basename(path)}`;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
 }
 
 /** Verify and push a follow-up to its existing pull request. Nobody is asked: a person merges the pull request. */
@@ -146,11 +164,13 @@ export async function pushFollowUp(
     const failing = results.filter((r) => !r.ok).map((r) => r.name);
     const green = { ok: failing.length === 0, output: results.map((r) => r.output).join("\n") };
     const trace = await checkFinalTraceability(plan, cwd, { planDir: "openspec" }, green, ws.baseCommit, round.syncResult?.remote);
-    log.append({ type: "gate", gate: "final-verification", ok: green.ok, data: { failing: failing.join(", ") } });
+    const evidenceRef = green.ok ? undefined : saveCheckOutput(runFiles(store, run.id).evidence, failureFeedback(results));
+    log.append({ type: "gate", gate: "final-verification", ok: green.ok, evidenceRef, data: { failing: failing.join(", ") } });
     log.append({ type: "gate", gate: "final-traceability", ok: trace.ok });
     if (await fetchFollowUpHead(ws, signal) !== remote) continue;
     if (!green.ok || !trace.ok) {
-      return wait(`final checks failed: ${[...failing, ...trace.problems].join("; ")}`);
+      const commands = evidenceRef ? [`${failing.join("; ")} (details in ${evidenceRef})`] : [];
+      return wait(`final checks failed: ${[...commands, ...trace.problems].join("; ")}`);
     }
 
     const state = await prClient.state(url, ws.repo);
