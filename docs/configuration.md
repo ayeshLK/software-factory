@@ -173,11 +173,28 @@ software-factory approve <run> --fault both                       # the tester f
 software-factory approve <run>                                    # start the task again from its last commit
 ```
 
+After a stop for checks that ran out of time, the plain `approve <run>` does something else; see [Checks that ran out of time](#checks-that-ran-out-of-time).
+
 A follow-up round whose accepted requests are all about tests has no coder. There `--fault code` is refused, `--fault both` acts as `test`, and the stop message and `status <run>` offer `--fault test|both`.
 
 If you answer `test` or `both` and the tester cannot be kept from the implementation, the run stops again without running it. The review's requested tests and your note are kept across this stop, and a new note replaces the earlier one. A kept note goes to the coder only if the answer it came with was `code` or `both`.
 
 If the run's worktree changed while it waited, `--fault` is refused. The reviewer's reasons are in the run's evidence folder, and `report --all` counts judgements and how often you overruled them. Each failed check costs one extra reviewer call. A merge of the base branch is not judged.
+
+#### Checks that ran out of time
+
+When the only commands that failed in a task's or a follow-up build's verification ran out of time, no model can say who is at fault, so the reviewer is not asked. The run stops at once and keeps the task's work, and the reason names the commands, the limit and `budgets.maxCommandMs`. A merge of the base branch is the exception: it is handled as any failed merge check.
+
+```sh
+software-factory approve <run>                                    # run the checks again on the kept work
+software-factory approve <run> --fault code --note "what hangs"   # the coder carries on
+software-factory approve <run> --fault test                       # the tester corrects its tests, without seeing the code
+software-factory approve <run> --fault both                       # the tester first, then the coder
+```
+
+If the limit was too low, raise `budgets.maxCommandMs` in your configuration, then approve. The plain `approve <run>`, also from the dashboard, renews the task's retries and runs the verification commands with the current limit before any agent step. Their result is handled as for any verification: if they pass, the work is reviewed; if they only time out again, the run stops as before. If a command hangs because of a fault, name it with `--fault`; the output of the timed-out command is in the run's evidence folder.
+
+If the run's worktree changed while it waited, the checks are not run on it. The plain `approve <run>` says so and starts the task (or the follow-up round) again, after saving the work in a snapshot (a follow-up round: in a git stash). `--fault` is refused.
 
 #### A conflict with the design
 
@@ -358,7 +375,8 @@ A stopped task's uncommitted work is either still in the run's worktree or in a 
 
 - A task built in parallel that stops at the retry limit, on the call or time budget, or on an unexpected error has its work saved in a snapshot, and its worktree is restored to the last commit.
 - A task built in sequence, and any task that stops for a judgement or a conflict with the design, keeps its work in the worktree.
-- A plain `approve <run>` starts the task again from its last commit. It first saves what is in the worktree, including your own edits, in a snapshot. If saving fails, or a file that git ignores is staged, the approval is refused and nothing changes. Commit on the run's branch what the run should keep.
+- A plain `approve <run>` of a stop for [checks that ran out of time](#checks-that-ran-out-of-time) keeps unchanged work in the worktree and runs the checks again; nothing is saved aside.
+- Otherwise a plain `approve <run>` starts the task again from its last commit. It first saves what is in the worktree, including your own edits, in a snapshot. If saving fails, or a file that git ignores is staged, the approval is refused and nothing changes. Commit on the run's branch what the run should keep.
 
 Snapshots are in `factory/snapshots/<run>/<task>-<n>.patch` in the repository's common git directory (usually `.git`), readable only by you. They are never pushed, exported or archived. A snapshot holds changed, new and deleted files, with binary contents and executable modes, and the accepted tests. It does not hold files that git ignores, tests the tester wrote that were never accepted, changes to the plan that the factory reverted, or anything outside the worktree.
 

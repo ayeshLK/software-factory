@@ -711,11 +711,27 @@ export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock"
     recordHumanDecision(store, runId, decider, true, clock());
     return run.followUp?.active ? store.load(runId) : store.resolveHuman(runId);
   }
+  // A timeout stop whose work is as the run left it keeps that work, and only runs the checks again. Work edited since
+  // was never checked against the protected tests, so it is set aside as at any other stop.
+  const timedOut = run.judgement?.timedOut && run.workspace ? run.judgement : undefined;
+  const changed = timedOut !== undefined && (await treeHash((await reuseWorkspace(run.workspace!)).path)) !== timedOut.tree;
+  if (timedOut && !changed) {
+    const clock = deps.clock ?? (() => new Date());
+    const answered = { ...run, judgement: { ...timedOut, answer: "recheck" as const } };
+    store.save(run.followUp?.active
+      ? approveFollowUp(answered, clock())
+      : { ...answered, tasks: run.tasks.map((t) => (t.id === timedOut.taskId ? { ...t, status: "pending" as const, attempts: 0 } : t)) });
+    recordHumanDecision(store, runId, decider, true, clock());
+    return run.followUp?.active ? store.load(runId) : store.resolveHuman(runId);
+  }
   // A plain approval starts a plan task again. Its work is saved first, so that a refusal changes nothing.
   const restarting = !run.followUp?.active && run.tasks.some((t) => t.status !== "done");
   const restartWs = restarting && run.workspace ? await reuseWorkspace(run.workspace) : undefined;
   const setAside = restartWs ? await saveSetAside(deps, run, restartWs) : undefined;
   if (setAside) run = setAside.run;
+  if (changed) {
+    deps.out?.(`the worktree of run ${runId} changed while it waited, so the checks are not run on it; ${run.followUp?.active ? "the follow-up round starts again, and its uncommitted work is stashed first (see `git stash list`)" : `task ${timedOut.taskId} starts again`}`);
+  }
   if (run.judgement) run = store.save({ ...run, judgement: undefined });
   // A conflict ends here too, so this decision is also recorded before anything is saved.
   const settlesConflict = run.conflict !== undefined;

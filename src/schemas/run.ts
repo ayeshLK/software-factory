@@ -179,7 +179,8 @@ export const RunSchema = z.object({
     /** What the worktree looked like when the run stopped. */
     tree: z.string().min(1),
     fault: z.enum(["code", "test", "both", "unsure"]),
-    answer: z.enum(["code", "test", "both"]).optional(),
+    /** `recheck`: a person approved a timeout stop without naming a fault, so the checks run again first. */
+    answer: z.enum(["code", "test", "both", "recheck"]).optional(),
     note: z.string().optional(),
     /** The run stopped because the checks only ran out of time; no judge was asked. */
     timedOut: z.literal(true).optional(),

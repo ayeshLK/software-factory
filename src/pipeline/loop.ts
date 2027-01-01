@@ -960,6 +960,8 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     const taken = settling.answer === "take-review" ? settling.request : "";
     answered = { comments: [saved.rest?.comments.trim(), taken].filter(Boolean).join("\n\n"), tests: saved.rest?.tests ?? [] };
   }
+  /** A person approved a timeout stop: the kept work is checked again before any agent step. */
+  let recheck = false;
   if (saved && waiting) {
     for (const [path, content] of saved.acceptance) acceptance.set(path, content);
     for (const path of saved.targeted ?? []) targeted.add(path);
@@ -974,11 +976,12 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     const given = waiting.note?.trim();
     personNote = given ? { note: given, coder: waiting.answer !== "test" } : saved.person;
     const note = personNote?.note ?? "";
-    if (waiting.answer !== "test") {
+    recheck = waiting.answer === "recheck";
+    if (waiting.answer === "code" || waiting.answer === "both") {
       const toFix = (personNote?.coder ? note : "") || saved.note;
       codeFeedback = [saved.failure, toFix ? `WHAT TO FIX:\n${toFix}` : ""].filter(Boolean).join("\n\n");
     }
-    if (waiting.answer !== "code") {
+    if (waiting.answer === "test" || waiting.answer === "both") {
       // Where the run stopped over tests a review asked for, "the tests" includes those.
       const asked = (saved.requests ?? []).map((r) => `- for ${r.for}: ${r.assert}`).join("\n");
       fixing = { by: "person", note: [note, asked ? `The review asked for:\n${asked}` : ""].filter(Boolean).join("\n\n"), faults: [] };
@@ -1054,6 +1057,10 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       let contested: { line: string; comments: string } | undefined;
       /** A person kept the design and nothing else was asked, so the work is checked and reviewed as it is. */
       let reviewOnly = false;
+      if (recheck) {
+        recheck = false;
+        reviewOnly = true;
+      }
       if (answered) {
         const { comments, tests } = answered;
         answered = undefined;
