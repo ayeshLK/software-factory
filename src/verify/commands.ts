@@ -14,6 +14,7 @@
 
 import { buildEnv } from "../harness/env.js";
 import { runCommand } from "../platform/index.js";
+import { DEFAULT_MAX_COMMAND_MS } from "../schemas/config.js";
 import type { PinnedCommand } from "../schemas/run.js";
 
 export interface CommandResult {
@@ -43,7 +44,7 @@ export async function runCommands(
   for (const c of commands) {
     options.signal?.throwIfAborted();
     const started = Date.now();
-    const r = await runCommand("sh", ["-c", c.command], { cwd, env, timeoutMs: options.timeoutMs ?? 600_000, signal: options.signal });
+    const r = await runCommand("sh", ["-c", c.command], { cwd, env, timeoutMs: options.timeoutMs ?? DEFAULT_MAX_COMMAND_MS, signal: options.signal });
     options.signal?.throwIfAborted();
     const output = (r.stdout + (r.stderr ? `\n${r.stderr}` : "")).trim();
     results.push({

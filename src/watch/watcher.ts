@@ -33,7 +33,7 @@ interface WatchOptions {
   waitForTick?: (signal: AbortSignal) => Promise<void>;
   out: (message: string) => void;
   report: (message: string) => void;
-  deps: Pick<DriveDeps, "adapters" | "channel" | "userPromptDir" | "verifyTimeoutMs"> & { prClient?: DriveDeps["prClient"] };
+  deps: Pick<DriveDeps, "adapters" | "channel" | "userPromptDir"> & { prClient?: DriveDeps["prClient"] };
 }
 
 export async function watchRuns({

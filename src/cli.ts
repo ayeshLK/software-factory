@@ -110,7 +110,6 @@ export interface CliEnv {
   prClient?: PullRequestClient;
   userPromptDir?: string;
   parentEnv?: NodeJS.ProcessEnv;
-  verifyTimeoutMs?: number;
   signal?: AbortSignal;
 }
 
@@ -138,7 +137,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         home, env: parentEnv, once: values.once ?? false, signal: env.signal, out,
         report: (line) => env.stderr.write(`${line}\n`),
         deps: {
-          adapters: env.adapters ?? defaultAdapters(), prClient: env.prClient, verifyTimeoutMs: env.verifyTimeoutMs,
+          adapters: env.adapters ?? defaultAdapters(), prClient: env.prClient,
           userPromptDir: env.userPromptDir ?? join(home, "prompts"),
           channel: { request: async () => { throw new Error("watch cannot request approval"); } },
         },
@@ -214,7 +213,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       return {
         repo, home, store, config: resolved.config, loosened: resolved.loosened, adapters: env.adapters ?? defaultAdapters(),
         channel: env.channel ?? new CliChannel({ input: env.stdin as NodeJS.ReadableStream & import("node:stream").Readable, output: env.stdout as unknown as import("node:stream").Writable }),
-        prClient: env.prClient ?? new GhPullRequestClient(), out, terminal: env.terminal, userPromptDir, verifyTimeoutMs: env.verifyTimeoutMs, env: penv,
+        prClient: env.prClient ?? new GhPullRequestClient(), out, terminal: env.terminal, userPromptDir, env: penv,
         openPlanningChat: () => openTerminalChat(env.stdin, env.stdout, { style: createStyle(colorEnabled(env.stdout, penv)) }),
       };
     };

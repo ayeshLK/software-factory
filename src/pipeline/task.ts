@@ -82,7 +82,7 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
   log.append({ type: "attempt", taskId: task.id, attempt: 1 });
   const before = await snapshot(ws.path);
   let touched: string[] = [];
-  const results = await runCommands(ws.path, pinned, { timeoutMs: input.verifyTimeoutMs, signal }).finally(async () => {
+  const results = await runCommands(ws.path, pinned, { timeoutMs: input.budgets.maxCommandMs, signal }).finally(async () => {
     touched = changedBetween(before, await snapshot(ws.path));
     if (touched.length > 0) await revertPaths(ws, touched);
   });

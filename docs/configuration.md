@@ -61,7 +61,7 @@ Sections merge field by field, and the three role bindings merge role by role, s
 
 A repository you clone can set its own risk thresholds and budgets, and the project always wins. So that this is never a surprise, the plan gate lists every setting where the project is less strict than the same setting in your user file, and the trace records it (a `config.loosened` event):
 
-- a larger budget (calls, retries, elapsed time, step time `budgets.maxStepMs`) or a higher risk threshold;
+- a larger budget (calls, retries, elapsed time, step time `budgets.maxStepMs`, command time `budgets.maxCommandMs`) or a higher risk threshold;
 - a sensitive path pattern from your list that the project no longer has.
 - enabling follow-up, accepting comments from everyone, checking more often, shortening the settle time, or allowing more follow-up rounds.
 
@@ -211,7 +211,7 @@ Parallel building needs both harnesses to be able to keep a step from reading a 
 
 ### Setting up the worktree
 
-A run works in a fresh git worktree, which has none of the dependencies your repository installs (for a Node project, no `node_modules`), so a build or test command cannot run there. A plan can say how to prepare it with an optional `## Setup` section in `design.md`, written like a verification command and limited to one:
+A run works in a fresh git worktree, which has none of the dependencies your repository installs (for a Node project, no `node_modules`), so a build or test command cannot run there. A plan can say how to prepare it with an optional `## Setup` section in `design.md`, written like a verification command and limited to one command, which may run for as long as `budgets.maxCommandMs` allows:
 
 ```md
 ## Setup
@@ -219,7 +219,7 @@ A run works in a fresh git worktree, which has none of the dependencies your rep
 - install: `npm ci`
 ```
 
-The plan gate shows it above the verification commands, and you can edit it there like the rest of the plan. Once you approve, the factory runs it once in the worktree before the first task, with the same restricted environment and time limit as the verification commands, and records that it ran, so resuming or approving a later stop does not run it again. It is not a verification command, and neither a configuration file nor a prompt file can set it: only a plan you approve can. The planner is told to write the section when the repository needs an install and to leave it out when it does not.
+The plan gate shows it above the verification commands, and you can edit it there like the rest of the plan. Once you approve, the factory runs it once in the worktree before the first task, with the same restricted environment and time limit (`budgets.maxCommandMs`, see [Budgets and retries](#budgets-and-retries)) as the verification commands, and records that it ran, so resuming or approving a later stop does not run it again. It is not a verification command, and neither a configuration file nor a prompt file can set it: only a plan you approve can. The planner is told to write the section when the repository needs an install and to leave it out when it does not.
 
 The run stops for a person, with the output in `evidence/setup.txt`, when the command fails or times out, and `approve` runs it again. It also stops when the command changes a tracked file or leaves a file that git does not ignore, because that would end up in a task's commit; the factory discards what it left. Make the command write only ignored paths, as `npm ci` does when `node_modules` is in `.gitignore`. A task built in parallel gets the worktree's `node_modules` linked into the tester's private copy, so the first red check can run the installed tools. When a pinned command fails there because a tool is missing, the stop reason says so and points at this section.
 
@@ -334,7 +334,7 @@ Risk rises when: a changed path matches `sensitivePaths` (high; the defaults cov
     "coder": { "harness": "codex", "model": "gpt-6.2-sol" },
     "reviewer": { "harness": "claude", "model": "sonnet" }
   },
-  "budgets": { "maxCalls": 40, "maxRetriesPerTask": 2, "maxElapsedMs": 3600000, "maxStepMs": 1200000 },
+  "budgets": { "maxCalls": 40, "maxRetriesPerTask": 2, "maxElapsedMs": 3600000, "maxStepMs": 1200000, "maxCommandMs": 1200000 },
   "retrySession": { "coder": "resume" }
 }
 ```
@@ -342,6 +342,7 @@ Risk rises when: a changed path matches `sensitivePaths` (high; the defaults cov
 - `maxCalls`: agent steps in a run (default 60). Exhausting it stops the run.
 - `maxElapsedMs`: working time since the run began (default 4 hours). Time the run spends waiting for a person, whether for the plan or for a decision after it stopped, is not counted, so approving a run hours later does not use up its allowance. Exhausting it stops the run.
 - `maxStepMs`: the longest time in milliseconds that one agent step may take (default 600000, which is 10 minutes). It is a whole number from 1 to 2147483647. After the plan is approved it applies to coder, tester, reviewer, comment triage and publisher steps; planning steps keep their existing timeout. A step is also never given more than the time left of `maxElapsedMs`; if that runs out first, the run stops as for `maxElapsedMs`. A step that reaches it is first asked to stop with `SIGTERM`, and is killed when its command ends or after 5 seconds, whichever comes first. A project value higher than the one in your user file is listed at the plan gate, as for the other budgets.
+- `maxCommandMs`: the longest time in milliseconds that one pinned command may run (default 600000, which is 10 minutes). It is a whole number from 1 to 2147483647. It applies to each run of the setup command, the red check and the verification commands, including the final checks of a run and of a follow-up round. A command that reaches it is killed and counts as timed out. It is read from your configuration each time a run is continued, and neither a plan nor a prompt file can change it. A project value higher than the one in your user file is listed at the plan gate, as for the other budgets.
 - `maxRetriesPerTask`: retries after the first attempt (default 3). Exhausting it does not stop the run: it waits for a person (`approve` renews the allowance, `reject` gives up).
 - `retrySession`: per role, `fresh` (default) starts a retry with a clean session; `resume` continues the previous session of that step, so the agent remembers what it tried. Fresh is cheaper and avoids compounding a wrong turn; resume is better for long, context-heavy tasks.
 

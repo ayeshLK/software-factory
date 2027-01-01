@@ -73,7 +73,6 @@ export interface WorkItemInput {
   redaction?: RedactionOptions;
   /** Prompt layers. Defaults to the built-in prompts only. */
   prompts?: PromptSet;
-  verifyTimeoutMs?: number;
   clock?: () => Date;
   signal?: AbortSignal;
 }
@@ -141,7 +140,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   const pinned = initialRun.pinnedCommands;
   if (!pinned || pinned.length === 0) throw new Error(`run ${runId} has no pinned verification commands; approve the plan first`);
   const pinnedForPrompt = pinned.map((c) => c.command).join("; ");
-  const verifyOptions = { timeoutMs: input.verifyTimeoutMs, signal };
+  const verifyOptions = { timeoutMs: budgets.maxCommandMs, signal };
   const claimOptions = item.claimsRequired ? {} : { required: [] };
   // A claim its file already carried is earlier work's, not this item's to answer for. A task compares with the commit
   // the run started from, and a follow-up also with the branch as the round found it. A merge checks no claims.

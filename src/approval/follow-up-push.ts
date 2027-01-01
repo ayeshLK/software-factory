@@ -74,7 +74,7 @@ function saveCheckOutput(dir: string, output: string): string {
 
 /** Verify and push a follow-up to its existing pull request. Nobody is asked: a person merges the pull request. */
 export async function pushFollowUp(
-  { store, config, prClient, verifyTimeoutMs, signal }: DriveDeps,
+  { store, config, prClient, signal }: DriveDeps,
   initial: Run,
   ws: Workspace,
   loadPlan: () => Plan,
@@ -160,7 +160,7 @@ export async function pushFollowUp(
     if (await git(cwd, ["status", "--porcelain"])) return wait("the follow-up worktree must be clean before final checks");
 
     const plan = loadPlan();
-    const results = await runCommands(cwd, pinned, { timeoutMs: verifyTimeoutMs, signal });
+    const results = await runCommands(cwd, pinned, { timeoutMs: config.budgets.maxCommandMs, signal });
     const failing = results.filter((r) => !r.ok).map((r) => r.name);
     const green = { ok: failing.length === 0, output: results.map((r) => r.output).join("\n") };
     const trace = await checkFinalTraceability(plan, cwd, { planDir: "openspec" }, green, ws.baseCommit, round.syncResult?.remote);
