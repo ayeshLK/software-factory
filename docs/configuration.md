@@ -460,6 +460,10 @@ The only thing a file may declare about itself is `mode`. Tool allow-lists, sand
 
 The core layer, which no file can remove, keeps the agents to the approved task. The planner ends a task with "Not in this task: ..." when the requirements invite over-building. The coder adds no file, module or mechanism the plan does not name, and leaves unrelated files out. The reviewer rejects only for a missing behavior or scenario, a defect or security problem in the changed code, or an addition the plan does not name, and names the task line, scenario or file behind each rejection. Anything else it notices, such as extra hardening, reaches you as a concern and does not stop the task.
 
+### Destructive changes
+
+When a change deletes or overwrites anything that may hold someone's work or data, such as files, branches, worktrees or stored records, the core layer tells the planner to settle it in the plan: exactly what may be removed or replaced, identified by location and owner rather than by name alone, how to recover it or that you cannot, and scenarios for what is left alone and for refusing when identification is uncertain. If the planner cannot tell, it asks you (interactive) or takes the narrowest certain set and records that as an assumption (headless). Edits to the project's own tracked source are not covered. The factory does not check that a plan follows this, so look for it when you approve one.
+
 ## Traces and redaction
 
 ```json

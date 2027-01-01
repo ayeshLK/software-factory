@@ -1,0 +1,5 @@
+## 1. Planner rule
+
+- [x] 1.1 Add the rule for destructive changes to the plan rules shared by both planners in `src/prompts/core.ts`, add what to do when it cannot be settled to the interactive and headless texts, all as worded in design.md, and describe the rule in a short paragraph next to "Staying within the task" in `docs/configuration.md`. Verified by tests of the assembled core layer for both planners in both modes, with built-in, appending and replacing prompt files. Not in this task: a factory check that plans follow the rule, changes to other roles' prompts, and changes to what the factory deletes. (covers: planners-are-told-to-settle-what-a-destructive-change-may-remove, the-rule-for-destructive-changes-is-limited-to-them, planners-are-told-what-to-do-when-a-removal-cannot-be-settled) (depends: none)
+  - [tester] Match key terms of the rule, such as location, owns, left alone, refused and recover, rather than whole sentences.
+  - [tester] Test a replacing file from both the project's and the user's prompt directory, using temporary directories only.
