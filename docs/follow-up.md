@@ -35,6 +35,8 @@ To see the hidden text, open the link on GitHub and choose **Edit** in the comme
 
 The watcher runs without prompting, and it pushes a round once the final checks pass, whatever the risk; the person who merges the pull request is the gate. The risk is recorded in the trace. A round pauses when it hits the round limit, exhausts its call, time, or retry budget, or fails final checks. From the run's repository, use `status` to see the reason for the pause, the round count, whether the run is watched, and links to comments left for a person or flagged as suspicious.
 
+The output of failed final checks is kept, and the stop reason names the file. It is in `.git/factory/runs/<run>/evidence/` in the repository.
+
 ```sh
 software-factory status <run>
 software-factory approve <run>
