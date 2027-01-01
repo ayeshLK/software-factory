@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.16.0](https://github.com/ayeshLK/software-factory/compare/v0.15.0...v0.16.0) (2027-01-01)
+
+
+### Features
+
+* preserve stopped task work in recoverable snapshots ([#125](https://github.com/ayeshLK/software-factory/issues/125)) ([6dac414](https://github.com/ayeshLK/software-factory/commit/6dac4141ce10ea4af17a6f9537fda4dac795012d))
+
+
+### Bug Fixes
+
+* **dashboard:** stabilize board layout and clarify rejection and refresh warnings ([#127](https://github.com/ayeshLK/software-factory/issues/127)) ([a0cd991](https://github.com/ayeshLK/software-factory/commit/a0cd991a958c6b62af34cc5d83e06a2b0bb19c9e))
+* **follow-up:** preserve literal HTML comment openers and flag potentially hidden text ([#133](https://github.com/ayeshLK/software-factory/issues/133)) ([5137424](https://github.com/ayeshLK/software-factory/commit/5137424b83347101d1a75b4724a4f5ecf385ef8d))
+* keep the tester's result when a coder is cancelled before it starts ([#124](https://github.com/ayeshLK/software-factory/issues/124)) ([88ead97](https://github.com/ayeshLK/software-factory/commit/88ead97088b226404609745b6f40f89c79df0572))
+* **planning:** require explicit scope for destructive changes ([#129](https://github.com/ayeshLK/software-factory/issues/129)) ([67cdf85](https://github.com/ayeshLK/software-factory/commit/67cdf856ccaee06fbc940520c89a115892d0871a))
+* preserve test requests across isolation stops and reject code faults without a coder ([#131](https://github.com/ayeshLK/software-factory/issues/131)) ([f67ef7b](https://github.com/ayeshLK/software-factory/commit/f67ef7b7000d96bf971cfdf0935629f1fe77c22e))
+
 ## [0.15.0](https://github.com/ayeshLK/software-factory/compare/v0.14.1...v0.15.0) (2026-12-30)
 
 
