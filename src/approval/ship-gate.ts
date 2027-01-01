@@ -20,7 +20,7 @@ import type { Run, Workspace } from "../schemas/run.js";
 import type { EventLog } from "../trace/log.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { runCommands } from "../verify/commands.js";
+import { runCommands, timedOutText } from "../verify/commands.js";
 import { failureFeedback } from "../verify/evaluate.js";
 import { checkFinalTraceability } from "../verify/traceability.js";
 import { draftPullRequestText, type DraftOutcome } from "../workspace/pr-text.js";
@@ -115,7 +115,7 @@ export async function shipGate(input: {
   // Recorded so that approving a run whose branch has not changed since can be refused: the same checks would fail again.
   log.append({ type: "gate", gate: "final-traceability", ok: trace.ok, ...(blocked ? { data: { fingerprint: await branchFingerprint(ws.path) } } : trace.existingOnly.length ? { data: { existingOnly: trace.existingOnly.join(", ") } } : {}) });
   if (blocked) {
-    const problems = [...results.filter((r) => !r.ok).map((r) => `${r.name} failed (exit ${r.exitCode})`), ...trace.problems];
+    const problems = [...results.filter((r) => !r.ok).map((r) => r.timedOut ? timedOutText(r) : `${r.name} failed (exit ${r.exitCode})`), ...trace.problems];
     store.move(runId, "awaiting_human", {
       reason: `final checks failed: ${problems.join("; ")}`,
       resumeTo: trace.unclaimed.length > 0 ? "shipping" : "building",

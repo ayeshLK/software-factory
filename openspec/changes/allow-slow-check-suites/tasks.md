@@ -6,7 +6,7 @@
   - [tester] Set the limit through the project configuration file, and keep every command and limit to a few seconds at most.
   - [tester] For the red check, use stub adapters whose `canDenyRead` answers true, so that the task is built in parallel.
   - [tester] For the final checks, use a command that is fast while the tasks are built and slow afterwards, for example one that counts its own runs in a file outside the worktree.
-- [ ] 1.2 Name the command, the limit and the setting wherever a timed-out command stops a run outside a task's verification: setup, red check, verification-only task, final checks of a run and of a follow-up round. Verified by tests that read the stop reason in each place. Not in this task: any change to what the run does at these stops, or to the text given to agents. (interface: src/verify/commands.ts exports timedOutText, runCommands) (covers: a-command-that-ran-out-of-time-is-named-plainly)
+- [x] 1.2 Name the command, the limit and the setting wherever a timed-out command stops a run outside a task's verification: setup, red check, verification-only task, final checks of a run and of a follow-up round. Verified by tests that read the stop reason in each place. Not in this task: any change to what the run does at these stops, or to the text given to agents. (interface: src/verify/commands.ts exports timedOutText, runCommands) (covers: a-command-that-ran-out-of-time-is-named-plainly)
   - [tester] `test/setup-command.test.ts` expects the exact reason `the setup command install timed out`; this task supersedes it, so update that assertion.
 
 ## 2. Timeout stop

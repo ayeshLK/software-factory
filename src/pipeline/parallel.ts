@@ -19,7 +19,7 @@ import { basename, dirname, join, posix, sep, isAbsolute, resolve } from "node:p
 import { stripVTControlCharacters } from "node:util";
 import { isTestFile, snapshot, type PathRules } from "../roles/privilege.js";
 import type { InterfaceEntry } from "../planning/tasks.js";
-import type { CommandResult } from "../verify/commands.js";
+import { timedOutText, type CommandResult } from "../verify/commands.js";
 
 const escapeRegExp = (text: string) => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 
@@ -158,9 +158,9 @@ const safeName = (text: string) => text.replace(/[^\w@./:-]/g, "?").slice(0, 80)
  * that the interface does not name, a command that could not start, one that timed out, and one that failed without
  * saying why are all left to a person: none of them shows the tests failing for lack of the implementation.
  */
-export function classifyRed(results: readonly Pick<CommandResult, "ok" | "output" | "name" | "exitCode" | "timedOut">[], entries: readonly InterfaceEntry[], root?: string): RedKind {
+export function classifyRed(results: readonly Pick<CommandResult, "ok" | "output" | "name" | "exitCode" | "timedOut" | "limitMs">[], entries: readonly InterfaceEntry[], root?: string): RedKind {
   for (const result of results.filter((r) => !r.ok)) {
-    if (result.timedOut) return { kind: "environment", reason: `${result.name} timed out`, detail: lastLine(result.output) };
+    if (result.timedOut) return { kind: "environment", reason: timedOutText(result), detail: lastLine(result.output) };
     if (result.exitCode === null) return { kind: "environment", reason: `${result.name} was stopped before it finished`, detail: lastLine(result.output) };
     if (result.output.trim() === "") return { kind: "environment", reason: `${result.name} failed with no output, so the failure cannot be read` };
     // A missing runner is checked on its own: one command's output can report it next to a missing module.

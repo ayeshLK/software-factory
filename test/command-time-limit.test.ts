@@ -48,7 +48,13 @@ const scratch = () => realpathSync(mkdtempSync(join(tmpdir(), "sf-limit-")));
 /** Markers and a flag outside every worktree. */
 function outside() {
   const dir = scratch();
-  return { started: join(dir, "started"), mark: join(dir, "finished"), flag: join(dir, "slow") };
+  return { started: join(dir, "started"), mark: join(dir, "finished"), flag: join(dir, "slow"), runs: join(dir, "runs") };
+}
+/** A stop reason says that this command timed out, and gives the limit and the setting. */
+function expectNamesTimeout(reason: string | undefined, name: string, limit = LIMIT) {
+  expect(reason).toMatch(new RegExp(`\\b${name}\\b.*timed out`));
+  expect(reason).toContain(`${limit} ms`);
+  expect(reason).toContain("budgets.maxCommandMs");
 }
 const slowly = (mark: string) => `sleep ${SLEEP} && touch ${mark}`;
 /** `slowly`, after noting that the command did start. */
@@ -63,7 +69,7 @@ async function lastRun(w: World) {
     readFileSync(files.events, "utf8")
       .split("\n")
       .filter(Boolean)
-      .map((l) => JSON.parse(l) as { type: string; gate?: string; ok?: boolean; data?: Record<string, unknown> });
+      .map((l) => JSON.parse(l) as { type: string; gate?: string; ok?: boolean; taskId?: string; data?: Record<string, unknown> });
   /** Everything the run tells a person: its record, trace, evidence and console output. */
   const told = () =>
     [
@@ -246,7 +252,7 @@ describe.concurrent("pinned commands follow the command time limit", () => {
     expect((resolved.config.budgets as { maxCommandMs?: number }).maxCommandMs).toBe(5000);
   }, TIMEOUT);
 
-  // scenario: pinned-commands-follow-the-command-time-limit/setup
+  // scenario: pinned-commands-follow-the-command-time-limit/setup, a-command-that-ran-out-of-time-is-named-plainly/setup
   it("stops a setup command that runs past the limit, and the run stops for a person", async () => {
     const { started, mark } = outside();
     const w = await world({ config: limited(), setup: tracked({ started, mark }) });
@@ -255,7 +261,7 @@ describe.concurrent("pinned commands follow the command time limit", () => {
     expect(existsSync(started)).toBe(true);
     expect(existsSync(mark)).toBe(false);
     expect(run.state).toBe("awaiting_human");
-    expect(run.reason).toMatch(/\binstall\b.*timed out/);
+    expectNamesTimeout(run.reason, "install");
     expect(w.calls.code).toBe(0);
   }, TIMEOUT);
 
@@ -276,7 +282,7 @@ describe.concurrent("pinned commands follow the command time limit", () => {
     return r;
   }
 
-  // scenario: pinned-commands-follow-the-command-time-limit/red-check
+  // scenario: pinned-commands-follow-the-command-time-limit/red-check, a-command-that-ran-out-of-time-is-named-plainly/red-check
   it("stops a slow red check of a task built in parallel, and the run stops for a person", async () => {
     // The control differs only in the limit, so the stop below comes from the command running out of time.
     const [short, ample] = await Promise.all([slowRedCheck(LIMIT), slowRedCheck(AMPLE)]);
@@ -287,6 +293,7 @@ describe.concurrent("pinned commands follow the command time limit", () => {
     expect(existsSync(short.mark)).toBe(false);
     expect(short.run.state).toBe("awaiting_human");
     expect(short.w.prs).toHaveLength(0);
+    expectNamesTimeout(short.run.reason, "test");
   }, TIMEOUT);
 
   /** A run whose second verification command is slow once the coder has written code. */
@@ -332,21 +339,24 @@ describe.concurrent("pinned commands follow the command time limit", () => {
     expectStopped(r);
   }, TIMEOUT);
 
-  /** A run whose second command turns slow at the review with this number, which is the last one of a built task. */
+  /**
+   * A run whose second command turns slow at the review with this number, which is the last one of a built task.
+   * Every run of that command adds a line to the `runs` file.
+   */
   async function slowAfterReview(review: number, tasks?: (text: string) => string, maxCommandMs = LIMIT) {
     const markers = outside();
-    const { flag } = markers;
+    const { flag, runs } = markers;
     const w = await world({ config: limited(maxCommandMs), tasks });
     w.script.approveReview = (call) => {
       if (call === review) writeFileSync(flag, "");
       return true;
     };
-    expect(await main(["run", "add a slugify helper"], envWithDesign(w, withCheck(`if [ -f ${flag} ]; then ${tracked(markers)}; fi`))), w.stderr()).toBe(0);
+    expect(await main(["run", "add a slugify helper"], envWithDesign(w, withCheck(`echo run >> ${runs}; if [ -f ${flag} ]; then ${tracked(markers)}; fi`))), w.stderr()).toBe(0);
     expect(existsSync(flag)).toBe(true);
     return { w, ...markers, ...(await lastRun(w)) };
   }
 
-  // scenario: pinned-commands-follow-the-command-time-limit/verification-only-task
+  // scenario: pinned-commands-follow-the-command-time-limit/verification-only-task, a-command-that-ran-out-of-time-is-named-plainly/verification-only-task
   it("stops a slow command of a verification-only task, and the run stops for a person", async () => {
     const verifyOnly = (text: string) => `${text.trimEnd()}\n- [ ] 1.4 Confirm the project's checks pass (verify-only)\n`;
     // The control differs only in the limit, so the stop below comes from the command running out of time.
@@ -362,6 +372,25 @@ describe.concurrent("pinned commands follow the command time limit", () => {
     expect(r.run.tasks.map((t) => [t.id, t.status === "done"])).toEqual([["1.1", true], ["1.2", true], ["1.3", true], ["1.4", false]]);
     expect(r.w.calls.code).toBe(3);
     expect(r.w.prs).toHaveLength(0);
+    expectNamesTimeout(r.run.reason, "check");
+
+    // Approving runs the commands again, and no agent step is needed for the task to finish.
+    const steps = () => ({ tester: r.w.calls.verify, coder: r.w.calls.code, review: r.w.calls.review });
+    const before = steps();
+    const commandRuns = () => readFileSync(r.runs, "utf8").split("\n").filter(Boolean).length;
+    const runsBefore = commandRuns();
+    const eventsBefore = r.events().length;
+    rmSync(r.flag);
+    expect(await main(["approve", r.id], r.w.env()), r.w.stderr()).toBe(0);
+    expect(r.store.load(r.id).state).toBe("done");
+    expect(steps()).toEqual(before);
+    // The task's own verification runs the commands again, and the final checks then run them once more.
+    expect(commandRuns() - runsBefore).toBeGreaterThanOrEqual(2);
+    const after = r.events().slice(eventsBefore);
+    const verified = after.findIndex((e) => e.gate === "verification" && e.taskId === "1.4" && e.ok === true);
+    const final = after.findIndex((e) => e.gate === "final-verification");
+    expect(verified).toBeGreaterThanOrEqual(0);
+    expect(final).toBeGreaterThan(verified);
   }, TIMEOUT);
 
   // scenario: pinned-commands-follow-the-command-time-limit/final-checks-of-a-run
@@ -375,7 +404,31 @@ describe.concurrent("pinned commands follow the command time limit", () => {
     expect(r.w.prs).toHaveLength(0);
   }, TIMEOUT);
 
-  // scenario: pinned-commands-follow-the-command-time-limit/final-checks-of-a-follow-up-round
+  // scenario: a-command-that-ran-out-of-time-is-named-plainly/final-checks-of-a-run
+  it("says in the final checks which command timed out and which one failed with exit 1", async () => {
+    const markers = outside();
+    const { flag } = markers;
+    const w = await world({ config: limited() });
+    w.script.approveReview = (call) => {
+      if (call === 3) writeFileSync(flag, ""); // the last task's review: only the final checks follow
+      return true;
+    };
+    const commands = (design: string) =>
+      withCheck(`if [ -f ${flag} ]; then ${tracked(markers)}; fi`)(design).replace("- test: `node --test`", `- test: \`node --test\`\n- lint: \`if [ -f ${flag} ]; then exit 1; fi\``);
+    expect(await main(["run", "add a slugify helper"], envWithDesign(w, commands)), w.stderr()).toBe(0);
+    const { run, events } = await lastRun(w);
+    expect(existsSync(markers.started)).toBe(true);
+    expect(existsSync(markers.mark)).toBe(false);
+    expect(run.tasks.every((t) => t.status === "done")).toBe(true);
+    expect(run.state).toBe("awaiting_human");
+    expect(events().filter((e) => e.gate === "final-verification").at(-1)?.ok).toBe(false);
+    expect(w.prs).toHaveLength(0);
+    expectNamesTimeout(run.reason, "check");
+    expect(run.reason).toMatch(/\blint\b.*failed.*exit 1\b/);
+    expect(run.reason).not.toMatch(/\blint\b (failed \()?timed out/);
+  }, TIMEOUT);
+
+  // scenario: pinned-commands-follow-the-command-time-limit/final-checks-of-a-follow-up-round, a-command-that-ran-out-of-time-is-named-plainly/final-checks-of-a-follow-up-round
   it("stops a slow command in the final checks of a follow-up round, pushes nothing and stops for a person", async () => {
     const { started, mark, flag } = outside();
     const w = await world({ config: limited() });
@@ -427,6 +480,11 @@ describe.concurrent("pinned commands follow the command time limit", () => {
     expect(store.load(id).state).toBe("awaiting_human");
     expect(await pushed()).toBe(pushedBefore);
     expect(finalGates().slice(gatesBefore).at(-1)?.ok).toBe(false);
+    const reason = store.load(id).reason;
+    expectNamesTimeout(reason, "check");
+    const evidence = /evidence\/[\w.-]+\.txt/.exec(reason ?? "")?.[0];
+    expect(evidence, reason).toBeDefined();
+    expect(existsSync(join(store.dir(id), evidence!))).toBe(true);
   }, TIMEOUT);
 });
 

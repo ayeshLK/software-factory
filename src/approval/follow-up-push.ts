@@ -24,7 +24,7 @@ import type { Run, Workspace } from "../schemas/run.js";
 import type { EventLog } from "../trace/log.js";
 import { runFiles } from "../trace/paths.js";
 import { checkPlanImmutable } from "../verify/approval.js";
-import { runCommands } from "../verify/commands.js";
+import { runCommands, timedOutText } from "../verify/commands.js";
 import { failureFeedback } from "../verify/evaluate.js";
 import { checkFinalTraceability } from "../verify/traceability.js";
 import { changedTests, PullRequestReadError } from "../workspace/ship.js";
@@ -169,7 +169,7 @@ export async function pushFollowUp(
     log.append({ type: "gate", gate: "final-traceability", ok: trace.ok });
     if (await fetchFollowUpHead(ws, signal) !== remote) continue;
     if (!green.ok || !trace.ok) {
-      const commands = evidenceRef ? [`${failing.join("; ")} (details in ${evidenceRef})`] : [];
+      const commands = evidenceRef ? [`${results.filter((r) => !r.ok).map((r) => r.timedOut ? timedOutText(r) : r.name).join("; ")} (details in ${evidenceRef})`] : [];
       return wait(`final checks failed: ${[...commands, ...trace.problems].join("; ")}`);
     }
 
