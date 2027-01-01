@@ -11,13 +11,25 @@ The watcher works on one run at a time. Press Ctrl-C to stop it. Starting it aga
 
 ## What a round does
 
-The watcher checks GitHub for unhandled review comments, review summaries, conversation comments, and conflicts with the base branch. It skips resolved threads and the factory's own replies. It waits until the newest eligible unhandled comment has settled before taking up comments. A check with no eligible work uses no agent calls.
+The watcher checks GitHub for unhandled review comments, review summaries, conversation comments, and conflicts with the base branch. It skips resolved threads, the factory's own replies, and [comments that may hide text](#comments-that-may-hide-text). It waits until the newest eligible unhandled comment has settled before taking up comments. A check with no eligible work uses no agent calls.
 
 A round reuses the run's worktree, branch, approved plan, and pinned verification commands, with a fresh call and time budget. It brings in commits others pushed to the pull request and pauses for a person if the remote branch was rewritten or the new commits change the approved plan. If GitHub reports conflicts with the base, the factory merges the base into the run's branch, with the coder resolving source conflicts and the reviewer resolving test conflicts. Conflicts in the approved plan are left for a person.
 
 A read-only reviewer filters cleaned comments into fixes, declines, requests for a person, and comments requiring no action. The coder, the tester and the reviewer receive only short restatements of accepted requests. The tester writes failing tests first for behavior changes and handles requests to edit existing tests. The factory runs the pinned checks, requires a passing review for changes, and records the round's risk before pushing to the same branch. It uses fixed text to reply to comments it fixes, declines, or leaves for a person.
 
 The run returns to `done` when the round ends. The factory never force-pushes, merges the pull request, or closes it.
+
+## Comments that may hide text
+
+Before an agent sees a comment, the factory removes invisible characters and closed HTML comments. A `<!--` that is still there has no closing `-->`. In an ordinary sentence it is kept as typed. The factory skips the whole comment, so that no agent sees any of it, when the `<!--` may hide text:
+
+- only spaces, tabs, or quote, list, task-box or footnote markers come before it on its line;
+- a closed HTML comment ended earlier on its line; or
+- its line, or an earlier one, starts with an HTML tag. A link such as `<https://example.com>` at the start of a line counts too.
+
+Once a skipped comment is older than `settleMinutes`, the watcher prints one warning with its author and link, and `status` lists the link as a suspicious comment. Neither shows the comment's text, and the factory does not reply to it. Comments from people whose comments are not accepted are not reported.
+
+To see the hidden text, open the link on GitHub and choose **Edit** in the comment's `...` menu, which shows the raw Markdown. Close the editor without saving. Without permission to edit, read the `body` of the comment from GitHub's REST API. If the request is genuine, post it again as a new comment without the unclosed `<!--`.
 
 ## When a round needs you
 
@@ -45,4 +57,4 @@ Set `followUp` in `~/.software-factory/config.json` or the repository's `.softwa
 
 ## Risk from pull request comments
 
-By default only people with write access and GitHub App bots are considered; comments from others are ignored without a reply. With `everyone`, anyone who can comment can cause agent calls. The factory strips hidden content, limits the text sent to the filter, and restricts later agents to restated requests. The filter is still a model, so an untrusted comment can influence code that runs during verification before final review. The factory provides no sandbox of its own for agents or verification commands. The default, `trusted`, reduces exposure by limiting eligible commenters. Those accounts can still post harmful content. [Security policy](../SECURITY.md)
+By default only people with write access and GitHub App bots are considered; comments from others are ignored without a reply. With `everyone`, anyone who can comment can cause agent calls. The factory removes closed HTML comments and invisible characters, skips comments that may hide text, limits the text sent to the filter, and restricts later agents to restated requests. The filter is still a model, so an untrusted comment can influence code that runs during verification before final review. The factory provides no sandbox of its own for agents or verification commands. The default, `trusted`, reduces exposure by limiting eligible commenters. Those accounts can still post harmful content. [Security policy](../SECURITY.md)

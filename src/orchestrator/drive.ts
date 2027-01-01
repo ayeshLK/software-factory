@@ -57,7 +57,7 @@ import { removeTree } from "../workspace/export.js";
 import { refuseStagedIgnored, saveFailure, saveSnapshot, type Snapshot } from "../workspace/snapshot.js";
 import { resumeInWorkspace } from "../workspace/resume.js";
 import { needsSetup, runSetup } from "../workspace/setup.js";
-import { PullRequestReadError, type PullRequestClient } from "../workspace/ship.js";
+import { PullRequestReadError, type PullRequestClient, type PullRequestComment } from "../workspace/ship.js";
 
 export interface DriveDeps {
   /** The repository root the run works on. Configuration and project prompts are read from here, never from the run's branch. */
@@ -200,14 +200,34 @@ export async function checkWatchedRun(deps: DriveDeps, runId: string): Promise<"
 
     const log = new EventLog(runFiles(store, runId).events, runId, { factory: FACTORY_VERSION }, clock);
     if (facts?.state === "open") {
+      const skipped: Pick<PullRequestComment, "id" | "author" | "url" | "createdAt">[] = [];
       const comments = await selectComments(facts, {
         handled: run.followUp?.handled ?? [],
         self: facts.viewerLogin ?? "",
         accept: followUp.comments,
         permission: (login) => prClient.permission(url, login, repo),
+        onSkipped: (comment) => skipped.push(comment),
       });
       const now = clock();
       const cutoff = now.getTime() - followUp.settleMinutes * 60_000;
+      const reported = skipped.filter(({ createdAt }) => Date.parse(createdAt) <= cutoff);
+      if (reported.length) {
+        // Saved before any warning or round. Saving moves updatedAt, so the idle time up to now is counted here.
+        run = store.save({
+          ...run,
+          waitedMs: run.waitedMs + Math.max(0, now.getTime() - Date.parse(run.updatedAt)),
+          followUp: {
+            ...run.followUp,
+            rounds: run.followUp?.rounds ?? 0,
+            handled: [...(run.followUp?.handled ?? []), ...reported.map(({ id }) => id)],
+            open: [...(run.followUp?.open ?? []), ...reported.map(({ id, url }) => ({ commentId: id, url, suspicious: true as const }))],
+          },
+        });
+        for (const { author: { login }, url } of reported) {
+          deps.out?.(`warning: skipped a comment by ${login ? `@${login}` : "an unknown account"}: it may contain hidden text`);
+          deps.out?.(`  ${url}`);
+        }
+      }
       const settled = comments.every(({ createdAt }) => Date.parse(createdAt) <= cutoff);
       const commentIds = settled ? comments.slice(0, 20).map(({ id }) => id) : [];
       if (!commentIds.length && facts.mergeable !== "conflicting") return "keep";
