@@ -121,7 +121,7 @@ describe("a timed-out agent step is asked to stop first", () => {
       // The command exits only once the child has recorded its own SIGTERM, however long a loaded machine takes. If
       // the child is never asked, the command stays until the grace period ends.
       `trap 'touch "$TERM_FILE"; while [ ! -e "$CHILD_TERM_FILE" ]; do sleep 0.1; done; exit 0' TERM`,
-      `(trap 'touch "$CHILD_TERM_FILE"' TERM; touch "$READY_FILE"; while :; do sleep 1; done) </dev/null >/dev/null 2>&1 &`,
+      `(trap 'touch "$CHILD_TERM_FILE"' TERM; : > "$READY_FILE"; while :; do sleep 1; done) </dev/null >/dev/null 2>&1 &`,
       `echo $! > "$PID_FILE"`,
       `wait`,
     ].join("\n");
