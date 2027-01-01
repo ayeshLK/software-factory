@@ -911,7 +911,10 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     // Taken from the tester's own result, so that accepted tests are saved however the coder's step ended.
     if (t.status === "fulfilled" && t.value.ok) current.accepted = t.value.accepted;
 
-    if (signal?.aborted || t.status === "rejected" || c.status === "rejected") {
+    // A tester that gave up cancels the coder. A coder that had not started its step then fails with that cancel, which
+    // must not replace the tester's result.
+    const cancelled = c.status === "rejected" && ctl.signal.aborted && c.reason === ctl.signal.reason;
+    if (signal?.aborted || t.status === "rejected" || (c.status === "rejected" && !cancelled)) {
       await abandonBuild();
       signal?.throwIfAborted();
       // A side that stops the run aborts the other, whose abort error must not replace the stop.
