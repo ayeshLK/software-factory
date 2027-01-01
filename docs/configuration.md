@@ -173,6 +173,10 @@ software-factory approve <run> --fault both                       # the tester f
 software-factory approve <run>                                    # start the task again from its last commit
 ```
 
+A follow-up round whose accepted requests are all about tests has no coder. There `--fault code` is refused, `--fault both` acts as `test`, and the stop message and `status <run>` offer `--fault test|both`.
+
+If you answer `test` or `both` and the tester cannot be kept from the implementation, the run stops again without running it. The review's requested tests and your note are kept across this stop, and a new note replaces the earlier one. A kept note goes to the coder only if the answer it came with was `code` or `both`.
+
 If the run's worktree changed while it waited, `--fault` is refused. The reviewer's reasons are in the run's evidence folder, and `report --all` counts judgements and how often you overruled them. Each failed check costs one extra reviewer call. A merge of the base branch is not judged.
 
 #### A conflict with the design

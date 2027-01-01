@@ -556,22 +556,40 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     return stopKeepingWork(`${why}: ${requests.map((r) => r.assert).join("; ")}`, "unsure", comments, "", attempt, requests);
   }
 
+  /**
+   * Stop again because the tester a person asked for cannot be kept from the implementation. What the run stopped with
+   * is saved as it was, the person's note beside it, so that the next answer can give each to its own role.
+   */
+  function stopForPersonsTests(attempt: number): Promise<never> {
+    const asked = (pendingRequests ?? []).map((r) => r.assert).join("; ");
+    // The note comes before the requests, which may be cut.
+    const why = [
+      "the tester cannot be kept from the implementation: make read isolation available before answering with --fault test or both, or commit the tests yourself and approve without --fault",
+      ...(personNote ? ["Your note is kept"] : []),
+      asked ? `The requested tests: ${asked}` : "The tests cannot be corrected until then",
+    ].join(". ");
+    // "unsure": the person's first answer was already counted against the judge.
+    return stopKeepingWork(why, "unsure", lastJudged.failure, lastJudged.note, attempt, pendingRequests, personNote);
+  }
+
   // ── Judged failures: the reviewer says who is at fault; anything but the code goes to a person ──
   /** Set when the run stops and a person may let the task carry on with what it built. */
   let keepWork = false;
   /** Set while tests blamed by a person or the judge are being corrected. */
   let fixing: { by: "person" | "judge"; note: string; faults: readonly TestFault[] } | undefined;
   let lastJudged: { fault: Fault; failure: string; note: string } = { fault: "test", failure: "", note: "" };
+  /** The latest note of the person whose answer is being taken up. */
+  let personNote: SavedTask["person"];
   /** The judge has one tester round per task, apart from the reviewer's. */
   let judgeRoundUsed = false;
   /** Tests a review asked for that are still not written, carried from one stop to the next. */
   let pendingRequests: TestRequest[] | undefined;
 
   /** Save what is needed to carry on with the uncommitted work after a stop. Nothing is saved without a place for it. */
-  async function saveWork(run: Run, kind: "judgement" | "conflict", failure: string, note: string, requests: readonly TestRequest[] | undefined, rest?: SavedTask["rest"]): Promise<{ file: string; tree: string } | undefined> {
+  async function saveWork(run: Run, kind: "judgement" | "conflict", failure: string, note: string, requests: readonly TestRequest[] | undefined, rest?: SavedTask["rest"], person?: SavedTask["person"]): Promise<{ file: string; tree: string } | undefined> {
     if (!input.evidenceDir) return undefined;
     const accepted: SavedTask["accepted"] = [...acceptedTests()].map(([p, entry]) => [p, entry && { bytes: entry.bytes.toString("base64"), mode: entry.mode }]);
-    const state: SavedTask = { startCommit, targeted: [...targeted], acceptance: [...acceptance], accepted, taskStart: [...taskStart], testsReturned, judgeRoundUsed, parallelBuilt, failure, note, ...(requests ? { requests: [...requests] } : {}), ...(rest ? { rest } : {}), ...(lastCoder ? { coder: "text" in lastCoder ? coderReference(coderReportId(run), lastCoder, input.redaction) : lastCoder } : {}) };
+    const state: SavedTask = { startCommit, targeted: [...targeted], acceptance: [...acceptance], accepted, taskStart: [...taskStart], testsReturned, judgeRoundUsed, parallelBuilt, failure, note, ...(requests ? { requests: [...requests] } : {}), ...(rest ? { rest } : {}), ...(person ? { person } : {}), ...(lastCoder ? { coder: "text" in lastCoder ? coderReference(coderReportId(run), lastCoder, input.redaction) : lastCoder } : {}) };
     // Beside the evidence, not in it: this holds whole test files, which exports and archives must not copy.
     const dir = join(input.evidenceDir, "..", "state");
     mkdirSync(dir, { recursive: true });
@@ -605,12 +623,12 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
   }
 
   /** Stop for a person, keeping the uncommitted work and what is needed to carry on with it. */
-  async function stopKeepingWork(why: string, fault: Fault, failure: string, note: string, attempt: number, asked?: readonly TestRequest[]): Promise<never> {
+  async function stopKeepingWork(why: string, fault: Fault, failure: string, note: string, attempt: number, asked?: readonly TestRequest[], person?: SavedTask["person"]): Promise<never> {
     const requests = asked ?? pendingRequests;
     const run = store.load(runId);
     // The explanation is cut, never the commands after it.
-    const reason = `task ${id}: ${why.length > 500 ? `${why.slice(0, 500)}...` : why}. Say who is at fault with \`approve ${runId} --fault code|test|both [--note "..."]\`, or \`approve ${runId}\` to start the task again`;
-    const kept = await saveWork(run, "judgement", failure, note, requests);
+    const reason = `task ${id}: ${why.length > 500 ? `${why.slice(0, 500)}...` : why}. Say who is at fault with \`approve ${runId} --fault ${item.skipCoder ? "test|both" : "code|test|both"} [--note "..."]\`, or \`approve ${runId}\` to start the task again`;
+    const kept = await saveWork(run, "judgement", failure, note, requests, undefined, person);
     store.save({ ...transition(run, "awaiting_human", clock(), { reason, resumeTo: "building" }), ...(kept ? { judgement: { taskId: id, ...kept, fault } } : {}) });
     log.append({ type: "escalated", ok: false, taskId: id, attempt, parent: lastFailureSeq, data: { reason: "a person must say who is at fault" } });
     throw new StopRun(reason);
@@ -946,20 +964,19 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     pendingRequests = saved.requests;
     // The judgement that stopped the run stays the one a later stop and answer are compared with.
     lastJudged = { fault: waiting.fault, failure: saved.failure, note: saved.note };
-    const note = waiting.note?.trim() ?? "";
+    // A new note replaces the one kept from an earlier answer, and its own answer decides who it is for.
+    const given = waiting.note?.trim();
+    personNote = given ? { note: given, coder: waiting.answer !== "test" } : saved.person;
+    const note = personNote?.note ?? "";
     if (waiting.answer !== "test") {
-      codeFeedback = [saved.failure, note || saved.note ? `WHAT TO FIX:\n${note || saved.note}` : ""].filter(Boolean).join("\n\n");
+      const toFix = (personNote?.coder ? note : "") || saved.note;
+      codeFeedback = [saved.failure, toFix ? `WHAT TO FIX:\n${toFix}` : ""].filter(Boolean).join("\n\n");
     }
     if (waiting.answer !== "code") {
       // Where the run stopped over tests a review asked for, "the tests" includes those.
       const asked = (saved.requests ?? []).map((r) => `- for ${r.for}: ${r.assert}`).join("\n");
       fixing = { by: "person", note: [note, asked ? `The review asked for:\n${asked}` : ""].filter(Boolean).join("\n\n"), faults: [] };
       testRequest = [{ for: "a person's answer", assert: note }];
-    } else if (item.skipCoder) {
-      // A round of test requests alone has no coder: what the person says goes to the tester step it does have.
-      needsTests = true;
-      testFeedback = note || codeFeedback;
-      pendingRequests = undefined;
     }
   }
   if (initialRun.judgement?.taskId === id && initialRun.judgement.answer) store.save({ ...store.load(runId), judgement: undefined });
@@ -1038,7 +1055,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
       }
       if (testRequest) {
         const byPerson = fixing?.by === "person";
-        if (fixing?.by === "person" && !(await tester.adapter.canDenyRead?.())) await stopForTests("the tester cannot be kept from the implementation: make read isolation available before answering with --fault test or both, or commit the tests yourself and approve without --fault. The tests", testRequest, codeFeedback ?? "", attempt);
+        if (fixing?.by === "person" && !(await tester.adapter.canDenyRead?.())) await stopForPersonsTests(attempt);
         if (!(await addRequestedTests(attempt))) continue;
         testRequest = undefined;
         testsOnly = codeFeedback === undefined;

@@ -155,3 +155,14 @@ export function loadTriage(store: RunStore, runId: string): (Decision & { url: s
 export function loadFollowUpRequests(store: RunStore, runId: string): FollowUpRequest[] {
   return loadTriage(store, runId).flatMap((entry) => entry.decision === "fix" ? [{ kind: entry.kind, request: entry.request }] : []);
 }
+
+/** Whether the run is in a follow-up round of test requests alone, which has no coder to be at fault. */
+export function roundHasNoCoder(store: RunStore, run: Run): boolean {
+  if (!run.followUp?.active) return false;
+  try {
+    const requests = loadFollowUpRequests(store, run.id);
+    return requests.length > 0 && requests.every(({ kind }) => kind === "test");
+  } catch {
+    return false; // `status` must not fail over requests it cannot read
+  }
+}
