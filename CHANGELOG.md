@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.17.0](https://github.com/ayeshLK/software-factory/compare/v0.16.0...v0.17.0) (2027-01-02)
+
+
+### Features
+
+* **control-plane:** add shortcuts for runs that need attention ([#143](https://github.com/ayeshLK/software-factory/issues/143)) ([966cf99](https://github.com/ayeshLK/software-factory/commit/966cf993188229a4d51aee49382e930623a97d57))
+* make command timeouts configurable and retry timed-out checks on approval ([#140](https://github.com/ayeshLK/software-factory/issues/140)) ([ca56ef3](https://github.com/ayeshLK/software-factory/commit/ca56ef3c5fff2c500d2928cf87c783e417e771b0))
+
+
+### Bug Fixes
+
+* **follow-up:** preserve output from failed final checks ([#137](https://github.com/ayeshLK/software-factory/issues/137)) ([d68ecee](https://github.com/ayeshLK/software-factory/commit/d68ecee8bc162ccc181f67d6d6cab144d1455a52))
+
 ## [0.16.0](https://github.com/ayeshLK/software-factory/compare/v0.15.0...v0.16.0) (2027-01-01)
 
 
