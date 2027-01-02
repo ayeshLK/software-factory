@@ -348,7 +348,7 @@ let refreshing;
 // When the last successful run list arrived; unset until this token has loaded one.
 let lastRefreshed;
 let activeDecision;
-// The column of the last activated shortcut, until the filter text changes.
+// The column of the last activated shortcut, while the filter hides every run of it.
 let chosenState;
 let filterNotice;
 const expandedItems = new Set();
@@ -593,7 +593,7 @@ function hiddenNotice(state, hidden) {
       document.querySelector("#heading-" + state).focus({ preventScroll: true });
     });
     item.append(text, button);
-    filterNotice = { state, item, text };
+    filterNotice = { state, item, text, button };
   }
   announce(filterNotice.text, "Runs hidden by the filter: " + hidden + ".");
   return filterNotice.item;
@@ -621,6 +621,7 @@ function renderBoard() {
   }
   const focused = document.activeElement;
   const focusedRun = focused?.closest(".card")?.dataset.runId;
+  const noticeState = filterNotice && focused === filterNotice.button ? filterNotice.state : undefined;
   let visible = 0;
   const nextCards = new Map();
   for (const { key } of COLUMNS) {
@@ -640,8 +641,10 @@ function renderBoard() {
       nextCards.set(run.id, { item, data });
       return item;
     });
-    if (key === chosenState && items.length === 0 && allGroups[key].length > 0) {
-      items.push(hiddenNotice(key, allGroups[key].length));
+    if (key === chosenState) {
+      // A column with no runs, or one that shows a run, ends the selection; only a shortcut starts it again.
+      if (items.length === 0 && allGroups[key].length > 0) items.push(hiddenNotice(key, allGroups[key].length));
+      else chosenState = undefined;
     }
     if (items.length !== list.children.length || items.some((item, index) => item !== list.children[index])) {
       list.replaceChildren(...items);
@@ -655,6 +658,10 @@ function renderBoard() {
   }
   const filtered = Boolean(filter.value.trim()) && runs.length > 0;
   clearFilter.hidden = !filtered || visible > 0;
+  if (noticeState && document.activeElement !== focused) {
+    document.querySelector("#heading-" + noticeState).focus({ preventScroll: true });
+  }
+  if (focused === clearFilter && clearFilter.hidden) filter.focus({ preventScroll: true });
   // Before a list has loaded, the page cannot know whether there are runs.
   if (!lastRefreshed) return;
   if (filtered) {
@@ -882,10 +889,13 @@ async function refreshBoard() {
     const reported = api("/api/report").catch(() => null);
     const list = await listed;
     if (token !== currentToken) return;
+    const drivingBefore = runs.find(({ id }) => id === openId)?.driving;
     runs = list;
     lastRefreshed = new Date();
     announce(refreshWarning, "");
     renderBoard();
+    // The panel's guidance follows the run list, so it must not wait for the report either.
+    if (runs.find(({ id }) => id === openId)?.driving !== drivingBefore) loadDetails();
     const report = await reported;
     if (token !== currentToken) return;
     const figures = summary(runs, report);
