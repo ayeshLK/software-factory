@@ -35,12 +35,16 @@ function column(state: string, name: string, subtitle: string, icon: string): st
   return `<section class="column" data-state="${state}" aria-labelledby="heading-${state}">
     <header class="column-heading">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"/></svg>
-      <h2 id="heading-${state}">${name}</h2>
+      <h2 id="heading-${state}" tabindex="-1">${name}</h2>
       <span class="count" aria-label="0 runs">0</span>
       <p>${subtitle}</p>
     </header>
     <ul class="cards"></ul>
   </section>`;
+}
+
+function shortcut(state: string, name: string): string {
+  return `<button type="button" id="shortcut-${state}">${name} <span id="shortcut-count-${state}">n/a</span></button>`;
 }
 
 export const dashboardPage = `<!doctype html>
@@ -102,12 +106,12 @@ export const dashboardPage = `<!doctype html>
       display: flex; flex-wrap: wrap; align-items: center; gap: 1rem;
       padding: .75rem clamp(1rem, 4vw, 2.5rem); border-bottom: 1px solid var(--border);
     }
-    .summary { display: flex; flex-wrap: wrap; gap: .75rem; }
+    .summary, .shortcuts { display: flex; flex-wrap: wrap; gap: .75rem; }
     .summary > div { padding: .65rem .85rem; background: var(--surface); border: 1px solid var(--border); border-radius: .6rem; }
     .summary dt, .metadata dt, .muted { color: var(--muted); font-size: .85rem; }
     .summary dd { font-size: 1.25rem; font-weight: 650; font-variant-numeric: tabular-nums; }
     .filter { display: grid; gap: .3rem; flex: 1 1 14rem; max-width: 24rem; font-size: .875rem; }
-    .filter input, .action { padding: .35rem .65rem; background: var(--card); border: 1px solid var(--border); border-radius: .4rem; }
+    .filter input, #clear-filter, .shortcuts button, .filter-notice button, .action { padding: .35rem .65rem; background: var(--card); border: 1px solid var(--border); border-radius: .4rem; }
     .status { padding: 0 clamp(1rem, 4vw, 2.5rem); }
     .status:not(:empty) { padding-top: .75rem; }
     #refresh-warning { color: var(--attention); overflow-wrap: anywhere; }
@@ -124,6 +128,7 @@ export const dashboardPage = `<!doctype html>
       align-items: center; gap: .35rem .5rem; padding: .85rem; overflow-wrap: anywhere;
       border-radius: .7rem .7rem 0 0; background: var(--surface); border-bottom: 1px solid var(--border);
     }
+    .column-heading h2:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
     .column-heading svg { color: var(--accent); }
     .column-heading p { flex-basis: 100%; color: var(--muted); font-size: .8rem; }
     .column[data-state="awaiting_human"], .column[data-state="awaiting_human"] .column-heading {
@@ -139,6 +144,7 @@ export const dashboardPage = `<!doctype html>
     .count { margin-inline-start: auto; }
     .cards, .detail-list { list-style: none; margin: 0; padding: 0; }
     .cards { padding: .6rem; display: grid; gap: .65rem; }
+    .filter-notice { display: grid; justify-items: start; gap: .5rem; overflow-wrap: anywhere; }
     .card {
       display: grid; gap: .5rem; overflow-wrap: anywhere; cursor: pointer;
       background: var(--card); border: 1px solid var(--border); border-radius: .55rem; padding: .8rem;
@@ -237,13 +243,18 @@ export const dashboardPage = `<!doctype html>
       <h1>Software Factory Runs</h1>
       <dl class="summary" aria-label="Run summary">
         <div><dt>Runs</dt><dd id="summary-runs">n/a</dd></div>
-        <div><dt>Waiting for a person</dt><dd id="summary-waiting">n/a</dd></div>
         <div><dt>First-pass rate</dt><dd id="summary-firstPassRate">n/a</dd></div>
         <div><dt>Total reported cost</dt><dd id="summary-cost">n/a</dd></div>
       </dl>
+      <div class="shortcuts" role="group" aria-label="Waiting work">
+        ${shortcut("awaiting_plan_approval", "Plan approval")}
+        ${shortcut("awaiting_human", "Needs you")}
+        ${shortcut("failed", "Failed")}
+      </div>
       <label class="filter" for="filter">Filter by keyword
         <input id="filter" type="search" placeholder="Search runs">
       </label>
+      <button type="button" id="clear-filter" hidden>Clear filter</button>
     </header>
     <p id="status" class="status muted" role="status">Loading runs…</p>
     <p id="refresh-warning" class="status" role="alert"></p>
@@ -294,6 +305,7 @@ const dashboard = document.querySelector("#dashboard");
 const status = document.querySelector("#status");
 const refreshWarning = document.querySelector("#refresh-warning");
 const filter = document.querySelector("#filter");
+const clearFilter = document.querySelector("#clear-filter");
 const board = document.querySelector("#board");
 const panel = document.querySelector('#details[aria-modal="true"]');
 const backdrop = document.querySelector("#backdrop");
@@ -314,6 +326,7 @@ const decisionReason = document.querySelector("#decision-reason");
 const decisionError = document.querySelector("#decision-error");
 const decisionConfirm = document.querySelector("#decision-confirm");
 const decisionCancel = document.querySelector("#decision-cancel");
+const SHORTCUT_STATES = ["awaiting_plan_approval", "awaiting_human", "failed"];
 const detailControls = "button, a[href], input[type=button], [tabindex='0']";
 const eventMarkers = new Map(Object.entries({
   gate: "M12 3l8 3v5c0 5-3 8-8 10-5-2-8-5-8-10V6z",
@@ -331,10 +344,15 @@ let cards = new Map();
 let detailRequest = 0;
 let loadingDetails = false;
 let detailScrollTop = 0;
+// The detail and events the panel was last filled from.
+let filled;
 let refreshing;
 // When the last successful run list arrived; unset until this token has loaded one.
 let lastRefreshed;
 let activeDecision;
+// The column of the last activated shortcut, while the filter hides every run of it.
+let chosenState;
+let filterNotice;
 const expandedItems = new Set();
 
 async function api(path, options) {
@@ -566,10 +584,46 @@ function card(run) {
   return item;
 }
 
+function hiddenNotice(state, hidden) {
+  if (filterNotice?.state !== state) {
+    const item = element("li", "", "filter-notice");
+    const text = element("p");
+    const button = element("button", "Clear filter");
+    button.type = "button";
+    button.addEventListener("click", () => {
+      changeFilter("");
+      document.querySelector("#heading-" + state).focus({ preventScroll: true });
+    });
+    item.append(text, button);
+    filterNotice = { state, item, text, button };
+  }
+  announce(filterNotice.text, "Runs hidden by the filter: " + hidden + ".");
+  return filterNotice.item;
+}
+
+function changeFilter(value) {
+  filter.value = value;
+  chosenState = undefined;
+  renderBoard();
+}
+
+function showColumn(state) {
+  chosenState = state;
+  renderBoard();
+  board.querySelector('[data-state="' + state + '"]').scrollIntoView({ block: "start", inline: "start" });
+  document.querySelector("#heading-" + state).focus({ preventScroll: true });
+}
+
 function renderBoard() {
   const groups = groupRuns(runs.filter((run) => matchesFilter(run, filter.value)));
+  const allGroups = groupRuns(runs);
+  for (const state of SHORTCUT_STATES) {
+    // Before a list has loaded, a count of 0 would claim that nothing waits.
+    announce(document.querySelector("#shortcut-count-" + state), lastRefreshed ? String(allGroups[state].length) : "n/a");
+  }
   const focused = document.activeElement;
   const focusedRun = focused?.closest(".card")?.dataset.runId;
+  const noticeState = filterNotice && focused === filterNotice.button ? filterNotice.state : undefined;
   let visible = 0;
   const nextCards = new Map();
   for (const { key } of COLUMNS) {
@@ -589,6 +643,11 @@ function renderBoard() {
       nextCards.set(run.id, { item, data });
       return item;
     });
+    if (key === chosenState) {
+      // A column with no runs, or one that shows a run, ends the selection; only a shortcut starts it again.
+      if (items.length === 0 && allGroups[key].length > 0) items.push(hiddenNotice(key, allGroups[key].length));
+      else chosenState = undefined;
+    }
     if (items.length !== list.children.length || items.some((item, index) => item !== list.children[index])) {
       list.replaceChildren(...items);
     }
@@ -599,11 +658,20 @@ function renderBoard() {
     const target = focused.isConnected ? focused : replacement ?? filter;
     target.focus({ preventScroll: true });
   }
+  const filtered = Boolean(filter.value.trim()) && runs.length > 0;
+  clearFilter.hidden = !filtered || visible > 0;
+  if (noticeState && document.activeElement !== focused) {
+    document.querySelector("#heading-" + noticeState).focus({ preventScroll: true });
+  }
+  if (focused === clearFilter && clearFilter.hidden) filter.focus({ preventScroll: true });
   // Before a list has loaded, the page cannot know whether there are runs.
   if (!lastRefreshed) return;
-  announce(status, visible === 0
-    ? (runs.length === 0 ? "No runs yet." : "No runs match the filter.")
-    : visible + (visible === 1 ? " run shown." : " runs shown."));
+  if (filtered) {
+    announce(status, (visible === 0 ? "No runs match the filter. " : "")
+      + "Showing " + visible + " of " + runs.length + " runs.");
+  } else {
+    announce(status, runs.length === 0 ? "No runs yet." : visible + (visible === 1 ? " run shown." : " runs shown."));
+  }
 }
 
 function section(title, ...content) {
@@ -666,6 +734,7 @@ function itemRow(task, run, trace) {
 }
 
 function fillDetails(run, trace) {
+  filled = { run, trace };
   if (!detailContent.hidden) detailScrollTop = scrollArea.scrollTop;
   const focused = document.activeElement;
   const state = columnFor(run.state)?.name ?? run.state;
@@ -676,7 +745,18 @@ function fillDetails(run, trace) {
   const items = run.tasks.map((task) => itemRow(task, run, trace));
   const tasks = element("ul", "", "detail-list work-items");
   tasks.append(...items.map(({ row }) => row));
-  detailMain.replaceChildren(identity, section("Request", element("p", run.idea || "—", "full-text")));
+  // The run detail does not say whether the run is driven; the run list does.
+  const summary = runs.find(({ id }) => id === run.id);
+  const guidance = [];
+  if (run.state === "awaiting_plan_approval" && summary) {
+    const planCommands = planApprovalCommands({ ...run, driving: summary.driving });
+    if (planCommands.resume) {
+      guidance.push(element("p", "Answer the plan approval in a terminal.", "muted"), commands(planCommands));
+    } else {
+      guidance.push(element("p", "Answer the plan approval in the terminal that runs it.", "muted"));
+    }
+  }
+  detailMain.replaceChildren(identity, ...guidance, section("Request", element("p", run.idea || "—", "full-text")));
   if (run.reason) detailMain.append(section("Reason", element("p", run.reason, "full-text")));
   if (run.coderReport) {
     const { label, text, cut } = run.coderReport;
@@ -686,13 +766,18 @@ function fillDetails(run, trace) {
     detailMain.append(block);
   }
   if (run.state === "awaiting_human") {
-    const summary = runs.find(({ id }) => id === run.id);
-    const controls = section("Decision commands", commands(decisionCommands(run.id)));
+    const controls = section("Decision commands");
+    if (run.resumeTo === "shipping") {
+      controls.append(element("p", "Ship approval is decided with these terminal commands.", "muted"));
+    }
+    controls.append(commands(decisionCommands(run.id)));
     if (summary) controls.append(decisionActions({ ...run, driving: summary.driving }));
     detailMain.append(controls);
   }
   const done = run.tasks.filter((task) => task.status === "done").length;
-  detailMain.append(section("Tasks", progressBar(done, run.tasks.length), tasks));
+  detailMain.append(run.tasks.length
+    ? section("Tasks", progressBar(done, run.tasks.length), tasks)
+    : section("Tasks", element("p", "No tasks yet", "muted")));
   if (run.state !== "done") {
     const current = currentItem(run, trace);
     const events = visibleEvents(run, trace);
@@ -807,10 +892,19 @@ async function refreshBoard() {
     const reported = api("/api/report").catch(() => null);
     const list = await listed;
     if (token !== currentToken) return;
+    const drivingBefore = runs.find(({ id }) => id === openId)?.driving;
     runs = list;
     lastRefreshed = new Date();
     announce(refreshWarning, "");
     renderBoard();
+    // The panel's guidance follows the run list, so it must not wait for the report either.
+    if (runs.find(({ id }) => id === openId)?.driving !== drivingBefore) {
+      // Nor for the detail: a failed or slow request must not leave a stale resume command on screen.
+      if (!detailContent.hidden && filled.run.id === openId && filled.run.state === "awaiting_plan_approval") {
+        fillDetails(filled.run, filled.trace);
+      }
+      loadDetails();
+    }
     const report = await reported;
     if (token !== currentToken) return;
     const figures = summary(runs, report);
@@ -834,7 +928,14 @@ decisionCancel.addEventListener("click", () => decisionDialog.close());
 decisionDialog.addEventListener("cancel", (event) => {
   if (decisionCancel.disabled) event.preventDefault();
 });
-filter.addEventListener("input", renderBoard);
+filter.addEventListener("input", () => changeFilter(filter.value));
+clearFilter.addEventListener("click", () => {
+  changeFilter("");
+  filter.focus();
+});
+for (const state of SHORTCUT_STATES) {
+  document.querySelector("#shortcut-" + state).addEventListener("click", () => showColumn(state));
+}
 closeButton.addEventListener("click", () => showRun(null));
 backdrop.addEventListener("click", () => showRun(null));
 document.addEventListener("keydown", (event) => {

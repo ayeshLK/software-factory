@@ -39,6 +39,9 @@ export function node(tag = "div"): any {
       toggle: (name: string, on: boolean) => (on ? classes.add(name) : classes.delete(name)),
       contains: (name: string) => classes.has(name),
     },
+    /** The options of every call to scrollIntoView, in order: a stand-in has no layout to scroll. */
+    scrolls: [] as any[],
+    scrollIntoView(options?: unknown) { this.scrolls.push(options); },
     append(...items: any[]) { this.children.push(...items); },
     replaceChildren(...items: any[]) { this.children = items; },
     setAttribute(name: string, value: string) { attributes[name] = value; },
@@ -53,6 +56,8 @@ export function node(tag = "div"): any {
     },
     querySelectorAll: () => [],
     contains: () => false,
+    // The script asks the focused element for an ancestor; a stand-in has none that matches.
+    closest: () => null,
     focus() {},
   };
 }
@@ -69,12 +74,19 @@ export const settle = () => new Promise((resolve) => setImmediate(resolve));
 /** A document whose elements are made on first use and kept, so a test can read every one the script filled. */
 export function page() {
   const elements = new Map<string, any>();
+  // As in a browser, focusing an element makes it the document's active element.
+  const make = (tag?: string) => {
+    const element = node(tag);
+    element.focus = () => { context.document.activeElement = element; };
+    return element;
+  };
   const find = (selector: string) => {
-    if (!elements.has(selector)) elements.set(selector, node());
+    if (!elements.has(selector)) elements.set(selector, make());
     return elements.get(selector);
   };
   const context: any = {
-    document: { querySelector: find, createElement: node, createElementNS: (_: string, tag: string) => node(tag), addEventListener() {}, activeElement: null },
+    // A selector for several elements finds none: a stand-in has no tree to search. A token change uses one.
+    document: { querySelector: find, querySelectorAll: () => [], createElement: make,createElementNS: (_: string, tag: string) => make(tag), addEventListener() {}, activeElement: null },
     location: { hash: "", pathname: "/", search: "" },
     history: { replaceState() {} },
     window: { addEventListener() {} },
@@ -92,6 +104,8 @@ export function runDashboard(context: object, after = ""): void {
 export interface ServedBoard {
   runs: any[];
   details?: Record<string, any>;
+  /** What `/api/report` answers; a promise that never settles stands for an unanswered request. */
+  report?: unknown;
 }
 
 /**
@@ -116,10 +130,12 @@ export async function serve(server: ServedBoard, hash = "#token=t") {
   let tick = () => {};
   context.setInterval = (callback: () => void) => { tick = callback; };
   context.location.hash = hash;
+  const windowListeners: Record<string, () => void> = {};
+  context.window.addEventListener = (type: string, listener: () => void) => { windowListeners[type] = listener; };
   context.window.fetch = async (path: string) => {
     const [, , , id, events] = path.split("/");
     const body = path === "/api/runs" ? server.runs
-      : path === "/api/report" ? {}
+      : path === "/api/report" ? server.report ?? {}
       : events ? []
       : server.details?.[id!];
     return { ok: body !== undefined, status: body === undefined ? 404 : 200, json: async () => body };
@@ -135,5 +151,7 @@ export async function serve(server: ServedBoard, hash = "#token=t") {
     /** The cards in the building column, in the order the script shows them. */
     cards: (): any[] => columns.get('[data-state="building"]')?.querySelector(".cards").children ?? [],
     refresh: async () => { tick(); await settle(); },
+    /** Changes the address's fragment, as a person editing it would. */
+    navigate: async (to: string) => { context.location.hash = to; windowListeners.hashchange?.(); await settle(); },
   };
 }

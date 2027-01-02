@@ -189,7 +189,7 @@ describe("refresh warning", () => {
     const written = d.writes.length;
 
     await d.type("login");
-    expect(d.status()).toBe("1 run shown.");
+    expect(d.status()).toBe("Showing 1 of 1 runs.");
     expect(d.warning()).toBe(shown);
 
     await d.copy();

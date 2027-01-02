@@ -186,7 +186,9 @@ describe("summary strip", () => {
       cost: { total: 0 },
     };
     const s = L.summary([run({ id: "a" })], report);
-    expect(strings(s)).toContain("n/a");
+    expect(s.firstPassRate).toBe("n/a");
+    // The strip has no single figure for runs that wait for a person.
+    expect(s).not.toHaveProperty("waiting");
     expect(JSON.stringify(s)).not.toContain("0%");
   });
 });
