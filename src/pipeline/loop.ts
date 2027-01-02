@@ -628,7 +628,7 @@ export async function runWorkItem(input: WorkItemInput, item: WorkItem): Promise
     // The explanation is cut, never the commands after it. A timeout's is kept whole: it names every command that was late.
     const byFault = `\`approve ${runId} --fault ${item.skipCoder ? "test|both" : "code|test|both"} [--note "..."]\``;
     const answers = timedOut
-      ? `\`approve ${runId}\` runs the checks again; to name a fault instead, use ${byFault}`
+      ? `\`approve ${runId}\` runs the checks again if the worktree is unchanged (changed work is saved aside first); to name a fault instead, use ${byFault}`
       : `Say who is at fault with ${byFault}, or \`approve ${runId}\` to start the task again`;
     const reason = `task ${id}: ${!timedOut && why.length > 500 ? `${why.slice(0, 500)}...` : why}. ${answers}`;
     const kept = await saveWork(run, "judgement", failure, note, requests, undefined, person);

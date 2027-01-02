@@ -104,7 +104,7 @@ export function showRunState(store: RunStore, run: Run, out: (line: string) => v
     const byFault = `\`${program}approve ${run.id} --fault ${roundHasNoCoder(store, run) ? "test|both" : "code|test|both"} [--note "..."]\``;
     const reject = `\`${program}reject ${run.id}\` gives up.`;
     out(run.judgement.timedOut
-      ? `It is waiting for a person, because the checks ran out of time. \`${program}approve ${run.id}\` runs the checks again; ${byFault} names a fault instead; ${reject}`
+      ? `It is waiting for a person, because the checks ran out of time. \`${program}approve ${run.id}\` runs the checks again if the worktree is unchanged (changed work is saved aside first); ${byFault} names a fault instead; ${reject}`
       : `It is waiting for you to say who is at fault: ${byFault}. \`${program}approve ${run.id}\` starts the task again; ${reject}`);
   }
   else if (run.state === "awaiting_human") out(`It is waiting for a person. \`${program}approve ${run.id}\` lets it continue; \`${program}reject ${run.id}\` gives up. \`${program}status ${run.id}\` shows where it stands.`);

@@ -387,6 +387,7 @@ function expectAnswers(shown: string, id: string, faults: string) {
   expect(shown).toContain(`approve ${id}`);
   expect(shown).toMatch(/\bruns? (the )?(checks|verification|verification commands) again/i);
   expect(shown).toContain(`--fault ${faults}`);
+  expect(shown).toMatch(/if the worktree is unchanged/);
   expect(shown).not.toMatch(/start(s|ing)? (the |this )?task(\s+\S+)? (again|over)/i);
 }
 
