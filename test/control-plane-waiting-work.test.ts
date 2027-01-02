@@ -356,12 +356,11 @@ interface Markup { tag: string; attrs: Record<string, string>; parent: Markup | 
 /** The elements of the served markup, each with its attributes and what it holds, text included. */
 function markup(page: string): Markup[] {
   let html = page;
-  // Repeated until nothing changes, so that removing one comment cannot leave another behind.
+  // Repeated until nothing changes, so that one removal cannot leave another comment, style or script behind.
   for (let before = ""; before !== html;) {
     before = html;
-    html = html.replace(/<!--[\s\S]*?-->/g, "");
+    html = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1>/g, "");
   }
-  html = html.replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1>/g, "");
   const root: Markup = { tag: "#root", attrs: {}, parent: null, content: [] };
   const found: Markup[] = [];
   let current = root;
