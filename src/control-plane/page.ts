@@ -107,7 +107,7 @@ export const dashboardPage = `<!doctype html>
     .summary dt, .metadata dt, .muted { color: var(--muted); font-size: .85rem; }
     .summary dd { font-size: 1.25rem; font-weight: 650; font-variant-numeric: tabular-nums; }
     .filter { display: grid; gap: .3rem; flex: 1 1 14rem; max-width: 24rem; font-size: .875rem; }
-    .filter input, .action { padding: .35rem .65rem; background: var(--card); border: 1px solid var(--border); border-radius: .4rem; }
+    .filter input, #clear-filter, .action { padding: .35rem .65rem; background: var(--card); border: 1px solid var(--border); border-radius: .4rem; }
     .status { padding: 0 clamp(1rem, 4vw, 2.5rem); }
     .status:not(:empty) { padding-top: .75rem; }
     #refresh-warning { color: var(--attention); overflow-wrap: anywhere; }
@@ -244,6 +244,7 @@ export const dashboardPage = `<!doctype html>
       <label class="filter" for="filter">Filter by keyword
         <input id="filter" type="search" placeholder="Search runs">
       </label>
+      <button type="button" id="clear-filter" hidden>Clear filter</button>
     </header>
     <p id="status" class="status muted" role="status">Loading runs…</p>
     <p id="refresh-warning" class="status" role="alert"></p>
@@ -294,6 +295,7 @@ const dashboard = document.querySelector("#dashboard");
 const status = document.querySelector("#status");
 const refreshWarning = document.querySelector("#refresh-warning");
 const filter = document.querySelector("#filter");
+const clearFilter = document.querySelector("#clear-filter");
 const board = document.querySelector("#board");
 const panel = document.querySelector('#details[aria-modal="true"]');
 const backdrop = document.querySelector("#backdrop");
@@ -599,11 +601,16 @@ function renderBoard() {
     const target = focused.isConnected ? focused : replacement ?? filter;
     target.focus({ preventScroll: true });
   }
+  const filtered = Boolean(filter.value.trim()) && runs.length > 0;
+  clearFilter.hidden = !filtered || visible > 0;
   // Before a list has loaded, the page cannot know whether there are runs.
   if (!lastRefreshed) return;
-  announce(status, visible === 0
-    ? (runs.length === 0 ? "No runs yet." : "No runs match the filter.")
-    : visible + (visible === 1 ? " run shown." : " runs shown."));
+  if (filtered) {
+    announce(status, (visible === 0 ? "No runs match the filter. " : "")
+      + "Showing " + visible + " of " + runs.length + " runs.");
+  } else {
+    announce(status, runs.length === 0 ? "No runs yet." : visible + (visible === 1 ? " run shown." : " runs shown."));
+  }
 }
 
 function section(title, ...content) {
@@ -835,6 +842,11 @@ decisionDialog.addEventListener("cancel", (event) => {
   if (decisionCancel.disabled) event.preventDefault();
 });
 filter.addEventListener("input", renderBoard);
+clearFilter.addEventListener("click", () => {
+  filter.value = "";
+  renderBoard();
+  filter.focus();
+});
 closeButton.addEventListener("click", () => showRun(null));
 backdrop.addEventListener("click", () => showRun(null));
 document.addEventListener("keydown", (event) => {

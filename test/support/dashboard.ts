@@ -53,6 +53,8 @@ export function node(tag = "div"): any {
     },
     querySelectorAll: () => [],
     contains: () => false,
+    // The script asks the focused element for an ancestor; a stand-in has none that matches.
+    closest: () => null,
     focus() {},
   };
 }
@@ -69,12 +71,18 @@ export const settle = () => new Promise((resolve) => setImmediate(resolve));
 /** A document whose elements are made on first use and kept, so a test can read every one the script filled. */
 export function page() {
   const elements = new Map<string, any>();
+  // As in a browser, focusing an element makes it the document's active element.
+  const make = (tag?: string) => {
+    const element = node(tag);
+    element.focus = () => { context.document.activeElement = element; };
+    return element;
+  };
   const find = (selector: string) => {
-    if (!elements.has(selector)) elements.set(selector, node());
+    if (!elements.has(selector)) elements.set(selector, make());
     return elements.get(selector);
   };
   const context: any = {
-    document: { querySelector: find, createElement: node, createElementNS: (_: string, tag: string) => node(tag), addEventListener() {}, activeElement: null },
+    document: { querySelector: find, createElement: make, createElementNS: (_: string, tag: string) => make(tag), addEventListener() {}, activeElement: null },
     location: { hash: "", pathname: "/", search: "" },
     history: { replaceState() {} },
     window: { addEventListener() {} },
