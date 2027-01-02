@@ -315,7 +315,7 @@ describe("equal column widths", () => {
 
 describe("page layout", () => {
   // scenario: page-layout/header-row
-  it("holds the title, the four figures and the filter in a header laid out as a wrapping row", async () => {
+  it("holds the title, the three figures, the three shortcuts and the filter in a header laid out as a wrapping row", async () => {
     const page = getPage();
     const els = parse(page);
     const header = els.find((el) => el.tag === "header");
@@ -323,16 +323,17 @@ describe("page layout", () => {
     const inHeader = [header!, ...under(header!)];
     expect(inHeader.some((el) => el.tag === "h1")).toBe(true);
     expect(inHeader.some((el) => el.tag === "input" && el.attrs.id === "filter")).toBe(true);
+    for (const state of ["awaiting_plan_approval", "awaiting_human", "failed"]) {
+      expect(inHeader.some((el) => el.tag === "button" && el.attrs.id === `shortcut-${state}`), `shortcut of ${state}`).toBe(true);
+    }
 
-    // The figures are whatever the script fills with the run count (5), the waiting count (2) and the two
-    // figures the report has no data for (n/a). Each of those elements has to be in the header.
-    const runs = [1, 2, 3, 4, 5].map((n) => listed({ id: `run-${n}`, state: n <= 2 ? "awaiting_human" : "building", waiting: n <= 2 }));
+    // The figures are whatever the script fills with the run count (5) and the two figures the report has no data
+    // for (n/a). Each of those elements has to be in the header. The shortcuts' counts are not among the figures.
+    const runs = [1, 2, 3, 4, 5].map((n) => listed({ id: `run-${n}` }));
     const s = await serve({ runs });
-    const filled = [...s.elements].filter(([selector]) => !/^#(detail|decision|board)/.test(selector));
-    const shown = filled.flatMap(([, n]) => all(n)).map((n: any) => n.textContent as string);
-    expect(shown.filter((t) => /\bn\/a\b/.test(t)).length).toBeGreaterThanOrEqual(2);
-    const holders = filled.filter(([, n]) => all(n).some((c: any) => /^(5|2)$|\bn\/a\b/.test(c.textContent))).map(([selector]) => selector);
-    expect(holders.length).toBeGreaterThan(0);
+    const filled = [...s.elements].filter(([selector]) => !/^#(detail|decision|board|shortcut|heading)/.test(selector));
+    const holders = filled.filter(([, n]) => all(n).some((c: any) => /^5$|\bn\/a\b/.test(c.textContent))).map(([selector]) => selector);
+    expect(holders).toHaveLength(3);
     for (const selector of holders) {
       expect(inHeader.some((el) => matches(el, selector)), `${selector} is in the header`).toBe(true);
     }
@@ -351,6 +352,8 @@ describe("page layout", () => {
     const els = parse(page);
     const css = rules(page);
     const board = els.find((el) => el.attrs.id === "board")!;
+    // The height that is left is what the header with its shortcuts does not take.
+    expect(els.some((el) => el.attrs.id === "shortcut-failed"), "the header has its shortcuts").toBe(true);
 
     // Walk up from the board to the element that is as tall as the window; every step takes the remaining height.
     let child = board;

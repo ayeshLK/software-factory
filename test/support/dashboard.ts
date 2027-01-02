@@ -39,6 +39,9 @@ export function node(tag = "div"): any {
       toggle: (name: string, on: boolean) => (on ? classes.add(name) : classes.delete(name)),
       contains: (name: string) => classes.has(name),
     },
+    /** The options of every call to scrollIntoView, in order: a stand-in has no layout to scroll. */
+    scrolls: [] as any[],
+    scrollIntoView(options?: unknown) { this.scrolls.push(options); },
     append(...items: any[]) { this.children.push(...items); },
     replaceChildren(...items: any[]) { this.children = items; },
     setAttribute(name: string, value: string) { attributes[name] = value; },
@@ -82,7 +85,8 @@ export function page() {
     return elements.get(selector);
   };
   const context: any = {
-    document: { querySelector: find, createElement: make, createElementNS: (_: string, tag: string) => make(tag), addEventListener() {}, activeElement: null },
+    // A selector for several elements finds none: a stand-in has no tree to search. A token change uses one.
+    document: { querySelector: find, querySelectorAll: () => [], createElement: make,createElementNS: (_: string, tag: string) => make(tag), addEventListener() {}, activeElement: null },
     location: { hash: "", pathname: "/", search: "" },
     history: { replaceState() {} },
     window: { addEventListener() {} },
@@ -100,6 +104,8 @@ export function runDashboard(context: object, after = ""): void {
 export interface ServedBoard {
   runs: any[];
   details?: Record<string, any>;
+  /** What `/api/report` answers; a promise that never settles stands for an unanswered request. */
+  report?: unknown;
 }
 
 /**
@@ -124,10 +130,12 @@ export async function serve(server: ServedBoard, hash = "#token=t") {
   let tick = () => {};
   context.setInterval = (callback: () => void) => { tick = callback; };
   context.location.hash = hash;
+  const windowListeners: Record<string, () => void> = {};
+  context.window.addEventListener = (type: string, listener: () => void) => { windowListeners[type] = listener; };
   context.window.fetch = async (path: string) => {
     const [, , , id, events] = path.split("/");
     const body = path === "/api/runs" ? server.runs
-      : path === "/api/report" ? {}
+      : path === "/api/report" ? server.report ?? {}
       : events ? []
       : server.details?.[id!];
     return { ok: body !== undefined, status: body === undefined ? 404 : 200, json: async () => body };
@@ -143,5 +151,7 @@ export async function serve(server: ServedBoard, hash = "#token=t") {
     /** The cards in the building column, in the order the script shows them. */
     cards: (): any[] => columns.get('[data-state="building"]')?.querySelector(".cards").children ?? [],
     refresh: async () => { tick(); await settle(); },
+    /** Changes the address's fragment, as a person editing it would. */
+    navigate: async (to: string) => { context.location.hash = to; windowListeners.hashchange?.(); await settle(); },
   };
 }

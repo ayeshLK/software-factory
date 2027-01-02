@@ -129,7 +129,6 @@ function summary(runs, report) {
   const totalUsd = report?.cost?.totalUsd;
   return {
     runs: runs.length,
-    waiting: runs.filter((run) => run.state === "awaiting_human").length,
     firstPassRate: units ? Math.round(firstPass / units * 100) + "%" : "n/a",
     cost: Number.isFinite(totalUsd) ? "$" + totalUsd.toFixed(4) : "n/a",
   };

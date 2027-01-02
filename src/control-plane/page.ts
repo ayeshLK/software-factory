@@ -35,12 +35,16 @@ function column(state: string, name: string, subtitle: string, icon: string): st
   return `<section class="column" data-state="${state}" aria-labelledby="heading-${state}">
     <header class="column-heading">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"/></svg>
-      <h2 id="heading-${state}">${name}</h2>
+      <h2 id="heading-${state}" tabindex="-1">${name}</h2>
       <span class="count" aria-label="0 runs">0</span>
       <p>${subtitle}</p>
     </header>
     <ul class="cards"></ul>
   </section>`;
+}
+
+function shortcut(state: string, name: string): string {
+  return `<button type="button" id="shortcut-${state}">${name} <span id="shortcut-count-${state}">n/a</span></button>`;
 }
 
 export const dashboardPage = `<!doctype html>
@@ -102,12 +106,12 @@ export const dashboardPage = `<!doctype html>
       display: flex; flex-wrap: wrap; align-items: center; gap: 1rem;
       padding: .75rem clamp(1rem, 4vw, 2.5rem); border-bottom: 1px solid var(--border);
     }
-    .summary { display: flex; flex-wrap: wrap; gap: .75rem; }
+    .summary, .shortcuts { display: flex; flex-wrap: wrap; gap: .75rem; }
     .summary > div { padding: .65rem .85rem; background: var(--surface); border: 1px solid var(--border); border-radius: .6rem; }
     .summary dt, .metadata dt, .muted { color: var(--muted); font-size: .85rem; }
     .summary dd { font-size: 1.25rem; font-weight: 650; font-variant-numeric: tabular-nums; }
     .filter { display: grid; gap: .3rem; flex: 1 1 14rem; max-width: 24rem; font-size: .875rem; }
-    .filter input, #clear-filter, .action { padding: .35rem .65rem; background: var(--card); border: 1px solid var(--border); border-radius: .4rem; }
+    .filter input, #clear-filter, .shortcuts button, .filter-notice button, .action { padding: .35rem .65rem; background: var(--card); border: 1px solid var(--border); border-radius: .4rem; }
     .status { padding: 0 clamp(1rem, 4vw, 2.5rem); }
     .status:not(:empty) { padding-top: .75rem; }
     #refresh-warning { color: var(--attention); overflow-wrap: anywhere; }
@@ -124,6 +128,7 @@ export const dashboardPage = `<!doctype html>
       align-items: center; gap: .35rem .5rem; padding: .85rem; overflow-wrap: anywhere;
       border-radius: .7rem .7rem 0 0; background: var(--surface); border-bottom: 1px solid var(--border);
     }
+    .column-heading h2:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
     .column-heading svg { color: var(--accent); }
     .column-heading p { flex-basis: 100%; color: var(--muted); font-size: .8rem; }
     .column[data-state="awaiting_human"], .column[data-state="awaiting_human"] .column-heading {
@@ -139,6 +144,7 @@ export const dashboardPage = `<!doctype html>
     .count { margin-inline-start: auto; }
     .cards, .detail-list { list-style: none; margin: 0; padding: 0; }
     .cards { padding: .6rem; display: grid; gap: .65rem; }
+    .filter-notice { display: grid; justify-items: start; gap: .5rem; overflow-wrap: anywhere; }
     .card {
       display: grid; gap: .5rem; overflow-wrap: anywhere; cursor: pointer;
       background: var(--card); border: 1px solid var(--border); border-radius: .55rem; padding: .8rem;
@@ -237,10 +243,14 @@ export const dashboardPage = `<!doctype html>
       <h1>Software Factory Runs</h1>
       <dl class="summary" aria-label="Run summary">
         <div><dt>Runs</dt><dd id="summary-runs">n/a</dd></div>
-        <div><dt>Waiting for a person</dt><dd id="summary-waiting">n/a</dd></div>
         <div><dt>First-pass rate</dt><dd id="summary-firstPassRate">n/a</dd></div>
         <div><dt>Total reported cost</dt><dd id="summary-cost">n/a</dd></div>
       </dl>
+      <div class="shortcuts" role="group" aria-label="Waiting work">
+        ${shortcut("awaiting_plan_approval", "Plan approval")}
+        ${shortcut("awaiting_human", "Needs you")}
+        ${shortcut("failed", "Failed")}
+      </div>
       <label class="filter" for="filter">Filter by keyword
         <input id="filter" type="search" placeholder="Search runs">
       </label>
@@ -316,6 +326,7 @@ const decisionReason = document.querySelector("#decision-reason");
 const decisionError = document.querySelector("#decision-error");
 const decisionConfirm = document.querySelector("#decision-confirm");
 const decisionCancel = document.querySelector("#decision-cancel");
+const SHORTCUT_STATES = ["awaiting_plan_approval", "awaiting_human", "failed"];
 const detailControls = "button, a[href], input[type=button], [tabindex='0']";
 const eventMarkers = new Map(Object.entries({
   gate: "M12 3l8 3v5c0 5-3 8-8 10-5-2-8-5-8-10V6z",
@@ -337,6 +348,9 @@ let refreshing;
 // When the last successful run list arrived; unset until this token has loaded one.
 let lastRefreshed;
 let activeDecision;
+// The column of the last activated shortcut, until the filter text changes.
+let chosenState;
+let filterNotice;
 const expandedItems = new Set();
 
 async function api(path, options) {
@@ -568,8 +582,43 @@ function card(run) {
   return item;
 }
 
+function hiddenNotice(state, hidden) {
+  if (filterNotice?.state !== state) {
+    const item = element("li", "", "filter-notice");
+    const text = element("p");
+    const button = element("button", "Clear filter");
+    button.type = "button";
+    button.addEventListener("click", () => {
+      changeFilter("");
+      document.querySelector("#heading-" + state).focus({ preventScroll: true });
+    });
+    item.append(text, button);
+    filterNotice = { state, item, text };
+  }
+  announce(filterNotice.text, "Runs hidden by the filter: " + hidden + ".");
+  return filterNotice.item;
+}
+
+function changeFilter(value) {
+  filter.value = value;
+  chosenState = undefined;
+  renderBoard();
+}
+
+function showColumn(state) {
+  chosenState = state;
+  renderBoard();
+  board.querySelector('[data-state="' + state + '"]').scrollIntoView({ block: "start", inline: "start" });
+  document.querySelector("#heading-" + state).focus({ preventScroll: true });
+}
+
 function renderBoard() {
   const groups = groupRuns(runs.filter((run) => matchesFilter(run, filter.value)));
+  const allGroups = groupRuns(runs);
+  for (const state of SHORTCUT_STATES) {
+    // Before a list has loaded, a count of 0 would claim that nothing waits.
+    announce(document.querySelector("#shortcut-count-" + state), lastRefreshed ? String(allGroups[state].length) : "n/a");
+  }
   const focused = document.activeElement;
   const focusedRun = focused?.closest(".card")?.dataset.runId;
   let visible = 0;
@@ -591,6 +640,9 @@ function renderBoard() {
       nextCards.set(run.id, { item, data });
       return item;
     });
+    if (key === chosenState && items.length === 0 && allGroups[key].length > 0) {
+      items.push(hiddenNotice(key, allGroups[key].length));
+    }
     if (items.length !== list.children.length || items.some((item, index) => item !== list.children[index])) {
       list.replaceChildren(...items);
     }
@@ -841,12 +893,14 @@ decisionCancel.addEventListener("click", () => decisionDialog.close());
 decisionDialog.addEventListener("cancel", (event) => {
   if (decisionCancel.disabled) event.preventDefault();
 });
-filter.addEventListener("input", renderBoard);
+filter.addEventListener("input", () => changeFilter(filter.value));
 clearFilter.addEventListener("click", () => {
-  filter.value = "";
-  renderBoard();
+  changeFilter("");
   filter.focus();
 });
+for (const state of SHORTCUT_STATES) {
+  document.querySelector("#shortcut-" + state).addEventListener("click", () => showColumn(state));
+}
 closeButton.addEventListener("click", () => showRun(null));
 backdrop.addEventListener("click", () => showRun(null));
 document.addEventListener("keydown", (event) => {
