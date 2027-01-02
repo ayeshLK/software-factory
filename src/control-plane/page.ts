@@ -735,7 +735,18 @@ function fillDetails(run, trace) {
   const items = run.tasks.map((task) => itemRow(task, run, trace));
   const tasks = element("ul", "", "detail-list work-items");
   tasks.append(...items.map(({ row }) => row));
-  detailMain.replaceChildren(identity, section("Request", element("p", run.idea || "—", "full-text")));
+  // The run detail does not say whether the run is driven; the run list does.
+  const summary = runs.find(({ id }) => id === run.id);
+  const guidance = [];
+  if (run.state === "awaiting_plan_approval" && summary) {
+    const planCommands = planApprovalCommands({ ...run, driving: summary.driving });
+    if (planCommands.resume) {
+      guidance.push(element("p", "Answer the plan approval in a terminal.", "muted"), commands(planCommands));
+    } else {
+      guidance.push(element("p", "Answer the plan approval in the terminal that runs it.", "muted"));
+    }
+  }
+  detailMain.replaceChildren(identity, ...guidance, section("Request", element("p", run.idea || "—", "full-text")));
   if (run.reason) detailMain.append(section("Reason", element("p", run.reason, "full-text")));
   if (run.coderReport) {
     const { label, text, cut } = run.coderReport;
@@ -745,13 +756,18 @@ function fillDetails(run, trace) {
     detailMain.append(block);
   }
   if (run.state === "awaiting_human") {
-    const summary = runs.find(({ id }) => id === run.id);
-    const controls = section("Decision commands", commands(decisionCommands(run.id)));
+    const controls = section("Decision commands");
+    if (run.resumeTo === "shipping") {
+      controls.append(element("p", "Ship approval is decided with these terminal commands.", "muted"));
+    }
+    controls.append(commands(decisionCommands(run.id)));
     if (summary) controls.append(decisionActions({ ...run, driving: summary.driving }));
     detailMain.append(controls);
   }
   const done = run.tasks.filter((task) => task.status === "done").length;
-  detailMain.append(section("Tasks", progressBar(done, run.tasks.length), tasks));
+  detailMain.append(run.tasks.length
+    ? section("Tasks", progressBar(done, run.tasks.length), tasks)
+    : section("Tasks", element("p", "No tasks yet", "muted")));
   if (run.state !== "done") {
     const current = currentItem(run, trace);
     const events = visibleEvents(run, trace);
