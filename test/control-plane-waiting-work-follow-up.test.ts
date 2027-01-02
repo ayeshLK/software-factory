@@ -248,3 +248,63 @@ describe("plan guidance in the panel while the report is unanswered", () => {
     else expectDriven(s);
   });
 });
+
+describe("plan guidance in the panel when the run's detail cannot be loaded", () => {
+  const detail = { id: "run-2", state: "awaiting_plan_approval", request: "Add slugify", idea: "Add slugify", tasks: [] };
+  const plan = (driving: boolean) => listed("run-2", { state: "awaiting_plan_approval", driving });
+  const unanswered = () => new Promise<never>(() => {});
+
+  /** What a person can read in the panel: nothing of its content while that is hidden. */
+  const shown = (s: Served): string => (s.find("#detail-content").hidden ? "" : texts(s.find("#detail-main")).join("\n"));
+
+  type Failure = () => Promise<unknown>;
+  const failures: Record<string, Failure> = {
+    "is never answered": unanswered,
+    "is rejected": () => Promise.reject(new Error("connection lost")),
+    "answers 500": async () => ({ ok: false, status: 500, json: async () => ({}) }),
+    "answers 404": async () => ({ ok: false, status: 404, json: async () => ({}) }),
+  };
+  const cases = Object.keys(failures).flatMap((failure) => [false, true].map((pending) => [failure, pending] as const));
+
+  /** An open panel, and then a refresh whose run list changes the driving status and whose detail request fails. */
+  async function changed(driving: boolean, failure: string, reportPending: boolean) {
+    const server: { runs: any[]; details: Record<string, any>; report?: unknown } = { runs: [plan(driving)], details: { "run-2": detail } };
+    const s = await serve(server, "#token=t&run=run-2");
+    await settle();
+    expect(shown(s)).toContain(driving ? DRIVEN : STOPPED);
+
+    const window = s.context.window;
+    const answer = window.fetch;
+    let failed = 0;
+    window.fetch = (path: string) => {
+      if (path !== "/api/runs/run-2") return answer(path);
+      failed += 1;
+      return failures[failure]!();
+    };
+    if (reportPending) server.report = unanswered();
+    server.runs = [plan(!driving)];
+    await s.refresh();
+    await settle();
+    expect(failed, "the refresh asked for the run's detail").toBeGreaterThan(0);
+    return s;
+  }
+
+  it.each(cases)("removes the stale resume command when the detail request %s (report pending: %s)", async (failure, reportPending) => {
+    const s = await changed(false, failure, reportPending);
+    expect(shown(s)).not.toContain(STOPPED);
+    expect(shown(s)).not.toContain("software-factory resume");
+  });
+
+  it.each([false, true])("shows the guidance for a driven plan without waiting for the detail (report pending: %s)", async (reportPending) => {
+    const s = await changed(false, "is never answered", reportPending);
+    expect(shown(s)).toContain(DRIVEN);
+    expect(shown(s)).not.toContain("software-factory resume");
+  });
+
+  it.each([false, true])("shows the resume command of a stopped plan without waiting for the detail (report pending: %s)", async (reportPending) => {
+    const s = await changed(true, "is never answered", reportPending);
+    expect(shown(s)).toContain(STOPPED);
+    expect(shown(s)).toContain("software-factory resume run-2");
+    expect(shown(s)).not.toContain(DRIVEN);
+  });
+});

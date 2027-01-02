@@ -344,6 +344,8 @@ let cards = new Map();
 let detailRequest = 0;
 let loadingDetails = false;
 let detailScrollTop = 0;
+// The detail and events the panel was last filled from.
+let filled;
 let refreshing;
 // When the last successful run list arrived; unset until this token has loaded one.
 let lastRefreshed;
@@ -732,6 +734,7 @@ function itemRow(task, run, trace) {
 }
 
 function fillDetails(run, trace) {
+  filled = { run, trace };
   if (!detailContent.hidden) detailScrollTop = scrollArea.scrollTop;
   const focused = document.activeElement;
   const state = columnFor(run.state)?.name ?? run.state;
@@ -895,7 +898,13 @@ async function refreshBoard() {
     announce(refreshWarning, "");
     renderBoard();
     // The panel's guidance follows the run list, so it must not wait for the report either.
-    if (runs.find(({ id }) => id === openId)?.driving !== drivingBefore) loadDetails();
+    if (runs.find(({ id }) => id === openId)?.driving !== drivingBefore) {
+      // Nor for the detail: a failed or slow request must not leave a stale resume command on screen.
+      if (!detailContent.hidden && filled.run.id === openId && filled.run.state === "awaiting_plan_approval") {
+        fillDetails(filled.run, filled.trace);
+      }
+      loadDetails();
+    }
     const report = await reported;
     if (token !== currentToken) return;
     const figures = summary(runs, report);
