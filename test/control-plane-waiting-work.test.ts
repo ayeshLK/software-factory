@@ -355,21 +355,17 @@ interface Markup { tag: string; attrs: Record<string, string>; parent: Markup | 
 
 /** The elements of the served markup, each with its attributes and what it holds, text included. */
 function markup(page: string): Markup[] {
-  let html = page;
-  // Repeated until nothing changes, so that one removal cannot leave another comment, style or script behind.
-  for (let before = ""; before !== html;) {
-    before = html;
-    html = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1>/g, "");
-  }
   const root: Markup = { tag: "#root", attrs: {}, parent: null, content: [] };
   const found: Markup[] = [];
   let current = root;
-  for (const [, closing, name, rest, text] of html.matchAll(/<(\/?)([a-zA-Z][\w-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>|([^<]+)/g)) {
+  // Comments, styles and scripts are matched first and so skipped whole: they hold no elements of the page.
+  for (const [, , closing, name, rest, text] of page.matchAll(/<!--[\s\S]*?-->|<(style|script)\b[^>]*>[\s\S]*?<\/\1>|<(\/?)([a-zA-Z][\w-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>|([^<]+)/g)) {
     if (text !== undefined) {
       current.content.push(text);
       continue;
     }
-    const tag = name!.toLowerCase();
+    if (name === undefined) continue;
+    const tag = name.toLowerCase();
     if (closing) {
       let open: Markup | null = current;
       while (open && open.tag !== tag) open = open.parent;
