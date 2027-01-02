@@ -474,7 +474,7 @@ When a person approves a stop for a timed-out verification without naming a faul
 - **THEN** the trace has one human-decision event, and `report --all` counts no judgement and no answer to one
 
 ### Requirement: A fault can be named at a timeout stop
-At a stop for a timed-out verification, the person SHALL be able to answer with `--fault` and a note, as at a stop on a judgement.
+At a stop for a timed-out verification of a plan task or a follow-up build, the person SHALL be able to answer with `--fault` and a note, as at a stop on a judgement. The stop of a verification-only task takes no such answer.
 
 #### Scenario: Code named for a hang
 - **WHEN** the person answers `--fault code` with a note

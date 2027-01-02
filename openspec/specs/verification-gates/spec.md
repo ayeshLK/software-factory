@@ -776,7 +776,7 @@ When a pinned command failed in the verification of a plan task or a follow-up b
 - **THEN** the run stops for the timeout without a judge step
 
 #### Scenario: Corrected tests time out before the coder
-- **GIVEN** a judge that put a failure on a test, and a tester that corrected it
+- **GIVEN** a judge that put a failure on a test alone, and a tester that corrected it
 - **WHEN** the checks of the corrected tests only time out
 - **THEN** no coder step runs and the run stops for the timeout
 
