@@ -79,7 +79,6 @@ export interface DriveDeps {
   /** Settings the project configuration sets less strictly than the user's, shown at the plan gate. */
   loosened?: string[];
   openspecBin?: string;
-  verifyTimeoutMs?: number;
   /** The environment whose secret values are removed from kept text. Defaults to the current one. */
   env?: NodeJS.ProcessEnv;
 }
@@ -353,7 +352,7 @@ async function driveLocked(deps: DriveDeps, runId: string): Promise<Run> {
         if (needsSetup(run)) {
           const pinnedSetup = run.pinnedSetup!;
           out(`setup ${pinnedSetup.name}: ${pinnedSetup.command}`);
-          const setup = await runSetup(ws, pinnedSetup, { evidenceDir: files.evidence, timeoutMs: deps.verifyTimeoutMs });
+          const setup = await runSetup(ws, pinnedSetup, { evidenceDir: files.evidence, timeoutMs: config.budgets.maxCommandMs });
           log.append({ type: "gate", gate: "setup", ok: setup.ok, evidenceRef: setup.evidenceRef });
           if (!setup.ok) {
             store.move(runId, "awaiting_human", { reason: `${setup.reason}${setup.evidenceRef ? ` (details in ${setup.evidenceRef})` : ""}`, resumeTo: "building" });
@@ -371,7 +370,7 @@ async function driveLocked(deps: DriveDeps, runId: string): Promise<Run> {
         out(`task ${task.id}: ${task.description}`);
         const outcome = await runTask({
           store, runId, workspace: ws, plan, task, coder: binding("coder"), tester: binding("tester"), reviewer: binding("reviewer"), checker: blindChecker(binding, ownPublisher(config, deps.adapters)), budgets: config.budgets, log, retrySession: config.retrySession,
-          prompts, evidenceDir: files.evidence, verifyTimeoutMs: deps.verifyTimeoutMs, clock, redaction: redactionOf(deps),
+          prompts, evidenceDir: files.evidence, clock, redaction: redactionOf(deps),
         });
         if (outcome.status === "done") out(`  done in ${outcome.attempts} attempt(s)`);
         else {
@@ -419,7 +418,7 @@ async function advanceRound(deps: DriveDeps, run: Run, ws: NonNullable<Run["work
   const workItem: WorkItemInput = {
     store, runId: run.id, workspace: ws, coder: agent("coder"), tester: agent("tester"), reviewer: agent("reviewer"), checker: blindChecker(agent, ownPublisher(config, deps.adapters)),
     budgets: config.budgets, log, retrySession: config.retrySession, prompts, evidenceDir: runFiles(store, run.id).evidence,
-    verifyTimeoutMs: deps.verifyTimeoutMs, clock, signal: deps.signal, redaction: redactionOf(deps),
+    clock, signal: deps.signal, redaction: redactionOf(deps),
   };
   const now = clock();
   const breach = evaluateBudgets(run, config.budgets, now);
@@ -564,7 +563,7 @@ function publisherAgent(deps: DriveDeps): { adapter: HarnessAdapter; model: stri
 async function shipNow(deps: DriveDeps, runId: string, plan: Plan, ws: NonNullable<Run["workspace"]>, log: EventLog, prompts: PromptSet): Promise<Run | undefined> {
   const result = await shipGate({
     store: deps.store, runId, workspace: ws, plan, riskConfig: deps.config.risk, log,
-    client: deps.prClient, publisher: { agent: publisherAgent(deps), budgets: deps.config.budgets, titlePattern: deps.config.pullRequest.titlePattern, prompts }, evidenceDir: runFiles(deps.store, runId).evidence, verifyTimeoutMs: deps.verifyTimeoutMs, clock: deps.clock,
+    client: deps.prClient, publisher: { agent: publisherAgent(deps), budgets: deps.config.budgets, titlePattern: deps.config.pullRequest.titlePattern, prompts }, evidenceDir: runFiles(deps.store, runId).evidence, verifyTimeoutMs: deps.config.budgets.maxCommandMs, clock: deps.clock,
   });
   const out = deps.out ?? (() => {});
   switch (result.status) {
@@ -712,11 +711,27 @@ export async function approveRun(deps: Pick<DriveDeps, "store" | "out" | "clock"
     recordHumanDecision(store, runId, decider, true, clock());
     return run.followUp?.active ? store.load(runId) : store.resolveHuman(runId);
   }
+  // A timeout stop whose work is as the run left it keeps that work, and only runs the checks again. Work edited since
+  // was never checked against the protected tests, so it is set aside as at any other stop.
+  const timedOut = run.judgement?.timedOut && run.workspace ? run.judgement : undefined;
+  const changed = timedOut !== undefined && (await treeHash((await reuseWorkspace(run.workspace!)).path)) !== timedOut.tree;
+  if (timedOut && !changed) {
+    const clock = deps.clock ?? (() => new Date());
+    const answered = { ...run, judgement: { ...timedOut, answer: "recheck" as const } };
+    store.save(run.followUp?.active
+      ? approveFollowUp(answered, clock())
+      : { ...answered, tasks: run.tasks.map((t) => (t.id === timedOut.taskId ? { ...t, status: "pending" as const, attempts: 0 } : t)) });
+    recordHumanDecision(store, runId, decider, true, clock());
+    return run.followUp?.active ? store.load(runId) : store.resolveHuman(runId);
+  }
   // A plain approval starts a plan task again. Its work is saved first, so that a refusal changes nothing.
   const restarting = !run.followUp?.active && run.tasks.some((t) => t.status !== "done");
   const restartWs = restarting && run.workspace ? await reuseWorkspace(run.workspace) : undefined;
   const setAside = restartWs ? await saveSetAside(deps, run, restartWs) : undefined;
   if (setAside) run = setAside.run;
+  if (changed) {
+    deps.out?.(`the worktree of run ${runId} changed while it waited, so the checks are not run on it; ${run.followUp?.active ? "the follow-up round starts again, and its uncommitted work is stashed first (see `git stash list`)" : `task ${timedOut.taskId} starts again`}`);
+  }
   if (run.judgement) run = store.save({ ...run, judgement: undefined });
   // A conflict ends here too, so this decision is also recorded before anything is saved.
   const settlesConflict = run.conflict !== undefined;

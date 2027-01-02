@@ -18,7 +18,7 @@ type Json = Record<string, unknown>;
 
 /** Settings where a larger number is less strict: more calls, more retries, more time, higher risk thresholds. */
 const LARGER_IS_LOOSER: { section: string; keys: string[] }[] = [
-  { section: "budgets", keys: ["maxCalls", "maxRetriesPerTask", "maxElapsedMs", "maxStepMs"] },
+  { section: "budgets", keys: ["maxCalls", "maxRetriesPerTask", "maxElapsedMs", "maxStepMs", "maxCommandMs"] },
   { section: "risk", keys: ["mediumDiffLines", "highDiffLines", "mediumRetries", "highRetries", "mediumConcerns"] },
   { section: "followUp", keys: ["maxRounds"] },
 ];

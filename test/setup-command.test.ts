@@ -208,10 +208,15 @@ describe("a run's worktree is set up before its first task", () => {
     expect(readFileSync(marker, "utf8")).toBe("x\n");
   });
 
+  // scenario: a-command-that-ran-out-of-time-is-named-plainly/setup
   it("stops for a person when the setup times out", async () => {
     const f = await planFixture();
     const outcome = await runSetup(f.ws, { name: "install", command: "sleep 5" }, { timeoutMs: 100 });
-    expect(outcome).toMatchObject({ ok: false, reason: "the setup command install timed out" });
+    expect(outcome).toMatchObject({ ok: false });
+    const { reason } = outcome as { reason: string };
+    expect(reason).toMatch(/\binstall\b.*timed out/);
+    expect(reason).toContain("100 ms");
+    expect(reason).toContain("budgets.maxCommandMs");
   });
 
   // scenario: a-run-s-worktree-is-set-up-before-its-first-task/setup-is-not-run-for-a-follow-up-round

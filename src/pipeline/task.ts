@@ -21,7 +21,7 @@ import { changedBetween, snapshot } from "../roles/privilege.js";
 import { escalateRetries } from "../run/budgets.js";
 import { completeTask, startAttempt } from "../run/tasks.js";
 import type { Plan, PlanTask } from "../schemas/plan.js";
-import { runCommands } from "../verify/commands.js";
+import { runCommands, timedOutText } from "../verify/commands.js";
 import { failureFeedback } from "../verify/evaluate.js";
 import { commitTask, revertPaths } from "../workspace/git.js";
 import { runWorkItem, type TaskOutcome, type WorkItemInput } from "./loop.js";
@@ -82,7 +82,7 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
   log.append({ type: "attempt", taskId: task.id, attempt: 1 });
   const before = await snapshot(ws.path);
   let touched: string[] = [];
-  const results = await runCommands(ws.path, pinned, { timeoutMs: input.verifyTimeoutMs, signal }).finally(async () => {
+  const results = await runCommands(ws.path, pinned, { timeoutMs: input.budgets.maxCommandMs, signal }).finally(async () => {
     touched = changedBetween(before, await snapshot(ws.path));
     if (touched.length > 0) await revertPaths(ws, touched);
   });
@@ -93,7 +93,11 @@ export async function runTask(input: TaskInput): Promise<TaskOutcome> {
   const evidenceRef = problem ? writeVerificationEvidence(input, problem) : undefined;
   const gate = log.append({ type: "gate", gate: "verification", ok: !problem, taskId: task.id, attempt: 1, evidenceRef, data: { failing, verifyOnly: true } });
   if (problem) {
-    const reason = `verification: ${problem.slice(0, 300)}`;
+    const timedOut = results.filter((r) => r.timedOut);
+    // Commands that ran out of time are named first, so that the cut to the reason never removes them.
+    const reason = `verification: ${timedOut.length > 0
+      ? [...timedOut.map(timedOutText), failureFeedback(results.filter((r) => !r.timedOut)).slice(0, 300)].filter(Boolean).join("; ")
+      : problem.slice(0, 300)}`;
     const stopped = store.save(escalateRetries(store.load(runId), task.id, reason, clock()));
     log.append({ type: "escalated", ok: false, taskId: task.id, parent: gate.seq, data: { reason: reason.slice(0, 300) } });
     return { status: "escalated", reason: stopped.reason ?? reason, attempts: 1 };

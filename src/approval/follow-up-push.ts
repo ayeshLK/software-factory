@@ -24,7 +24,7 @@ import type { Run, Workspace } from "../schemas/run.js";
 import type { EventLog } from "../trace/log.js";
 import { runFiles } from "../trace/paths.js";
 import { checkPlanImmutable } from "../verify/approval.js";
-import { runCommands } from "../verify/commands.js";
+import { runCommands, timedOutText } from "../verify/commands.js";
 import { failureFeedback } from "../verify/evaluate.js";
 import { checkFinalTraceability } from "../verify/traceability.js";
 import { changedTests, PullRequestReadError } from "../workspace/ship.js";
@@ -74,7 +74,7 @@ function saveCheckOutput(dir: string, output: string): string {
 
 /** Verify and push a follow-up to its existing pull request. Nobody is asked: a person merges the pull request. */
 export async function pushFollowUp(
-  { store, config, prClient, verifyTimeoutMs, signal }: DriveDeps,
+  { store, config, prClient, signal }: DriveDeps,
   initial: Run,
   ws: Workspace,
   loadPlan: () => Plan,
@@ -160,7 +160,7 @@ export async function pushFollowUp(
     if (await git(cwd, ["status", "--porcelain"])) return wait("the follow-up worktree must be clean before final checks");
 
     const plan = loadPlan();
-    const results = await runCommands(cwd, pinned, { timeoutMs: verifyTimeoutMs, signal });
+    const results = await runCommands(cwd, pinned, { timeoutMs: config.budgets.maxCommandMs, signal });
     const failing = results.filter((r) => !r.ok).map((r) => r.name);
     const green = { ok: failing.length === 0, output: results.map((r) => r.output).join("\n") };
     const trace = await checkFinalTraceability(plan, cwd, { planDir: "openspec" }, green, ws.baseCommit, round.syncResult?.remote);
@@ -169,7 +169,7 @@ export async function pushFollowUp(
     log.append({ type: "gate", gate: "final-traceability", ok: trace.ok });
     if (await fetchFollowUpHead(ws, signal) !== remote) continue;
     if (!green.ok || !trace.ok) {
-      const commands = evidenceRef ? [`${failing.join("; ")} (details in ${evidenceRef})`] : [];
+      const commands = evidenceRef ? [`${results.filter((r) => !r.ok).map((r) => r.timedOut ? timedOutText(r) : r.name).join("; ")} (details in ${evidenceRef})`] : [];
       return wait(`final checks failed: ${[...commands, ...trace.problems].join("; ")}`);
     }
 

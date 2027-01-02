@@ -100,7 +100,13 @@ export function showRunState(store: RunStore, run: Run, out: (line: string) => v
   // A stop with every task done would otherwise name none of the run's saved work.
   const allDone = run.state === "awaiting_human" && run.tasks.every((t) => t.status === "done");
   showSavedWork(run, out, (taskId) => allDone || run.tasks.find((t) => t.id === taskId)?.status !== "done");
-  if (run.state === "awaiting_human" && run.judgement) out(`It is waiting for you to say who is at fault: \`${program}approve ${run.id} --fault ${roundHasNoCoder(store, run) ? "test|both" : "code|test|both"} [--note "..."]\`. \`${program}approve ${run.id}\` starts the task again; \`${program}reject ${run.id}\` gives up.`);
+  if (run.state === "awaiting_human" && run.judgement) {
+    const byFault = `\`${program}approve ${run.id} --fault ${roundHasNoCoder(store, run) ? "test|both" : "code|test|both"} [--note "..."]\``;
+    const reject = `\`${program}reject ${run.id}\` gives up.`;
+    out(run.judgement.timedOut
+      ? `It is waiting for a person, because the checks ran out of time. \`${program}approve ${run.id}\` runs the checks again if the worktree is unchanged (changed work is saved aside first); ${byFault} names a fault instead; ${reject}`
+      : `It is waiting for you to say who is at fault: ${byFault}. \`${program}approve ${run.id}\` starts the task again; ${reject}`);
+  }
   else if (run.state === "awaiting_human") out(`It is waiting for a person. \`${program}approve ${run.id}\` lets it continue; \`${program}reject ${run.id}\` gives up. \`${program}status ${run.id}\` shows where it stands.`);
 }
 
@@ -119,7 +125,7 @@ export function showSavedWork(run: Run, out: (line: string) => void, wanted: (ta
   }
   // Only an unfinished plan task starts again: with all of them done, approving runs the final checks again.
   const restarts = !run.followUp?.active && run.tasks.some((t) => t.status !== "done");
-  if (run.state === "awaiting_human" && restarts && snapshots.some((s) => existsSync(s.file))) out("Approving starts the task again without the saved work.");
+  if (run.state === "awaiting_human" && restarts && !run.judgement?.timedOut && snapshots.some((s) => existsSync(s.file))) out("Approving starts the task again without the saved work.");
   const unsaved = run.unsavedWork;
   if (!unsaved) return;
   out(`the work of task ${unsaved.taskId} was not saved: ${stripControls(unsaved.reason)}`);

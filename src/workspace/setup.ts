@@ -16,7 +16,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PinnedCommand, Run, Workspace } from "../schemas/run.js";
-import { runCommands } from "../verify/commands.js";
+import { runCommands, timedOutText } from "../verify/commands.js";
 import { discardUncommitted, git } from "./git.js";
 
 /** Whether the run still has to run its approved setup command: it has one, has not run it, and is not in a follow-up round. */
@@ -56,6 +56,6 @@ export async function runSetup(
     await discardUncommitted(ws);
     return { ok: false, evidenceRef, reason: `the setup command ${command.name} changed tracked files or left files that git does not ignore, which would end up in a commit; make it write only ignored paths` };
   }
-  const why = result!.timedOut ? "timed out" : "failed";
-  return { ok: false, evidenceRef, reason: `the setup command ${command.name} ${why}` };
+  const why = result!.timedOut ? timedOutText(result!) : `${command.name} failed`;
+  return { ok: false, evidenceRef, reason: `the setup command ${why}` };
 }

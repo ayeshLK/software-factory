@@ -61,7 +61,7 @@ Sections merge field by field, and the three role bindings merge role by role, s
 
 A repository you clone can set its own risk thresholds and budgets, and the project always wins. So that this is never a surprise, the plan gate lists every setting where the project is less strict than the same setting in your user file, and the trace records it (a `config.loosened` event):
 
-- a larger budget (calls, retries, elapsed time, step time `budgets.maxStepMs`) or a higher risk threshold;
+- a larger budget (calls, retries, elapsed time, step time `budgets.maxStepMs`, command time `budgets.maxCommandMs`) or a higher risk threshold;
 - a sensitive path pattern from your list that the project no longer has.
 - enabling follow-up, accepting comments from everyone, checking more often, shortening the settle time, or allowing more follow-up rounds.
 
@@ -173,11 +173,28 @@ software-factory approve <run> --fault both                       # the tester f
 software-factory approve <run>                                    # start the task again from its last commit
 ```
 
+After a stop for checks that ran out of time, the plain `approve <run>` does something else; see [Checks that ran out of time](#checks-that-ran-out-of-time).
+
 A follow-up round whose accepted requests are all about tests has no coder. There `--fault code` is refused, `--fault both` acts as `test`, and the stop message and `status <run>` offer `--fault test|both`.
 
 If you answer `test` or `both` and the tester cannot be kept from the implementation, the run stops again without running it. The review's requested tests and your note are kept across this stop, and a new note replaces the earlier one. A kept note goes to the coder only if the answer it came with was `code` or `both`.
 
 If the run's worktree changed while it waited, `--fault` is refused. The reviewer's reasons are in the run's evidence folder, and `report --all` counts judgements and how often you overruled them. Each failed check costs one extra reviewer call. A merge of the base branch is not judged.
+
+#### Checks that ran out of time
+
+When the only commands that failed in a task's or a follow-up build's verification ran out of time, no model can say who is at fault, so the reviewer is not asked. The run stops at once and keeps the task's work, and the reason names the commands, the limit and `budgets.maxCommandMs`. A merge of the base branch is the exception: it is handled as any failed merge check.
+
+```sh
+software-factory approve <run>                                    # run the checks again on the kept work
+software-factory approve <run> --fault code --note "what hangs"   # the coder carries on
+software-factory approve <run> --fault test                       # the tester corrects its tests, without seeing the code
+software-factory approve <run> --fault both                       # the tester first, then the coder
+```
+
+If the limit was too low, raise `budgets.maxCommandMs` in your configuration, then approve. The plain `approve <run>`, also from the dashboard, renews the task's retries and runs the verification commands with the current limit before any agent step. Their result is handled as for any verification: if they pass, the work is reviewed; if they only time out again, the run stops as before. If a command hangs because of a fault, name it with `--fault`; the output of the timed-out command is in the run's evidence folder.
+
+If the run's worktree changed while it waited, the checks are not run on it. The plain `approve <run>` says so and starts the task (or the follow-up round) again, after saving the work in a snapshot (a follow-up round: in a git stash). `--fault` is refused.
 
 #### A conflict with the design
 
@@ -211,7 +228,7 @@ Parallel building needs both harnesses to be able to keep a step from reading a 
 
 ### Setting up the worktree
 
-A run works in a fresh git worktree, which has none of the dependencies your repository installs (for a Node project, no `node_modules`), so a build or test command cannot run there. A plan can say how to prepare it with an optional `## Setup` section in `design.md`, written like a verification command and limited to one:
+A run works in a fresh git worktree, which has none of the dependencies your repository installs (for a Node project, no `node_modules`), so a build or test command cannot run there. A plan can say how to prepare it with an optional `## Setup` section in `design.md`, written like a verification command and limited to one command, which may run for as long as `budgets.maxCommandMs` allows:
 
 ```md
 ## Setup
@@ -219,7 +236,7 @@ A run works in a fresh git worktree, which has none of the dependencies your rep
 - install: `npm ci`
 ```
 
-The plan gate shows it above the verification commands, and you can edit it there like the rest of the plan. Once you approve, the factory runs it once in the worktree before the first task, with the same restricted environment and time limit as the verification commands, and records that it ran, so resuming or approving a later stop does not run it again. It is not a verification command, and neither a configuration file nor a prompt file can set it: only a plan you approve can. The planner is told to write the section when the repository needs an install and to leave it out when it does not.
+The plan gate shows it above the verification commands, and you can edit it there like the rest of the plan. Once you approve, the factory runs it once in the worktree before the first task, with the same restricted environment and time limit (`budgets.maxCommandMs`, see [Budgets and retries](#budgets-and-retries)) as the verification commands, and records that it ran, so resuming or approving a later stop does not run it again. It is not a verification command, and neither a configuration file nor a prompt file can set it: only a plan you approve can. The planner is told to write the section when the repository needs an install and to leave it out when it does not.
 
 The run stops for a person, with the output in `evidence/setup.txt`, when the command fails or times out, and `approve` runs it again. It also stops when the command changes a tracked file or leaves a file that git does not ignore, because that would end up in a task's commit; the factory discards what it left. Make the command write only ignored paths, as `npm ci` does when `node_modules` is in `.gitignore`. A task built in parallel gets the worktree's `node_modules` linked into the tester's private copy, so the first red check can run the installed tools. When a pinned command fails there because a tool is missing, the stop reason says so and points at this section.
 
@@ -334,7 +351,7 @@ Risk rises when: a changed path matches `sensitivePaths` (high; the defaults cov
     "coder": { "harness": "codex", "model": "gpt-6.2-sol" },
     "reviewer": { "harness": "claude", "model": "sonnet" }
   },
-  "budgets": { "maxCalls": 40, "maxRetriesPerTask": 2, "maxElapsedMs": 3600000, "maxStepMs": 1200000 },
+  "budgets": { "maxCalls": 40, "maxRetriesPerTask": 2, "maxElapsedMs": 3600000, "maxStepMs": 1200000, "maxCommandMs": 1200000 },
   "retrySession": { "coder": "resume" }
 }
 ```
@@ -342,6 +359,7 @@ Risk rises when: a changed path matches `sensitivePaths` (high; the defaults cov
 - `maxCalls`: agent steps in a run (default 60). Exhausting it stops the run.
 - `maxElapsedMs`: working time since the run began (default 4 hours). Time the run spends waiting for a person, whether for the plan or for a decision after it stopped, is not counted, so approving a run hours later does not use up its allowance. Exhausting it stops the run.
 - `maxStepMs`: the longest time in milliseconds that one agent step may take (default 600000, which is 10 minutes). It is a whole number from 1 to 2147483647. After the plan is approved it applies to coder, tester, reviewer, comment triage and publisher steps; planning steps keep their existing timeout. A step is also never given more than the time left of `maxElapsedMs`; if that runs out first, the run stops as for `maxElapsedMs`. A step that reaches it is first asked to stop with `SIGTERM`, and is killed when its command ends or after 5 seconds, whichever comes first. A project value higher than the one in your user file is listed at the plan gate, as for the other budgets.
+- `maxCommandMs`: the longest time in milliseconds that one pinned command may run (default 600000, which is 10 minutes). It is a whole number from 1 to 2147483647. It applies to each run of the setup command, the red check and the verification commands, including the final checks of a run and of a follow-up round. A command that reaches it is killed and counts as timed out. It is read from your configuration each time a run is continued, and neither a plan nor a prompt file can change it. A project value higher than the one in your user file is listed at the plan gate, as for the other budgets.
 - `maxRetriesPerTask`: retries after the first attempt (default 3). Exhausting it does not stop the run: it waits for a person (`approve` renews the allowance, `reject` gives up).
 - `retrySession`: per role, `fresh` (default) starts a retry with a clean session; `resume` continues the previous session of that step, so the agent remembers what it tried. Fresh is cheaper and avoids compounding a wrong turn; resume is better for long, context-heavy tasks.
 
@@ -357,7 +375,8 @@ A stopped task's uncommitted work is either still in the run's worktree or in a 
 
 - A task built in parallel that stops at the retry limit, on the call or time budget, or on an unexpected error has its work saved in a snapshot, and its worktree is restored to the last commit.
 - A task built in sequence, and any task that stops for a judgement or a conflict with the design, keeps its work in the worktree.
-- A plain `approve <run>` starts the task again from its last commit. It first saves what is in the worktree, including your own edits, in a snapshot. If saving fails, or a file that git ignores is staged, the approval is refused and nothing changes. Commit on the run's branch what the run should keep.
+- A plain `approve <run>` of a stop for [checks that ran out of time](#checks-that-ran-out-of-time) keeps unchanged work in the worktree and runs the checks again; nothing is saved aside.
+- Otherwise a plain `approve <run>` starts the task again from its last commit. It first saves what is in the worktree, including your own edits, in a snapshot. If saving fails, or a file that git ignores is staged, the approval is refused and nothing changes. Commit on the run's branch what the run should keep.
 
 Snapshots are in `factory/snapshots/<run>/<task>-<n>.patch` in the repository's common git directory (usually `.git`), readable only by you. They are never pushed, exported or archived. A snapshot holds changed, new and deleted files, with binary contents and executable modes, and the accepted tests. It does not hold files that git ignores, tests the tester wrote that were never accepted, changes to the plan that the factory reverted, or anything outside the worktree.
 

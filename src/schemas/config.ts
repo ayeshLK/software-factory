@@ -45,12 +45,17 @@ const FollowUpConfigSchema = z.object({
 /** The longest one agent step may take, unless configured: 10 minutes. */
 export const DEFAULT_MAX_STEP_MS = 10 * 60 * 1000;
 
+/** The longest one run of a pinned command may take, unless configured: 10 minutes. */
+export const DEFAULT_MAX_COMMAND_MS = 10 * 60 * 1000;
+
 export const BudgetsSchema = z.object({
   maxCalls: z.number().int().positive().default(60),
   maxRetriesPerTask: z.number().int().nonnegative().default(3),
   maxElapsedMs: z.number().int().positive().default(4 * 60 * 60 * 1000),
   /** At most the longest delay a Node.js timer can hold. */
   maxStepMs: z.number().int().min(1).max(2_147_483_647).default(DEFAULT_MAX_STEP_MS),
+  /** At most the longest delay a Node.js timer can hold. */
+  maxCommandMs: z.number().int().min(1).max(2_147_483_647).default(DEFAULT_MAX_COMMAND_MS),
 });
 export type Budgets = z.infer<typeof BudgetsSchema>;
 

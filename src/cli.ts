@@ -67,7 +67,7 @@ export const COMMANDS: Command[] = [
   { name: "resume", usage: "resume <run> [--no-prompt]", summary: "Continue an interrupted run. Use --no-prompt for headless planning and to leave plan and ship approvals pending.", example: "resume <run>" },
   { name: "watch", usage: "watch [--once]", summary: "Check enrolled pull requests across repositories for follow-up work.", example: "watch --once" },
   { name: "status", usage: "status [<run>]", summary: "Show one run, or list all runs.", example: "status" },
-  { name: "approve", usage: "approve <run> [--fault code|test|both] [--note <text>] [--keep-design | --take-review]", summary: "Let a run that stopped for a person continue (retries are renewed). --fault answers who is at fault, and --keep-design or --take-review settles a conflict with the design; each keeps the task's work.", example: "approve <run>" },
+  { name: "approve", usage: "approve <run> [--fault code|test|both] [--note <text>] [--keep-design | --take-review]", summary: "Let a run that stopped for a person continue (retries are renewed). --fault answers who is at fault, and --keep-design or --take-review settles a conflict with the design; each keeps the task's work. After checks that ran out of time, approve without a flag keeps unchanged work and runs them again.", example: "approve <run>" },
   { name: "reopen", usage: "reopen <run>", summary: "Let a run that a call or time budget stopped continue, with a fresh budget (then approve it).", example: "reopen <run>" },
   { name: "reject", usage: "reject <run> [--reason <text>]", summary: "Give up on a run that stopped for a person. The branch and trace stay.", example: "reject <run> --reason \"not needed\"" },
   { name: "finish", usage: "finish <run> [--yes] [--discard]", summary: "Remove a done or failed run's worktrees and local branches, after you confirm. Its history and commits are kept. --discard also deletes uncommitted changes.", example: "finish <run>" },
@@ -110,7 +110,6 @@ export interface CliEnv {
   prClient?: PullRequestClient;
   userPromptDir?: string;
   parentEnv?: NodeJS.ProcessEnv;
-  verifyTimeoutMs?: number;
   signal?: AbortSignal;
 }
 
@@ -138,7 +137,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
         home, env: parentEnv, once: values.once ?? false, signal: env.signal, out,
         report: (line) => env.stderr.write(`${line}\n`),
         deps: {
-          adapters: env.adapters ?? defaultAdapters(), prClient: env.prClient, verifyTimeoutMs: env.verifyTimeoutMs,
+          adapters: env.adapters ?? defaultAdapters(), prClient: env.prClient,
           userPromptDir: env.userPromptDir ?? join(home, "prompts"),
           channel: { request: async () => { throw new Error("watch cannot request approval"); } },
         },
@@ -214,7 +213,7 @@ export async function main(argv: string[], env: CliEnv): Promise<number> {
       return {
         repo, home, store, config: resolved.config, loosened: resolved.loosened, adapters: env.adapters ?? defaultAdapters(),
         channel: env.channel ?? new CliChannel({ input: env.stdin as NodeJS.ReadableStream & import("node:stream").Readable, output: env.stdout as unknown as import("node:stream").Writable }),
-        prClient: env.prClient ?? new GhPullRequestClient(), out, terminal: env.terminal, userPromptDir, verifyTimeoutMs: env.verifyTimeoutMs, env: penv,
+        prClient: env.prClient ?? new GhPullRequestClient(), out, terminal: env.terminal, userPromptDir, env: penv,
         openPlanningChat: () => openTerminalChat(env.stdin, env.stdout, { style: createStyle(colorEnabled(env.stdout, penv)) }),
       };
     };
